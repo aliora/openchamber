@@ -38,7 +38,7 @@ Take every color from these, or tint one: color-mix(in srgb, var(--foreground) 5
 
 ## Scripts and network
 - Inline <script> and <style> work. External scripts and stylesheets load only from https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net and https://unpkg.com, pinned to an exact version. Other hosts, fetch to APIs and nested frames are blocked, and the VS Code extension blocks external scripts too, so prefer code that needs no library.
-- Images must be https or data: URLs. The widget has no access to OpenChamber, its storage or the user's files; links open in the user's browser.
+- Images must be https or data: URLs, or a local image written as its full absolute path in one quoted string (never built from pieces such as a directory plus a name). The widget has no access to OpenChamber, its storage or the user's files; links open in the user's browser.
 - sendPrompt(text) sends text as the user's next message in this session. It works only from a click and returns true when the message was handed over.`;
 
 const MODULE_GUIDES = {

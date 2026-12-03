@@ -819,6 +819,25 @@ describe('render.page', () => {
     }
   });
 
+  it('warns when a page builds local image paths from pieces', async () => {
+    const { service } = createService();
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-render-pieces-'));
+    try {
+      const dir = `${root}${path.sep}`;
+      const pieced = `<script>const D=${JSON.stringify(dir)}; ['a.png','b.png'].forEach((f) => { document.body.innerHTML += '<img src="' + D + f + '">'; });</script>`;
+      const result = await service.execute('render.page', { html: pieced, title: 'Gallery' }, root);
+      expect(result.note).toContain('full absolute path as one quoted string');
+      expect(result.images).toBeUndefined();
+
+      const missing = path.join(root, 'never-created', path.sep);
+      const whole = `<img src="${path.join(root, 'a.png')}" alt="a.png"><img src="https://x.test/b.png" download="chart.png"><a href="${missing}">d</a>`;
+      const clean = await service.execute('render.page', { html: whole, title: 'Whole' }, root);
+      expect(clean.note).not.toContain('built from pieces');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('names a page sent without a title after its own title or first heading', async () => {
     const { service } = createService();
     const named = (html) => service.execute('render.page', { html }, '/repo').then((result) => result.title);

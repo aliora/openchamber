@@ -71,6 +71,21 @@ export const fitRenderPageImages = async (html, inspect) => {
   return { images, totalBytes };
 };
 
+const QUOTED_DIRECTORY_RE = /(["'`])((?:file:\/\/|\/(?!\/)|[A-Za-z]:[\\/])[^"'`<>\n]*[\\/])\1/g;
+const MAX_DIRECTORY_CANDIDATES = 20;
+const PIECED_IMAGE_NOTE = "Local images built from pieces (a directory plus a file name) do not show; write each image's full absolute path as one quoted string.";
+
+const isDirectory = (dir) => fs.stat(dir.replace(/^file:\/\//, '')).then((stats) => stats.isDirectory(), () => false);
+
+/** Whether the page names an existing directory in a quoted string, the first piece of a path it builds itself. */
+const buildsImagePathFromPieces = async (html) => {
+  const candidates = new Set(Array.from(html.matchAll(QUOTED_DIRECTORY_RE), (match) => match[2]));
+  for (const dir of [...candidates].slice(0, MAX_DIRECTORY_CANDIDATES)) {
+    if (await isDirectory(dir)) return true;
+  }
+  return false;
+};
+
 const NOT_SHOWN_REASONS = {
   'too-heavy': 'past the page budget',
   missing: 'file not found',
@@ -246,10 +261,10 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers }) => async (inp
   }
   assertLoadingMessages(input.loading_messages);
   const hidden = await describeHiddenImages(code, directory);
+  const notes = [hidden?.note, await buildsImagePathFromPieces(code) && PIECED_IMAGE_NOTE].filter(Boolean).join(' ');
+  const withNotes = (note) => (notes ? `${note} ${notes}` : note);
   if (input.awaitAnswer !== true) {
-    return hidden
-      ? { shown: true, title, note: `${SHOWN_NOTE} ${hidden.note}`, images: hidden.images }
-      : { shown: true, title, note: SHOWN_NOTE };
+    return { shown: true, title, note: withNotes(SHOWN_NOTE), ...(hidden && { images: hidden.images }) };
   }
   // A plugin generated before pages could wait sends no call id, and neither
   // does an engine CLI that keeps its own call id to itself.
@@ -257,7 +272,5 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers }) => async (inp
     throw new OpenChamberControlError('This connection cannot wait for an answer on a page; show the page without awaitAnswer and ask in text', 400);
   }
   const answer = await pageAnswers.wait({ sessionId, callId, title: title || UNTITLED_PAGE, directory, signal });
-  return hidden
-    ? { title, answer, note: `${ANSWERED_NOTE} ${hidden.note}`, images: hidden.images }
-    : { title, answer, note: ANSWERED_NOTE };
+  return { title, answer, note: withNotes(ANSWERED_NOTE), ...(hidden && { images: hidden.images }) };
 };
