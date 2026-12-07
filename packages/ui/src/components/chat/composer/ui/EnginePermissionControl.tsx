@@ -132,7 +132,7 @@ export const EnginePermissionControl = React.memo(function EnginePermissionContr
     const triggerContent = (
         <>
             <Icon name={modeIcon(engine.engine, mode)} className={cn(iconSizeClass, 'flex-shrink-0')} aria-hidden="true" />
-            <span className={cn('composer-footer__control-label truncate max-w-[180px] font-medium', textClass)}>
+            <span className={cn('composer-footer__control-label truncate font-medium', isMobile ? 'max-w-[115px]' : 'max-w-[180px]', textClass)}>
                 {current.label}
             </span>
             <Icon name="arrow-down-s" className="size-3.5 flex-shrink-0 opacity-60" aria-hidden="true" />

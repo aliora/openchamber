@@ -1100,8 +1100,20 @@ diffs-container {
 
 /* Desktop (non-VSCode): pick thresholds that fire BEFORE the per-label `max-w-[Xpx]`
    constraints would truncate text with an ellipsis. */
+@container model-controls (max-width: 28rem) {
+  :root:not(.vscode-runtime) .model-controls__account-engine {
+    display: none;
+  }
+}
+
 @container model-controls (max-width: 22rem) {
   :root:not(.vscode-runtime) .model-controls__agent-label {
+    display: none;
+  }
+}
+
+@container model-controls (max-width: 20rem) {
+  :root:not(.vscode-runtime) .model-controls__account-label {
     display: none;
   }
 }

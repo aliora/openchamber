@@ -270,7 +270,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
                 </>
             ) : (
                 <>
-                    <div className={cn("flex items-center flex-shrink-0", footerGapClass)}>
+                    <div className={cn("flex items-center min-w-0", footerGapClass)}>
                         <ComposerAttachmentControls
                             isVSCode={isVSCode}
                             footerIconButtonClass={footerIconButtonClass}

@@ -62,6 +62,8 @@ export const EngineAccountMenu = ({ providerId, heightClass, iconSizeClass, text
     const nameOf = (account: { id: string; label: string }) => engineAccountName(account, t('engines.accounts.ambient'));
     const activeLabel = menu.active ? nameOf(menu.active) : t('chat.composer.account.title');
     const engineName = menu.engineView.name;
+    const signingInAccount = menu.accounts.find((account) => account.id === signingIn);
+    const signingInName = signingInAccount ? nameOf(signingInAccount) : undefined;
     const engineMark = (className: string) => menu.engineView.logo === 'default'
         ? <ProviderLogo providerId={providerId} className={className} />
         : <EngineLogoMark logo={menu.engineView.logo} name={engineName} className={className} />;
@@ -92,7 +94,7 @@ export const EngineAccountMenu = ({ providerId, heightClass, iconSizeClass, text
                         type="button"
                         disabled={switching}
                         className={cn(
-                            'model-controls__account-trigger flex min-w-0 flex-shrink-0 items-center gap-1 rounded-md select-none cursor-pointer text-foreground hover:opacity-70 disabled:cursor-default disabled:opacity-50 focus-visible:bg-[var(--interactive-hover)]',
+                            'model-controls__account-trigger flex min-w-0 items-center gap-1 rounded-md select-none cursor-pointer text-foreground hover:opacity-70 disabled:cursor-default disabled:opacity-50 focus-visible:bg-[var(--interactive-hover)]',
                             heightClass,
                         )}
                         aria-label={t('chat.composer.account.triggerAria', { engine: engineName, account: activeLabel })}
@@ -101,9 +103,9 @@ export const EngineAccountMenu = ({ providerId, heightClass, iconSizeClass, text
                     >
                         {engineMark(cn(iconSizeClass, 'flex-shrink-0'))}
                         {isMobile ? null : (
-                            <span dir="auto" className={cn('max-w-[120px] truncate text-muted-foreground', textClass)}>{engineName} ·</span>
+                            <span dir="auto" className={cn('model-controls__account-engine max-w-[100px] truncate text-muted-foreground', textClass)}>{engineName} ·</span>
                         )}
-                        <span dir="auto" className={cn('truncate font-medium', isMobile ? 'max-w-[72px]' : 'max-w-[140px]', textClass)}>
+                        <span dir="auto" className={cn('model-controls__account-label truncate font-medium', isMobile ? 'max-w-[68px]' : 'max-w-[120px]', textClass)}>
                             {activeLabel}
                         </span>
                         {isMobile ? null : <Icon name="arrow-down-s" className="size-3.5 flex-shrink-0 opacity-60" aria-hidden="true" />}
@@ -141,6 +143,7 @@ export const EngineAccountMenu = ({ providerId, heightClass, iconSizeClass, text
                 <EngineSignInDialog
                     engine={menu.engine}
                     accountId={signingIn}
+                    accountName={signingInName}
                     onClose={() => {
                         setSigningIn(null);
                         setSignedIn(new Map());

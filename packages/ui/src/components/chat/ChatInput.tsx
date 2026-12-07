@@ -4568,8 +4568,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         // px-3.5 lines the model logo up with the attach
         // and mic icons above them; the buttons drop their own padding so the
         // row alone owns the inset.
-        <div className="flex items-center justify-start gap-x-3 px-3.5 pb-2 pt-0.5">
-            <MemoMobileModelButton onOpenModel={() => handleOpenMobilePanel('model')} className="min-w-0 px-0" />
+        <div className="flex items-center justify-start gap-x-2.5 px-3.5 pb-2 pt-0.5">
+            <MemoMobileModelButton onOpenModel={() => handleOpenMobilePanel('model')} className="min-w-0 flex-shrink-0 max-w-[40vw] px-0" />
             <MemoMobileEffortButton onOpenEffort={() => handleOpenMobilePanel('variant')} className="px-0" />
             {currentProviderId ? (
                 <EngineAccountMenu providerId={currentProviderId} heightClass="h-8" iconSizeClass={iconSizeClass} textClass="typography-ui-label" isMobile />

@@ -29,7 +29,7 @@ import { describeEffortLevel } from './controlOptionText';
 // The radio value of the "Default" item, which records no level.
 const DEFAULT_ITEM = '\u0000default';
 
-const TRIGGER_CLASS = 'flex min-w-0 items-center gap-1 rounded-md select-none cursor-pointer text-foreground hover:opacity-70 aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:opacity-50 focus-visible:bg-[var(--interactive-hover)]';
+const TRIGGER_CLASS = 'flex min-w-0 flex-shrink-0 items-center gap-1 rounded-md select-none cursor-pointer text-foreground hover:opacity-70 aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:opacity-50 focus-visible:bg-[var(--interactive-hover)]';
 
 interface EffortControlProps {
     levels: readonly string[];

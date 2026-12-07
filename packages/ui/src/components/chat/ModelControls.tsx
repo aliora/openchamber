@@ -2380,7 +2380,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                 <div
                                     ref={modelTriggerRef}
                                     className={cn(
-                                        'model-controls__model-trigger flex items-center gap-1.5 cursor-pointer select-none hover:bg-transparent hover:opacity-70 min-w-0',
+                                        'model-controls__model-trigger flex flex-shrink-0 items-center gap-1.5 cursor-pointer select-none hover:bg-transparent hover:opacity-70 min-w-0',
                                         buttonHeight
                                     )}
                                     aria-label={modelSelectionReady ? t('chat.composer.model.triggerAria', { model: currentModelDisplayName }) : readinessLabel}
