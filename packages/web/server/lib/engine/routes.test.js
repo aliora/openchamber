@@ -85,6 +85,7 @@ describe('engine routes', () => {
   let searches;
   let engineRoutes;
   let processLog;
+  let settingsDocument;
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-routes-test-'));
@@ -112,6 +113,7 @@ describe('engine routes', () => {
     generateReply = async () => 'Generated title';
     searches = [];
     processLog = [];
+    settingsDocument = null;
     engineRoutes = registerEngineRoutes(app, {
       registry: createEngineRegistry([claude, fake]),
       store,
@@ -142,6 +144,7 @@ describe('engine routes', () => {
         pollMs: 5,
         enterDelayMs: 0,
       },
+      readSettings: async () => settingsDocument,
       backgroundSettleMs: 50,
     });
     server = app.listen(0);
@@ -222,6 +225,30 @@ describe('engine routes', () => {
 
     const unknown = await request('/api/session', { body: { engine: 'nope' } });
     expect(unknown.status).toBe(400);
+  });
+
+  it('starts a session without a model on the model the user last picked, not the catalogue default', async () => {
+    settingsDocument = { lastSelectedModel: 'anthropic/opus', defaultModel: 'anthropic/haiku' };
+    const created = await request('/api/session', { body: { title: 'Picked' } });
+    expect(created.body.data.model).toEqual({ providerID: 'anthropic', id: 'opus' });
+  });
+
+  it('falls back to the saved default model when the last pick is not this engine\'s model', async () => {
+    settingsDocument = { lastSelectedModel: 'fake-provider/slow', defaultModel: 'anthropic/haiku' };
+    const created = await request('/api/session', { body: { title: 'Saved default' } });
+    expect(created.body.data.model).toEqual({ providerID: 'anthropic', id: 'haiku' });
+  });
+
+  it('ignores a picked model the engine does not list and keeps the catalogue default', async () => {
+    settingsDocument = { lastSelectedModel: 'anthropic/retired', defaultModel: 'anthropic/retired-too' };
+    const created = await request('/api/session', { body: { title: 'Unlisted' } });
+    expect(created.body.data.model).toEqual({ providerID: 'anthropic', id: 'sonnet' });
+  });
+
+  it('lets an explicit model beat the stored picks', async () => {
+    settingsDocument = { lastSelectedModel: 'anthropic/opus' };
+    const created = await request('/api/session', { body: { title: 'Explicit', model: { providerID: 'anthropic', id: 'haiku' } } });
+    expect(created.body.data.model).toEqual({ providerID: 'anthropic', id: 'haiku' });
   });
 
   it('treats a stored session without an engine as a default-engine session', async () => {
