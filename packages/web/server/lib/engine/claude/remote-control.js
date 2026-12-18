@@ -60,13 +60,13 @@ const spawnRemoteControl = ({ cwd, env }) => {
   });
 };
 
-const killTree = (pid, platform = process.platform) => {
+const killTree = (pid, { platform = process.platform, force = false } = {}) => {
   if (!pid) return;
   if (platform === 'win32') {
     spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: 3000 });
     return;
   }
-  try { process.kill(pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+  try { process.kill(pid, force ? 'SIGKILL' : 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
 };
 
 const commandLineOf = (pid, platform = process.platform) => {
@@ -111,7 +111,7 @@ export const createRemoteControl = ({
   authStatus,
   readSettings = async () => null,
   spawn = spawnRemoteControl,
-  stopChild = (child) => killTree(child.pid),
+  stopChild = (child, { force = false } = {}) => killTree(child.pid, { force }),
   probeHelp = defaultHelpProbe,
   leftover = null,
   homeDir = os.homedir(),
@@ -138,8 +138,9 @@ export const createRemoteControl = ({
 
   const appendLog = (text) => {
     const lines = stripAnsi(text).split('\n').map((line) => line.trimEnd()).filter(Boolean);
-    if (!lines.length) return;
-    log = [...log, ...lines].slice(-LOG_LINES);
+    const fresh = lines.filter((line) => !log.includes(line));
+    if (!fresh.length) return;
+    log = [...log, ...fresh].slice(-LOG_LINES);
   };
 
   const clearRestart = () => {
@@ -172,7 +173,7 @@ export const createRemoteControl = ({
       nextRestartAt = null;
       if (launch !== generation) return;
       restarts += 1;
-      void serial(() => launch === generation ? launchProcess() : undefined);
+      void serial(() => launch === generation ? launchProcess() : undefined).catch((error) => appendLog(error.message));
     }, delay);
   };
 
@@ -196,6 +197,10 @@ export const createRemoteControl = ({
     spawned.on('error', (error) => {
       if (launch !== generation) return;
       appendLog(error.message);
+      if (spawned.pid) return;
+      child = null;
+      leftover?.clear();
+      scheduleRestart(launch);
     });
     spawned.on('exit', (code, signal) => {
       if (launch !== generation) return;
@@ -221,7 +226,7 @@ export const createRemoteControl = ({
       account = null;
       return block('account-invalid', error.message);
     }
-    const auth = await authStatus({ env, isolated: account.id !== 'default' });
+    const auth = await authStatus({ env, isolated: account.id !== 'default' || Boolean(env.CLAUDE_CONFIG_DIR) });
     account = { ...account, email: auth?.email ?? null };
     if (!auth?.loggedIn) return block('signed-out');
     if (!/--spawn/.test(await probeHelp(env))) return block('cli-too-old');
@@ -263,10 +268,13 @@ export const createRemoteControl = ({
     reason = null;
     environmentUrl = null;
     if (!running || running.exitCode != null || running.signalCode != null) return;
+    const stop = (force) => {
+      try { stopChild(running, { force }); } catch (error) { logger.warn?.(`[remote-control] stop failed: ${error.message}`); }
+    };
     await new Promise((resolve) => {
-      const timer = timers.setTimeout(resolve, backoff.stopGraceMs);
+      const timer = timers.setTimeout(() => { stop(true); resolve(); }, backoff.stopGraceMs);
       running.once('exit', () => { timers.clearTimeout(timer); resolve(); });
-      try { stopChild(running); } catch (error) { logger.warn?.(`[remote-control] stop failed: ${error.message}`); }
+      stop(false);
     });
     leftover?.clear();
   };

@@ -67,7 +67,8 @@ const createFakeSpawn = () => {
     children.push(child);
     return child;
   };
-  return { children, spawn, stopChild: (child) => child.exit(null, 'SIGTERM') };
+  const stops = [];
+  return { children, stops, spawn, stopChild: (child, { force }) => { stops.push(force); if (!child.stubborn || force) child.exit(null, force ? 'SIGKILL' : 'SIGTERM'); } };
 };
 
 describe('managed claude remote-control process', () => {
@@ -122,6 +123,9 @@ describe('managed claude remote-control process', () => {
     child.print('    \u001b]8;;https://claude.ai/code/session_1?from=cli\u0007host-name\u001b]8;;\u0007 \u001b[1mready\u001b[0m\n');
     expect(service.describe()).toMatchObject({ state: 'running', pid: child.pid, environmentUrl: 'https://claude.ai/code?environment=env_1', account: { id: 'default', email: 'me@example.com' } });
     expect(service.describe().log.slice(-2)).toEqual(['[t] Code anywhere https://claude.ai/code?environment=env_1', '    host-name ready']);
+    const lines = service.describe().log.length;
+    child.print('[t] Code anywhere https://claude.ai/code?environment=env_1\n    host-name ready\n');
+    expect(service.describe().log).toHaveLength(lines);
   });
 
   it('answers the one-time consent question once', async () => {
@@ -164,6 +168,31 @@ describe('managed claude remote-control process', () => {
     await clock.advance(120_000);
     expect(processes.children).toHaveLength(1);
     expect(setting.read().enabled).toBe(false);
+  });
+
+  it('restarts after a spawn that fails without a process', async () => {
+    const service = create();
+    await service.update({ enabled: true });
+    const [child] = processes.children;
+    child.pid = undefined;
+    child.emit('error', new Error('spawn claude ENOENT'));
+    expect(service.describe()).toMatchObject({ state: 'restarting', pid: null });
+    expect(service.describe().log.at(-1)).toBe('spawn claude ENOENT');
+    await clock.advance(1000);
+    expect(processes.children).toHaveLength(2);
+  });
+
+  it('kills a process that ignores the stop signal before the switch reports stopped', async () => {
+    const service = create();
+    await service.update({ enabled: true });
+    const [child] = processes.children;
+    child.stubborn = true;
+    const stopped = service.update({ enabled: false });
+    await settle();
+    await clock.advance(5000);
+    await stopped;
+    expect(processes.stops).toEqual([false, true]);
+    expect(child.signalCode).toBe('SIGKILL');
   });
 
   it('stops a pending restart when the switch goes off between crashes', async () => {

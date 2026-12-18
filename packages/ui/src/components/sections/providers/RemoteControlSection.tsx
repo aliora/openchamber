@@ -1,5 +1,5 @@
 import React from 'react';
-import { SETTINGS_HELPER_CLASS, SETTINGS_SELECT_ROW_TRIGGER_CLASS, SettingsCheckboxRow, SettingsFieldRow, SettingsSection } from '@/components/sections/shared/SettingsSection';
+import { SETTINGS_HELPER_CLASS, SETTINGS_SELECT_ROW_TRIGGER_CLASS, SettingsCheckboxRow, SettingsFieldRow, SettingsSection, SettingsStackedField } from '@/components/sections/shared/SettingsSection';
 import { SettingsCardPill, type SettingsCardTone } from '@/components/sections/shared/SettingsCards';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -105,13 +105,13 @@ export const RemoteControlSection: React.FC = () => {
           </SelectContent>
         </Select>
       </SettingsFieldRow>
-      <SettingsFieldRow label={t('engines.remoteControl.folder')} description={t('engines.remoteControl.folderInfo')}>
+      <SettingsStackedField label={t('engines.remoteControl.folder')} description={t('engines.remoteControl.folderInfo')}>
         <form className="flex w-full min-w-0 gap-2" onSubmit={(event) => { event.preventDefault(); void change({ directory: folder.trim() || null }); }}>
           <Input value={folder} disabled={busy} dir="ltr" className="font-mono" aria-label={t('engines.remoteControl.folder')}
             placeholder={status.effectiveDirectory ?? t('engines.remoteControl.folderDefault')} onChange={(event) => setFolder(event.target.value)} />
           <Button type="submit" size="sm" variant="outline" disabled={busy || folder.trim() === savedFolder}>{t('engines.remoteControl.save')}</Button>
         </form>
-      </SettingsFieldRow>
+      </SettingsStackedField>
       <SettingsFieldRow label={t('engines.remoteControl.status')} alignEnd={false}>
         <span className="flex min-w-0 flex-wrap items-center gap-2">
           <SettingsCardPill tone={state.tone}>{t(state.label)}</SettingsCardPill>
