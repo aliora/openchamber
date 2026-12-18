@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { inAgentScope } from '../agent-scope.js';
 import { runCli } from '../cli-platform.js';
@@ -10,6 +11,25 @@ import { runCli } from '../cli-platform.js';
 // agy always starts without a shell.
 
 const OUTPUT_LIMIT = 1024 * 1024;
+
+export const AGY_ACCOUNT_HOME_ENV = 'OPENCHAMBER_AGY_ACCOUNT_HOME';
+export const AGY_TOKEN_FILE = 'jetski-standalone-oauth-token';
+
+/**
+ * agy keeps a Google sign-in in one fixed macOS Keychain item, shared by every
+ * agy on the account. `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` (agy 1.5.17; not in
+ * 1.5.13) or, before 1.5.16, an SSH session keeps the token in a file inside its
+ * data directory instead, and `--app_data_dir` (relative to ~/.gemini) moves
+ * that directory. All are undocumented; `agyKeepsAccountApart` checks them.
+ */
+export const agyAccountLaunch = (args, env = process.env) => {
+  const home = env[AGY_ACCOUNT_HOME_ENV];
+  if (!home) return { args, env };
+  const launchEnv = { ...env, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0' };
+  delete launchEnv[AGY_ACCOUNT_HOME_ENV];
+  const dataDir = path.relative(path.join(env.HOME || os.homedir(), '.gemini'), home);
+  return { args: [`--app_data_dir=${dataDir}`, ...args], env: launchEnv };
+};
 
 const lookupOnPath = (platform, env) => {
   try {
@@ -77,16 +97,18 @@ export const resolveAgyExecutableAsync = async ({
 };
 
 export const spawnAgyProcess = (args, { cwd = process.cwd(), env = process.env } = {}) => {
-  const [command, scopedArgs] = inAgentScope(resolveAgyExecutable().command, args);
-  return spawn(command, scopedArgs, { cwd, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const launch = agyAccountLaunch(args, env);
+  const [command, scopedArgs] = inAgentScope(resolveAgyExecutable().command, launch.args);
+  return spawn(command, scopedArgs, { cwd, env: launch.env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
 };
 
 /**
  * Runs a short agy subcommand and collects stdout. Stdin is closed on purpose:
  * agy before 1.1.21 waited on an open stdin pipe for subcommands such as `models`.
  */
-export const runAgy = (args, { timeoutMs = 10000 } = {}) => new Promise((resolve) => {
+export const runAgy = (args, { timeoutMs = 10000, env = process.env } = {}) => new Promise((resolve) => {
   const { command } = resolveAgyExecutable();
+  const launch = agyAccountLaunch(args, env);
   let stdout = '';
   let settled = false;
   const finish = (result) => {
@@ -96,7 +118,7 @@ export const runAgy = (args, { timeoutMs = 10000 } = {}) => new Promise((resolve
     resolve(result);
   };
 
-  const child = spawn(command, args, { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  const child = spawn(command, launch.args, { env: launch.env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
   const timer = setTimeout(() => {
     child.kill('SIGKILL');
     finish({ exitCode: null, stdout, error: new Error(`agy ${args.join(' ')} timed out`) });

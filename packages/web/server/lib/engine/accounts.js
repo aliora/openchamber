@@ -6,12 +6,18 @@ import { resolveEngineDataDir } from './data-dir.js';
 import { createModelCatalog, modelCatalogMethods, installedCliIdentity } from './model-catalog.js';
 import { CLAUDE_FALLBACK_CATALOG } from './claude/model-catalog.js';
 import { CODEX_FALLBACK_CATALOG } from './codex/model-catalog.js';
+import { AGY_FALLBACK_CATALOG } from './antigravity/model-catalog.js';
+import { AGY_ACCOUNT_HOME_ENV } from './antigravity/platform.js';
 
 const profileId = z.string().uuid();
 const labelSchema = z.string().trim().min(1).max(80);
-const accountSchema = z.object({ id: profileId, label: labelSchema, engine: z.enum(['claude', 'codex']), removing: z.boolean().optional() }).strict();
+const accountSchema = z.object({ id: profileId, label: labelSchema, engine: z.enum(['claude', 'codex', 'antigravity']), removing: z.boolean().optional() }).strict();
 const registrySchema = z.object({ version: z.literal(1), accounts: z.array(accountSchema), defaults: z.record(z.string(), z.string()) }).strict();
-const supported = (engine) => engine === 'claude' || engine === 'codex';
+const ACCOUNT_HOME_ENV = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', antigravity: AGY_ACCOUNT_HOME_ENV };
+const FALLBACK_CATALOGS = { claude: CLAUDE_FALLBACK_CATALOG, codex: CODEX_FALLBACK_CATALOG, antigravity: AGY_FALLBACK_CATALOG };
+const AMBIENT_CREDENTIALS = /^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_CONFIG_DIR$|CODEX_|OPENAI_|AZURE_OPENAI_|AWS_|GOOGLE_APPLICATION_CREDENTIALS$)/i;
+const AMBIENT_AGY_CREDENTIALS = /^(GEMINI_|GOOGLE_API_KEY$|GOOGLE_CLOUD_|GOOGLE_GENAI_|AGY_ADC_AUTH$|SSH_(CONNECTION|CLIENT|TTY)$)/i;
+const supported = (engine) => Object.hasOwn(ACCOUNT_HOME_ENV, engine);
 
 export class AccountError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -150,10 +156,9 @@ export class EngineAccounts {
     this.resolve(engine, id, undefined, allowRemoving);
     const env = { ...inherited };
     for (const key of Object.keys(env)) {
-      if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_CONFIG_DIR$|CODEX_|OPENAI_|AZURE_OPENAI_|AWS_|GOOGLE_APPLICATION_CREDENTIALS$)/i.test(key)) delete env[key];
+      if (AMBIENT_CREDENTIALS.test(key) || (engine === 'antigravity' && AMBIENT_AGY_CREDENTIALS.test(key))) delete env[key];
     }
-    const home = this.home(engine, id);
-    env[engine === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'] = home;
+    env[ACCOUNT_HOME_ENV[engine]] = this.home(engine, id);
     return env;
   }
 
@@ -174,15 +179,16 @@ export class EngineAccounts {
         } catch (error) { catalogError = error; throw error; }
       },
       identify: () => installedCliIdentity(adapter.installer),
-      fallback: adapter.id === 'claude' ? CLAUDE_FALLBACK_CATALOG : CODEX_FALLBACK_CATALOG,
+      fallback: FALLBACK_CATALOGS[adapter.id],
     });
     catalog.subscribe(() => { for (const listener of this.catalogListeners) listener(adapter.id, account.id); });
     const scoped = {
       ...adapter,
       ...modelCatalogMethods(catalog),
-      modelCatalog: () => ({ ...catalog.current(), ...(catalogError ? { error: 'Model discovery failed for this account.' } : {}) }),
+      modelCatalog: () => ({ ...catalog.current(), ...(catalogError ? { error: catalogError instanceof AccountError ? catalogError.message : 'Model discovery failed for this account.' } : {}) }),
       ensureModelCatalog: async () => {
         await catalog.start();
+        if (catalogError instanceof AccountError) throw catalogError;
         if (catalogError) throw new AccountError('Model discovery failed for the active account. Refresh its model list before retrying.', 503);
       },
       refreshModelCatalog: async () => { await catalog.start(); return catalog.refresh(); },
@@ -194,8 +200,8 @@ export class EngineAccounts {
         status: () => adapter.auth.status(context()),
         logout: () => adapter.auth.logout(context()),
         ...(adapter.auth.loginProcess ? { loginProcess: () => {
-          const spec = adapter.auth.loginProcess();
-          return { ...spec, env: context().env, args: adapter.id === 'codex' ? ['-c', 'cli_auth_credentials_store="file"', ...spec.args] : spec.args };
+          const spec = adapter.auth.loginProcess(context());
+          return { ...spec, env: spec.env ?? context().env, args: adapter.id === 'codex' ? ['-c', 'cli_auth_credentials_store="file"', ...spec.args] : spec.args };
         } } : {}),
       },
     };

@@ -1060,3 +1060,40 @@ describe('project-config loop reconciliation', () => {
     }
   });
 });
+
+describe('project-config loop reconciliation without changes', () => {
+  const loop = {
+    scope: 'project',
+    filePath: '/repo/.agents/loops/digest.md',
+    fingerprint: 'v1',
+    definition: {
+      name: 'digest',
+      enabled: true,
+      schedule: { kind: 'cron', cron: '0 9 * * *', timezone: 'UTC' },
+      execution: { prompt: 'Digest', providerID: 'openai', modelID: 'gpt-4.1' },
+    },
+  };
+
+  it('returns the same tasks without waiting for the lock or rewriting the file', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      await runtime.upsertScheduledTask('project-test', {
+        name: 'json-task',
+        schedule: { kind: 'daily', time: '09:30', timezone: 'UTC' },
+        execution: { prompt: 'JSON prompt', providerID: 'openai', modelID: 'gpt-4.1' },
+      });
+      const first = await runtime.reconcileLoopTasks('project-test', [loop]);
+      const configPath = runtime.resolveProjectConfigPath('project-test');
+      const written = await readFile(configPath, 'utf8');
+      await writeFile(`${configPath}.lock`, JSON.stringify({ pid: process.pid, at: Date.now() }), 'utf8');
+
+      const second = await runtime.reconcileLoopTasks('project-test', [loop]);
+
+      expect(second).toEqual(first);
+      expect(second.find((task) => task.name === 'digest').loopApproval).toBe('required');
+      expect(await readFile(configPath, 'utf8')).toBe(written);
+    } finally {
+      await cleanup();
+    }
+  });
+});

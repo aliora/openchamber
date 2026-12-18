@@ -24,6 +24,21 @@ and an edit that omits it keeps the stored value. `sendScheduledTaskPush`
 (see the notifications module) sends nothing for a task with `notify: false`,
 on top of the global `notifyOnScheduledTask` setting.
 
+A run of such a task also carries `notify: false` in its run marker
+(`metadata.openchamber`, written at create time and through
+`markSessionScheduled`). The notifications module reads it on the session and
+its ancestors, so the run and its subagents send no ready, error, question,
+permission or goal notification. The marker is fixed when the run starts:
+turning `notify` back on affects the next run. A task that sends into an
+existing session (`targetSessionId`) creates no run session and is not
+silenced beyond its own start and finish pushes.
+
+### Why a marker on the session and not a lookup of the task
+
+A session event names only the session. Reading the flag from the session's
+own metadata needs no map from session to task, survives a server restart and
+works for engine sessions, whose store keeps the metadata OpenChamber writes.
+
 ## Chats scope
 
 Chats (sessions outside any project) can have scheduled tasks too. They are
@@ -114,6 +129,54 @@ in shared project config under the project write lock:
   set from a prior claim).
 - Claiming always writes `nextRunAt` (including `undefined`) so a past once-slot
   is cleared when there is no following occurrence.
+
+## Sync, load failures and one-time slots
+
+- `syncProject` runs on every task list read. It writes nothing and takes no
+  lock when nothing changed: loop reconciliation is planned from a lock-free
+  read and only a real change takes the project lock, and a task's
+  `nextRunAt` is written only when it differs from the stored value.
+- A sync keeps a task's armed timer. A stored `nextRunAt` that is still the
+  schedule's next occurrence is kept while it is ahead, or while its timer
+  waits out the jitter, so a sync inside `TASK_DUE_SLACK_MS` of a slot does
+  not move it to the following occurrence.
+- A project whose tasks fail to load at start (a lock timeout, a broken file)
+  is retried with backoff (5 s doubling to 60 s) until it loads. Until then
+  `GET /api/openchamber/scheduled-tasks/status` lists it in `loadErrors`
+  (`projectID`, `error`, `since`, `attempts`) and every attempt logs
+  `[ScheduledTasks] failed to load project tasks; retrying`.
+- A one-time task is never run late. When its slot passed without a claim
+  (the server was down, or the task was re-enabled after its slot), the next
+  sync records `lastStatus: 'error'`, a `lastError` starting with `Missed:`,
+  and `lastScheduledFor` set to the slot; the task stays enabled for a manual
+  run.
+- Both kinds of mark wait `MISSED_GRACE_MS` (60 s) past the slot, also on a
+  project's first load: another process sharing the config may still be
+  waiting out its jitter or the lock to claim it, and a mark written first
+  would make that claim fail. Inside the grace the task is left exactly as
+  stored (only the next occurrence's timer is armed) and one recheck sync
+  runs once the grace is over; a slot claimed meanwhile is not reported. So
+  a process starting seconds after a slot neither runs it late nor marks it
+  at once: the mark comes about a minute later, if nobody ran it.
+- A recurring task (daily, weekly, cron, loop) whose stored `nextRunAt` is
+  still an occurrence of its schedule but passed without a claim gets one
+  mark for all the runs it missed: `lastStatus: 'error'`, a `lastError` like
+  `Missed: 3 scheduled runs from 2026-11-24 20:00 to 2026-11-26 20:00 (UTC)
+  did not start. Missed runs are never run late; the next run is at …`,
+  `lastScheduledFor` set to the last missed slot and `nextRunAt` to the next
+  one. Missed runs are not run late; the next occurrence runs as usual and
+  its claim clears `lastError`. The `[ScheduledTasks] recurring task missed
+  runs` warning in the server log is the only lasting record. A task that
+  runs more often than hourly is marked only when the gap is at least an
+  hour, so a quick restart does not flag every minutely loop. A stored slot
+  that is no longer an occurrence (the schedule changed meanwhile) is not
+  reported. Marks are state writes only: no run event, no notification.
+- `GET /health` carries `scheduledTasks: { loaded, lastLoadAt, loadErrors }`
+  from memory (no lock, no disk). `loaded` is true once every project loaded
+  and none is failing. The top-level `status` stays `ok` regardless.
+- Saving an enabled one-time task whose new slot is not ahead is rejected
+  with 400. Re-saving a task whose slot is unchanged is allowed (callers
+  re-send whole tasks to toggle them), and so is a portable-settings import.
 
 Manual `runNow` does not claim a schedule occurrence. It also runs paused
 (`enabled: false`) tasks — that is the point of the button — while scheduled
@@ -251,8 +314,9 @@ the project config state store.
 
 ## Loop reconciliation rules
 
-`projectConfigRuntime.reconcileLoopTasks(projectID, loops)` runs inside the
-project write lock on every `syncProject` when the project path is known:
+`projectConfigRuntime.reconcileLoopTasks(projectID, loops)` runs on every
+`syncProject` when the project path is known; it takes the project write lock
+only when the reconciled list differs from the stored one:
 
 - **Identity.** For loop-owned tasks (carrying the `loopFile` marker) identity
   is the loop file path: a loop takes its task over regardless of the task's

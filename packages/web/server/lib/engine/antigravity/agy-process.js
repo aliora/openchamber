@@ -4,7 +4,9 @@ import readline from 'node:readline';
 import { z } from 'zod';
 import { toolServerEnvironment } from '../tool-server.js';
 import { appendAttachmentPaths } from '../attachment-delivery.js';
-import { spawnAgyProcess, terminateAgyProcess } from './platform.js';
+import { agyKeepsAccountApart, agyLogSizes, sharedSignInError, waitUntilAgyKeepsAccountApart } from './account-guard.js';
+import { DEFAULT_MODEL } from './model-catalog.js';
+import { AGY_ACCOUNT_HOME_ENV, spawnAgyProcess, terminateAgyProcess } from './platform.js';
 import { watchAgyQuestions } from './question-hook.js';
 import { agyServerName, writeAgyToolPlugin } from './tool-plugin.js';
 import { agyToolCall, agyToolResult } from './tool-calls.js';
@@ -19,7 +21,7 @@ import { agyToolCall, agyToolResult } from './tool-calls.js';
 // does not allow is refused inside agy and the agent sees the refusal. This
 // process therefore never emits `permission.requested`.
 
-export const DEFAULT_MODEL = 'default';
+export { DEFAULT_MODEL };
 
 const PERMISSION_FLAGS = {
   default: [],
@@ -147,6 +149,12 @@ const NOT_SIGNED_IN = {
   message: 'Antigravity is not signed in, so it cannot answer. Run `agy` in a terminal and type /login, or sign in from the setup wizard or Settings → Engines, then send the prompt again.',
 };
 
+// `agy` in a terminal signs in This computer's account, never a named one.
+const NAMED_ACCOUNT_NOT_SIGNED_IN = {
+  type: 'AuthRequired',
+  message: "This chat's Antigravity account is not signed in, so it cannot answer. Sign in to it under Settings → Engines → Antigravity → Accounts, then send the prompt again.",
+};
+
 const DENIED_TOOL_ERROR = /denied permission/i;
 const REFUSED_TOOL_PERMISSIONS = { run_command: 'command' };
 const FINISHED_TOOL_STATES = new Set(['DONE', 'ERROR']);
@@ -168,6 +176,7 @@ export class AgyProcess extends EventEmitter {
     effort,
     permissionMode,
     engineState,
+    env = process.env,
     toolServer = null,
     toolInstructions = null,
     toolPluginDirectory,
@@ -190,10 +199,13 @@ export class AgyProcess extends EventEmitter {
     this.questionHook = null;
     this.questions = new Map();
     this.cwd = cwd || process.cwd();
+    this.env = env;
     this.spawnProcess = spawnProcess;
     this.terminateProcess = terminateProcess;
 
     this.child = null;
+    this.accountLog = null;
+    this.refusal = null;
     this.isAlive = false;
     this.aborting = false;
     this.queue = [];
@@ -206,9 +218,12 @@ export class AgyProcess extends EventEmitter {
     return this.child?.pid ?? null;
   }
 
-  start() {
-    if (this.child) return Promise.resolve();
-    const spawnOptions = { cwd: this.cwd };
+  async start() {
+    if (this.child) return;
+    const home = this.env?.[AGY_ACCOUNT_HOME_ENV];
+    const logSizes = home && agyLogSizes(home);
+    this.accountLog = home ? { home, sizes: logSizes } : null;
+    const spawnOptions = { cwd: this.cwd, env: this.env };
     if (this.toolServer || this.askQuestions) {
       this.toolPlugin = writeAgyToolPlugin({
         toolServer: this.toolServer,
@@ -217,7 +232,7 @@ export class AgyProcess extends EventEmitter {
       }, this.toolPluginDirectory);
       this.args = buildAgyCliArgs({ ...this.cliOptions, addDir: this.toolPlugin.root });
     }
-    if (this.toolServer) spawnOptions.env = toolServerEnvironment(this.toolServer.url);
+    if (this.toolServer) spawnOptions.env = toolServerEnvironment(this.toolServer.url, this.env);
     if (this.askQuestions) {
       this.questionHook = watchAgyQuestions({
         directory: this.toolPlugin.plugin,
@@ -244,19 +259,40 @@ export class AgyProcess extends EventEmitter {
       this.emit('error', error);
     });
     this.child.on('exit', (code, signal) => this.handleExit(code, signal));
-    return Promise.resolve();
+    if (home && !await waitUntilAgyKeepsAccountApart(home, logSizes, { child: this.child })) {
+      await this.terminateProcess(this.child);
+      throw sharedSignInError();
+    }
   }
 
   sendUserMessage(text, attachments = []) {
+    if (this.refusal) throw this.refusal;
     if (!this.isAlive || !this.child.stdin.writable) {
       throw new Error('Antigravity process stdin is not writable');
     }
     this.queue.push(appendAttachmentPaths(String(text), attachments, () => true));
     this.writeNextPrompt();
+    if (this.refusal) throw this.refusal;
   }
 
+  keepsAccountApart() {
+    try {
+      return agyKeepsAccountApart(this.accountLog.home, this.accountLog.sizes);
+    } catch {
+      return false;
+    }
+  }
+
+  // Every prompt reaches agy here, so a named account's log is checked right
+  // before each write; a refusal drops the queue and stops the process.
   writeNextPrompt() {
     if (this.turn || this.queue.length === 0) return;
+    if (this.accountLog && !this.keepsAccountApart()) {
+      this.queue = [];
+      this.refusal = sharedSignInError();
+      void this.terminateProcess(this.child);
+      return;
+    }
     const content = this.queue.shift();
     this.turn = { stepUsage: new Map(), announcedTools: new Set(), finishedTools: new Set(), failed: false, answered: false };
     this.child.stdin.write(`${JSON.stringify({ event: 'user', message: { content } })}\n`);
@@ -317,9 +353,13 @@ export class AgyProcess extends EventEmitter {
     this.emit('tool.completed', metadata ? { ...result, metadata } : result);
   }
 
+  notSignedIn() {
+    return this.env?.[AGY_ACCOUNT_HOME_ENV] ? NAMED_ACCOUNT_NOT_SIGNED_IN : NOT_SIGNED_IN;
+  }
+
   handleResult(result) {
     if (result?.status !== 'SUCCESS') {
-      this.completeTurn('failed', AUTH_FAILURE.test(result?.error ?? '') ? NOT_SIGNED_IN : undefined);
+      this.completeTurn('failed', AUTH_FAILURE.test(result?.error ?? '') ? this.notSignedIn() : undefined);
       return;
     }
     const deniedActions = result.denied_actions ?? [];
@@ -350,7 +390,9 @@ export class AgyProcess extends EventEmitter {
     const completed = { outcome: turn.failed ? 'failed' : outcome, usage: toEngineUsage(turn.stepUsage) };
     if (error) completed.error = error;
     this.emit('turn.completed', completed);
+    const refused = this.refusal;
     this.writeNextPrompt();
+    if (this.refusal && !refused) this.emit('error', this.refusal);
   }
 
   askQuestion({ id, title, questions }) {

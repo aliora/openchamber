@@ -612,7 +612,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
     const directory = directoryOf(req);
     const selected = requestRegistry(req);
     const results = await Promise.allSettled(selected.list().map((adapter) => adapter.ensureModelCatalog?.(directory)));
-    const catalogErrors = requestEngines(req).flatMap((adapter, index) => results[index].status === 'rejected' ? [{ engine: adapter.id, message: 'Model discovery failed.' }] : []);
+    const catalogErrors = requestEngines(req).flatMap((adapter, index) => results[index].status === 'rejected' ? [{ engine: adapter.id, message: results[index].reason instanceof AccountError ? results[index].reason.message : 'Model discovery failed.' }] : []);
     res.json({ location: { directory }, data: listModelInfos(selected, directory), ...(catalogErrors.length ? { catalogErrors } : {}) });
   }));
   app.get('/api/model/default', answerAccountErrors((req, res) => {
@@ -809,6 +809,17 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
     return parent?.engine === engine ? parent.accountId ?? 'default' : undefined;
   };
 
+  const pickedModelId = async (adapter, cwd) => {
+    const settings = await dependencies.readSettings?.();
+    const listed = adapter.modelCatalog(cwd).models;
+    for (const key of ['lastSelectedModel', 'defaultModel']) {
+      const [providerID, ...rest] = String(settings?.[key] ?? '').split('/');
+      const modelID = rest.join('/');
+      if (providerID === adapter.providerID && listed.some((model) => model.id === modelID)) return modelID;
+    }
+    return undefined;
+  };
+
   const createSession = async (body, cwd) => {
     if (Object.hasOwn(body, 'accountLabel')) return { error: 'accountLabel is derived from accountId. Remove it and retry.', field: 'accountLabel' };
     if (Object.hasOwn(body, 'accountId') && !accountIdSchema.safeParse(body.accountId).success) return { error: 'accountId must be an account id', field: 'accountId' };
@@ -816,8 +827,8 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
     if (!adapter) return { error: `Unknown engine: ${body.engine}` };
     try { adapter = accounts.adapter(adapter, await initialAccountId(body, adapter.id)); }
     catch (error) { return { error: error.message, field: 'accountId' }; }
-    try { await adapter.ensureModelCatalog?.(cwd); } catch { return { error: 'Model discovery failed for the selected engine.' }; }
-    const model = body.model?.id || body.model || adapter.modelCatalog(cwd).defaultModel;
+    try { await adapter.ensureModelCatalog?.(cwd); } catch (error) { return { error: error instanceof AccountError ? error.message : 'Model discovery failed for the selected engine.' }; }
+    const model = body.model?.id || body.model || await pickedModelId(adapter, cwd) || adapter.modelCatalog(cwd).defaultModel;
     const settings = readSessionSettings({
       model,
       effort: body.effort || body.model?.variant || undefined,

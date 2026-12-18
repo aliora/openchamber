@@ -20,7 +20,7 @@ export const AMBIENT_ACCOUNT_ID = 'default';
 export const engineAccountName = (account: { id: string; label: string }, ambientName: string): string =>
   account.id === AMBIENT_ACCOUNT_ID ? ambientName : account.label;
 
-export const MULTI_ACCOUNT_ENGINES = ['claude', 'codex'] as const;
+export const MULTI_ACCOUNT_ENGINES = ['claude', 'codex', 'antigravity'] as const;
 export type MultiAccountEngine = typeof MULTI_ACCOUNT_ENGINES[number];
 export const isMultiAccountEngine = (engine: string | undefined): engine is MultiAccountEngine =>
   MULTI_ACCOUNT_ENGINES.some((candidate) => candidate === engine);

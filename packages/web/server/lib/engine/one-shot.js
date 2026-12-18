@@ -35,7 +35,7 @@ const ENGINES = {
   },
   antigravity: {
     smallModel: /flash/,
-    spawn: (args) => spawnAgyProcess(args, { cwd: os.tmpdir() }),
+    spawn: (args, env) => spawnAgyProcess(args, { cwd: os.tmpdir(), env }),
     args: (model, prompt) => ['-p', prompt, '--model', model, '--output-format', 'json', '--disable-slash-commands'],
     promptOnStdin: false,
     read: (stdout) => {

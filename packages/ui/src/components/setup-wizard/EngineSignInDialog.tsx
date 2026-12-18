@@ -199,7 +199,14 @@ export const EngineSignInPanel: React.FC<EngineSignInPanelProps> = ({
   );
 };
 
-type EngineSignInDialogProps = { engine: EngineId; accountId?: string; onClose: () => void };
+export const EngineSignInTitle: React.FC<{ engineName: string; accountName?: string }> = ({ engineName, accountName }) => {
+  const { t } = useI18n();
+  return accountName
+    ? t('engines.signInDialog.accountTitle', { engine: engineName, account: accountName })
+    : t('engines.signInDialog.title', { engine: engineName });
+};
+
+type EngineSignInDialogProps = { engine: EngineId; accountId?: string; accountName?: string; onClose: () => void };
 
 const OpenCodeSignInDialog: React.FC<EngineSignInDialogProps> = ({ engine, onClose }) => {
   const { t } = useI18n();
@@ -241,7 +248,7 @@ export const EngineSignInDialog: React.FC<EngineSignInDialogProps> = (props) => 
   ? <OpenCodeSignInDialog {...props} />
   : <ManagedEngineSignInDialog {...props} />;
 
-const ManagedEngineSignInDialog: React.FC<EngineSignInDialogProps> = ({ engine, accountId, onClose }) => {
+const ManagedEngineSignInDialog: React.FC<EngineSignInDialogProps> = ({ engine, accountId, accountName, onClose }) => {
   const { t } = useI18n();
   const snapshot = useEngineSetupStore((state) => state.snapshots.get(engine));
   const host = useScopedHostRuntime();
@@ -294,7 +301,7 @@ const ManagedEngineSignInDialog: React.FC<EngineSignInDialogProps> = ({ engine, 
     <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent ref={popupRef} initialFocus={popupRef} className="max-w-md" layerClassName="z-[70]" backdropProps={{ className: 'z-[70]' }}>
         <DialogHeader>
-          <DialogTitle>{t('engines.signInDialog.title', { engine: engineName })}</DialogTitle>
+          <DialogTitle><EngineSignInTitle engineName={engineName} accountName={accountName} /></DialogTitle>
           <DialogDescription>{t('engines.signInDialog.description')}</DialogDescription>
         </DialogHeader>
         <EngineSignInPanel

@@ -6,7 +6,7 @@ import type { EngineId } from '@/components/setup-wizard/engineSetupModel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { changeEngineAccount, engineAccountName, fetchEngineAccountAuth, fetchEngineAccounts, notifyEngineAccountsChanged, subscribeEngineAccountChanges, type EngineAccount, type EngineAccounts } from '@/lib/engineAccounts';
+import { changeEngineAccount, engineAccountName, fetchEngineAccountAuth, fetchEngineAccounts, isMultiAccountEngine, notifyEngineAccountsChanged, subscribeEngineAccountChanges, type EngineAccount, type EngineAccounts } from '@/lib/engineAccounts';
 import { useI18n } from '@/lib/i18n';
 import { useScopedHostRuntime } from './engineHost';
 import { useQuotaStore } from '@/stores/useQuotaStore';
@@ -78,7 +78,7 @@ export const EngineAccountsSection = ({ engine, enterpriseMode }: { engine: Engi
       await host.run(() => changeEngineAccount(engine, action, account?.id, label.trim()));
       if (!isCurrent()) return;
       host.run(notifyEngineAccountsChanged);
-      if (engine === 'claude' || engine === 'codex') {
+      if (isMultiAccountEngine(engine)) {
         await host.run(() => useQuotaStore.getState().fetchProviderQuota(engine, true));
       }
       if (!isCurrent()) return;
@@ -88,6 +88,8 @@ export const EngineAccountsSection = ({ engine, enterpriseMode }: { engine: Engi
       if (isCurrent()) setError(reason instanceof Error ? reason.message : t('engines.accounts.failed'));
     } finally { if (isCurrent()) setBusy(false); }
   };
+  const signingInAccount = accounts?.data.find((account) => account.id === signingIn);
+  const signingInName = signingInAccount ? engineAccountName(signingInAccount, t('engines.accounts.ambient')) : undefined;
   return (
     <SettingsSection title={t('engines.accounts.title')} info={t('engines.accounts.info')} settingsItem="providers.engine-accounts" contentClassName="space-y-3"
       headerAction={<Button size="sm" variant="outline" disabled={busy} onClick={() => setRevision((value) => value + 1)}>{t('engines.page.refresh')}</Button>}>
@@ -103,7 +105,7 @@ export const EngineAccountsSection = ({ engine, enterpriseMode }: { engine: Engi
         </SettingsStackedField>
       </> : null}
       {enterpriseMode ? <p className="typography-meta text-muted-foreground">{t('engineSetup.enterpriseLogin')}</p> : null}
-      {signingIn ? <EngineSignInDialog engine={engine} accountId={signingIn} onClose={() => { setSigningIn(null); setRevision((value) => value + 1); }} /> : null}
+      {signingIn ? <EngineSignInDialog engine={engine} accountId={signingIn} accountName={signingInName} onClose={() => { setSigningIn(null); setRevision((value) => value + 1); }} /> : null}
       <Dialog open={removing !== null} onOpenChange={(open) => { if (!open) setRemoving(null); }}>
         <DialogContent className="max-w-md"><DialogHeader><DialogTitle>{t('settings.providers.accounts.remove')}</DialogTitle><DialogDescription>{t('filesView.dialog.delete.description', { name: removing?.label ?? '' })}</DialogDescription></DialogHeader>
           <DialogFooter><Button variant="outline" onClick={() => setRemoving(null)}>{t('dialog.common.actions.cancel')}</Button><Button variant="destructive" disabled={busy} onClick={() => { if (removing) void mutate('remove', removing); }}>{t('settings.providers.accounts.remove')}</Button></DialogFooter>

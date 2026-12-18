@@ -18,6 +18,7 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "This computer's account",
     "sessions.scheduledTasks.editor.account": "Runs on the {account} account",
     "sessions.scheduledTasks.editor.accountDefault": "Runs on the default account for new chats",
+    "engines.signInDialog.accountTitle": "Sign in to {engine} · {account}",
   },
   "tr": {
     "engines.accounts.title": "Hesaplar",
@@ -38,6 +39,7 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "Bu bilgisayarın hesabı",
     "sessions.scheduledTasks.editor.account": "{account} hesabında çalışır",
     "sessions.scheduledTasks.editor.accountDefault": "Yeni sohbetler için varsayılan hesapta çalışır",
+    "engines.signInDialog.accountTitle": "{engine} girişi · {account}",
   },
   "de": {
     "engines.accounts.title": "Konten",
@@ -58,6 +60,7 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "Konto dieses Computers",
     "sessions.scheduledTasks.editor.account": "Läuft mit dem Konto {account}",
     "sessions.scheduledTasks.editor.accountDefault": "Läuft mit dem Standardkonto für neue Chats",
+    "engines.signInDialog.accountTitle": "Bei {engine} anmelden · {account}",
   },
   "fr": {
     "engines.accounts.title": "Comptes",
@@ -78,6 +81,7 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "Compte de cet ordinateur",
     "sessions.scheduledTasks.editor.account": "S'exécute avec le compte {account}",
     "sessions.scheduledTasks.editor.accountDefault": "S'exécute avec le compte par défaut des nouvelles conversations",
+    "engines.signInDialog.accountTitle": "Se connecter à {engine} · {account}",
   },
   "nl": {
     "engines.accounts.title": "Accounts",
@@ -98,6 +102,7 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "Account van deze computer",
     "sessions.scheduledTasks.editor.account": "Draait op het account {account}",
     "sessions.scheduledTasks.editor.accountDefault": "Draait op het standaardaccount voor nieuwe chats",
+    "engines.signInDialog.accountTitle": "Aanmelden bij {engine} · {account}",
   },
   "es": {
     "engines.accounts.title": "Cuentas",
@@ -118,6 +123,7 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "Cuenta de este equipo",
     "sessions.scheduledTasks.editor.account": "Se ejecuta con la cuenta {account}",
     "sessions.scheduledTasks.editor.accountDefault": "Se ejecuta con la cuenta predeterminada de los chats nuevos",
+    "engines.signInDialog.accountTitle": "Iniciar sesión en {engine} · {account}",
   },
   "pt-BR": {
     "engines.accounts.title": "Contas",
@@ -138,6 +144,7 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "Conta deste computador",
     "sessions.scheduledTasks.editor.account": "Executa com a conta {account}",
     "sessions.scheduledTasks.editor.accountDefault": "Executa com a conta padrão das novas conversas",
+    "engines.signInDialog.accountTitle": "Entrar no {engine} · {account}",
   },
   "ja": {
     "engines.accounts.title": "アカウント",
@@ -158,6 +165,7 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "このコンピューターのアカウント",
     "sessions.scheduledTasks.editor.account": "{account} アカウントで実行されます",
     "sessions.scheduledTasks.editor.accountDefault": "新しいチャットのデフォルトのアカウントで実行されます",
+    "engines.signInDialog.accountTitle": "{engine} にサインイン · {account}",
   },
   "ko": {
     "engines.accounts.title": "계정",
@@ -178,6 +186,7 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "이 컴퓨터의 계정",
     "sessions.scheduledTasks.editor.account": "{account} 계정으로 실행됩니다",
     "sessions.scheduledTasks.editor.accountDefault": "새 채팅의 기본 계정으로 실행됩니다",
+    "engines.signInDialog.accountTitle": "{engine} 로그인 · {account}",
   },
   "pl": {
     "engines.accounts.title": "Konta",
@@ -198,6 +207,7 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "Konto tego komputera",
     "sessions.scheduledTasks.editor.account": "Działa na koncie {account}",
     "sessions.scheduledTasks.editor.accountDefault": "Działa na koncie domyślnym dla nowych czatów",
+    "engines.signInDialog.accountTitle": "Zaloguj się do {engine} · {account}",
   },
   "uk": {
     "engines.accounts.title": "Облікові записи",
@@ -218,6 +228,7 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "Обліковий запис цього комп'ютера",
     "sessions.scheduledTasks.editor.account": "Виконується з обліковим записом {account}",
     "sessions.scheduledTasks.editor.accountDefault": "Виконується з обліковим записом за замовчуванням для нових чатів",
+    "engines.signInDialog.accountTitle": "Вхід до {engine} · {account}",
   },
   "ar": {
     "engines.accounts.title": "الحسابات",
@@ -238,6 +249,7 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "حساب هذا الكمبيوتر",
     "sessions.scheduledTasks.editor.account": "يعمل بالحساب {account}",
     "sessions.scheduledTasks.editor.accountDefault": "يعمل بالحساب الافتراضي للمحادثات الجديدة",
+    "engines.signInDialog.accountTitle": "تسجيل الدخول إلى {engine} · {account}",
   },
   "he": {
     "engines.accounts.title": "חשבונות",
@@ -258,6 +270,7 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "החשבון של המחשב הזה",
     "sessions.scheduledTasks.editor.account": "רץ עם החשבון {account}",
     "sessions.scheduledTasks.editor.accountDefault": "רץ עם החשבון המוגדר כברירת מחדל לשיחות חדשות",
+    "engines.signInDialog.accountTitle": "התחברות אל {engine} · {account}",
   },
   "zh-CN": {
     "engines.accounts.title": "账户",
@@ -278,6 +291,7 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "此电脑的账户",
     "sessions.scheduledTasks.editor.account": "使用 {account} 账户运行",
     "sessions.scheduledTasks.editor.accountDefault": "使用新聊天的默认账户运行",
+    "engines.signInDialog.accountTitle": "登录 {engine} · {account}",
   },
   "zh-TW": {
     "engines.accounts.title": "帳戶",
@@ -298,5 +312,6 @@ export const engineAccountsI18n = {
     "engines.accounts.ambient": "此電腦的帳戶",
     "sessions.scheduledTasks.editor.account": "使用 {account} 帳戶執行",
     "sessions.scheduledTasks.editor.accountDefault": "使用新聊天的預設帳戶執行",
+    "engines.signInDialog.accountTitle": "登入 {engine} · {account}",
   },
 } as const;

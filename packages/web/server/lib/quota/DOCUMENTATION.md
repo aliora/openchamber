@@ -72,7 +72,7 @@ Codex quota reads `GET https://chatgpt.com/backend-api/wham/usage` with the Chat
 
 Antigravity quota is what `agy` itself reports, read through the CLI rather than any Google endpoint; OpenChamber never reads agy's token files.
 
-- **Configured** when `agy models` lists models (`getAgyAuthStatus` in `engine/antigravity/adapter.js`). Without a sign-in no print-mode command runs, since print mode could start a sign-in.
+- **Configured** when `agy models` lists models (`getAgyAuthStatus` in `engine/antigravity/adapter.js`). A named account runs every command in that account's environment, and its results are cached per account. Without a sign-in no print-mode command runs, since print mode could start a sign-in.
 - **Limits** come from `agy -p /usage --output-format json`, a slash command that answers without a model turn (`num_turns` 0, no tokens). Each bucket of each `command.data.groups[]` becomes the window `<group name> · <bucket window>` (`weekly` or `5h`), with `usedPercent` `(1 - remaining_fraction) * 100` and `resetAt` from `reset_time`. A bucket without a numeric fraction is skipped. The UI labels the part after ` · ` like any other window.
 - **Credits**: `agy -p /credits --output-format json` gives `remaining_credits`, shown as the `credits_balance` value. A failed credits read leaves it out.
 - **Caching**: the sign-in check and a successful result are kept for 60 seconds; a failed read is not cached. Each command has a 20 second limit.

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { discoverLoopFiles, loopFingerprint, parseLoopDefinition, setLoopFileEnabled } from './loops.js';
+import { computeNextRunAt } from './runtime.js';
 
 const samePath = (a, b) => a && b && path.resolve(a) === path.resolve(b);
 
@@ -10,6 +11,26 @@ const samePath = (a, b) => a && b && path.resolve(a) === path.resolve(b);
 // `.agents/loops` is a repository loop, even where it is also the user folder.
 const isRepositoryLoop = (projectPath, loopFile) => discoverLoopFiles(projectPath)
   .some((entry) => entry.scope === 'project' && entry.filePath === loopFile);
+
+// A once task saved with its slot already behind it would be accepted, stay
+// enabled and never run. Only a new slot is checked: callers re-send whole
+// tasks to toggle them, and the scheduler reports an old slot as missed.
+const assertOnceSlotAhead = (taskInput, previous) => {
+  const schedule = taskInput.schedule;
+  if (schedule?.kind !== 'once') return;
+  if ((taskInput.enabled ?? previous?.enabled ?? true) === false) return;
+  const before = previous?.schedule;
+  const timezone = schedule.timezone ?? before?.timezone;
+  if (before?.kind === 'once' && before.date === schedule.date && before.time === schedule.time && before.timezone === timezone) return;
+  const candidate = { enabled: true, schedule: { ...schedule, timezone } };
+  // An unparseable date or time is left to the normalizer's own error.
+  if (!Number.isFinite(computeNextRunAt(candidate, 0))) return;
+  if (Number.isFinite(computeNextRunAt(candidate))) return;
+  throw new OpenChamberControlError(
+    `schedule.date and schedule.time are not in the future (${schedule.date} ${schedule.time}); a once task must be scheduled ahead`,
+    400,
+  );
+};
 
 export const createScheduledTaskService = (dependencies) => {
   const {
@@ -127,13 +148,14 @@ export const createScheduledTaskService = (dependencies) => {
     return scheduledTasksRuntime.syncProject(id);
   };
 
-  const upsert = async (projectID, taskInput) => {
+  const upsert = async (projectID, taskInput, { allowPastOnce = false } = {}) => {
     const { id } = await findProjectByID(projectID);
     if (!taskInput || typeof taskInput !== 'object') {
       throw new OpenChamberControlError('task payload is required', 400);
     }
     let upserted;
     const previous = taskInput.id ? (await projectConfigRuntime.listScheduledTasks(id)).find((task) => task.id === taskInput.id) : null;
+    if (!allowPastOnce) assertOnceSlotAhead(taskInput, previous);
     if (taskInput.targetSessionId && (taskInput.enabled !== false || previous?.targetSessionId !== taskInput.targetSessionId)) {
       await scheduledTasksRuntime.validateTarget(id, taskInput.targetSessionId);
     }

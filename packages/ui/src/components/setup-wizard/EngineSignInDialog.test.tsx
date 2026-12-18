@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nProvider } from '@/lib/i18n';
-import { EngineSignInPanel } from './EngineSignInDialog';
+import { EngineSignInPanel, EngineSignInTitle } from './EngineSignInDialog';
 import type { EngineLogin } from './engineSetupApi';
 
 const login = (values: Partial<EngineLogin>): EngineLogin => ({
@@ -67,5 +67,17 @@ describe('EngineSignInPanel', () => {
     const html = render(login({ state: 'succeeded' }));
     expect(html).toContain('Signed in.');
     expect(html).not.toContain('claude auth login');
+  });
+});
+
+describe('EngineSignInTitle', () => {
+  test('names the account a named sign-in goes to', () => {
+    const html = renderToStaticMarkup(<I18nProvider><EngineSignInTitle engineName="Antigravity" accountName="Work" /></I18nProvider>);
+    expect(html).toBe('Sign in to Antigravity · Work');
+  });
+
+  test('keeps the engine title when no account is named', () => {
+    const html = renderToStaticMarkup(<I18nProvider><EngineSignInTitle engineName="Antigravity" /></I18nProvider>);
+    expect(html).toBe('Sign in to Antigravity');
   });
 });

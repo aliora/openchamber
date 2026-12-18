@@ -1,14 +1,13 @@
 import { EngineAccounts } from '../engine/accounts.js';
 
-const SCOPED_PROVIDERS = ['claude', 'codex'];
+const SCOPED_PROVIDERS = ['claude', 'codex', 'antigravity'];
 
 const resolveProviderScope = (accounts, providerId, requestedAccountId) => {
   if (!SCOPED_PROVIDERS.includes(providerId)) return { accountId: 'default', configDir: undefined };
   const account = accounts.resolve(providerId, requestedAccountId);
-  return {
-    accountId: account.id,
-    configDir: account.id === 'default' ? undefined : accounts.home(providerId, account.id),
-  };
+  if (account.id === 'default') return { accountId: account.id, configDir: undefined };
+  const scope = { accountId: account.id, configDir: accounts.home(providerId, account.id) };
+  return providerId === 'antigravity' ? { ...scope, env: accounts.environment(providerId, account.id) } : scope;
 };
 
 export function registerQuotaRoutes(app, { getQuotaProviders, accounts = new EngineAccounts() }) {

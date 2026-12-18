@@ -1283,7 +1283,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'providers',
     titleKey: 'engines.accounts.title',
     descriptionKey: 'engines.accounts.info',
-    keywords: ['engine', 'account', 'profile', 'claude', 'codex', 'login', 'default'],
+    keywords: ['engine', 'account', 'profile', 'claude', 'codex', 'antigravity', 'login', 'default'],
   },
   {
     id: 'providers.models',

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import os from 'os';
 import path from 'path';
-import { mkdtemp, rm, mkdir, writeFile, stat, readdir } from 'fs/promises';
+import { mkdtemp, rm, mkdir, writeFile, stat, readdir, readFile } from 'fs/promises';
 import {
   computeNextRunAt,
   expandCommandGoalObjective,
@@ -274,7 +274,7 @@ Run daily.
       const healthyLoop = path.join(healthyPath, '.agents', 'loops', 'daily.md');
       await projectConfigRuntime.setLoopApproval('healthy', healthyLoop, loopFingerprint(parseLoopDefinition(healthyLoop)));
 
-      const warnings = [];
+      const errors = [];
       const runtime = createScheduledTasksRuntime({
         buildOpenCodeUrl: () => 'http://localhost',
         getOpenCodeAuthHeaders: () => ({}),
@@ -284,16 +284,17 @@ Run daily.
           { id: 'broken', path: brokenPath },
           { id: 'healthy', path: healthyPath },
         ],
-        logger: { warn: (...args) => warnings.push(args) },
+        logger: { warn: () => {}, error: (...args) => errors.push(args) },
       });
 
       await expect(runtime.start()).resolves.toBeUndefined();
 
       expect(runtime.getStatus().enabledScheduledTasksCount).toBe(1);
+      expect(runtime.getStatus().loadErrors).toEqual([expect.objectContaining({ projectID: 'broken', attempts: 1 })]);
       const healthyTasks = await projectConfigRuntime.listScheduledTasks('healthy');
       expect(healthyTasks.map((task) => task.id)).toEqual(['loop:project:daily']);
-      expect(warnings).toHaveLength(1);
-      expect(warnings[0][1]).toMatchObject({ projectID: 'broken' });
+      expect(errors).toHaveLength(1);
+      expect(errors[0][1]).toMatchObject({ projectID: 'broken', retryInMs: 5_000 });
       runtime.stop();
     } finally {
       await rm(tempRoot, { recursive: true, force: true });
@@ -788,4 +789,381 @@ describe('scheduled-tasks runtime waits for the turn to end', () => {
     expect(finalPatch()).toMatchObject({ lastStatus: 'error', lastError: 'scheduled task run timed out' });
     expect(hub.subscriberCount).toBe(0);
   });
+});
+
+describe('scheduled-tasks runtime read path and one-time slots', () => {
+  const SLOT = Date.UTC(2026, 10, 24, 20, 0, 0);
+  let tempRoot;
+  let projectConfigRuntime;
+
+  const onceTask = (id, overrides = {}) => ({
+    id,
+    name: id,
+    enabled: true,
+    schedule: { kind: 'once', date: '2026-11-24', time: '20:00', timezone: 'UTC' },
+    execution: { prompt: 'go', providerID: 'openai', modelID: 'gpt-5' },
+    state: { createdAt: SLOT - 86_400_000, updatedAt: SLOT - 86_400_000, lastStatus: 'idle', nextRunAt: SLOT },
+    ...overrides,
+  });
+  const dailyTask = (id) => ({
+    id,
+    name: id,
+    enabled: true,
+    schedule: { kind: 'daily', times: ['20:00'], timezone: 'UTC' },
+    execution: { prompt: 'go', providerID: 'openai', modelID: 'gpt-5' },
+    state: { createdAt: SLOT - 86_400_000, updatedAt: SLOT - 86_400_000, lastStatus: 'idle', nextRunAt: SLOT },
+  });
+
+  const seed = async (tasks) => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'oc-runtime-read-path-'));
+    await mkdir(path.join(tempRoot, 'repo'), { recursive: true });
+    await mkdir(path.join(tempRoot, 'config'), { recursive: true });
+    projectConfigRuntime = createProjectConfigRuntime({
+      fsPromises: await import('fs/promises'),
+      path,
+      projectsDirPath: path.join(tempRoot, 'config'),
+    });
+    await writeFile(projectConfigRuntime.resolveProjectConfigPath('proj'), JSON.stringify({ version: 1, scheduledTasks: tasks }), 'utf8');
+  };
+
+  const createRuntime = (overrides = {}) => createScheduledTasksRuntime({
+    buildOpenCodeUrl: () => 'http://localhost',
+    getOpenCodeAuthHeaders: () => ({}),
+    waitForOpenCodeReady: async () => {},
+    projectConfigRuntime,
+    listProjects: async () => [{ id: 'proj', path: path.join(tempRoot, 'repo') }],
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    ...overrides,
+  });
+
+  const stateOf = async (id) => (await projectConfigRuntime.listScheduledTasks('proj')).find((task) => task.id === id).state;
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await rm(tempRoot, { recursive: true, force: true });
+  });
+
+  it('lists an unchanged project without taking the project lock or writing', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(SLOT - 3_600_000);
+    await seed([dailyTask('daily'), onceTask('once')]);
+    const runtime = createRuntime();
+    await runtime.start();
+    const configPath = projectConfigRuntime.resolveProjectConfigPath('proj');
+    const before = await stat(configPath);
+    // Another live process holds the lock: a sync that waited for it would
+    // time out after 10 s instead of returning.
+    await writeFile(`${configPath}.lock`, JSON.stringify({ pid: process.pid, at: Date.now() }), 'utf8');
+
+    const startedAt = performance.now();
+    const tasks = await runtime.syncProject('proj');
+
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
+    expect(tasks.map((task) => task.id)).toEqual(['daily', 'once']);
+    expect((await stat(configPath)).mtimeMs).toBe(before.mtimeMs);
+    runtime.stop();
+  });
+
+  it('keeps the stored slot when a sync runs within the due slack of it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(SLOT - 3_600_000);
+    await seed([dailyTask('daily'), onceTask('once')]);
+    const runtime = createRuntime();
+    await runtime.start();
+
+    vi.setSystemTime(SLOT - 2_000);
+    await runtime.syncProject('proj');
+
+    expect((await stateOf('daily')).nextRunAt).toBe(SLOT);
+    expect((await stateOf('once')).nextRunAt).toBe(SLOT);
+    runtime.stop();
+  });
+
+  it('marks a one-time task whose slot passed while the server was down as missed, once', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(SLOT + 600_000);
+    await seed([
+      onceTask('missed'),
+      onceTask('ran', { state: { createdAt: SLOT, updatedAt: SLOT, lastStatus: 'success', lastRunAt: SLOT, lastScheduledFor: SLOT } }),
+      onceTask('paused', { enabled: false }),
+    ]);
+    const runtime = createRuntime();
+    await runtime.start();
+
+    const missed = await stateOf('missed');
+    expect(missed).toMatchObject({ lastStatus: 'error', lastScheduledFor: SLOT });
+    expect(missed.lastError).toMatch(/^Missed: the one-time run at 2026-11-24 20:00 \(UTC\) did not start/);
+    expect(missed.nextRunAt).toBeUndefined();
+    expect(missed.lastRunAt).toBeUndefined();
+    expect(await stateOf('ran')).toMatchObject({ lastStatus: 'success', lastScheduledFor: SLOT });
+    expect((await stateOf('paused')).lastStatus).toBe('idle');
+
+    const updateSpy = vi.spyOn(projectConfigRuntime, 'updateScheduledTaskStateIf');
+    await runtime.syncProject('proj');
+    expect(updateSpy).not.toHaveBeenCalled();
+    runtime.stop();
+  });
+
+  it('leaves a one-time slot that just passed to its claim on later syncs', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(SLOT - 3_600_000);
+    await seed([onceTask('once')]);
+    const runtime = createRuntime();
+    await runtime.start();
+
+    vi.setSystemTime(SLOT + 30_000);
+    await runtime.syncProject('proj');
+    expect((await stateOf('once')).lastStatus).toBe('idle');
+
+    vi.setSystemTime(SLOT + 120_000);
+    await runtime.syncProject('proj');
+    expect((await stateOf('once')).lastStatus).toBe('error');
+    runtime.stop();
+  });
+
+  it('retries a project whose tasks failed to load and reports it until it loads', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(SLOT - 3_600_000);
+    await seed([dailyTask('daily')]);
+    const configPath = projectConfigRuntime.resolveProjectConfigPath('proj');
+    const healthy = await readFile(configPath, 'utf8');
+    await writeFile(configPath, '{ not json', 'utf8');
+    const errors = [];
+    const runtime = createRuntime({ logger: { info: () => {}, warn: () => {}, error: (...args) => errors.push(args) } });
+
+    await runtime.start();
+    expect(runtime.getStatus()).toMatchObject({
+      enabledScheduledTasksCount: 0,
+      loadErrors: [expect.objectContaining({ projectID: 'proj', attempts: 1 })],
+    });
+    expect(errors[0][0]).toBe('[ScheduledTasks] failed to load project tasks; retrying');
+
+    expect(runtime.getLoadState()).toMatchObject({ loaded: false, lastLoadAt: null });
+
+    await writeFile(configPath, healthy, 'utf8');
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(runtime.getStatus().loadErrors).toEqual([]));
+    expect(runtime.getStatus().enabledScheduledTasksCount).toBe(1);
+    const loadState = runtime.getLoadState();
+    expect(loadState).toMatchObject({ loaded: true, loadErrors: [] });
+    expect(loadState.lastLoadAt).toBeGreaterThanOrEqual(SLOT - 3_600_000 + 5_000);
+    runtime.stop();
+  });
+
+  const cronTask = (id, cron, nextRunAt) => ({
+    id,
+    name: id,
+    enabled: true,
+    schedule: { kind: 'cron', cron, timezone: 'UTC' },
+    execution: { prompt: 'go', providerID: 'openai', modelID: 'gpt-5' },
+    state: { createdAt: SLOT - 86_400_000, updatedAt: SLOT - 86_400_000, lastStatus: 'success', nextRunAt },
+  });
+
+  it('marks the runs a recurring task missed while the server was down once, and keeps its schedule', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(SLOT + 2 * 86_400_000 + 3_600_000);
+    await seed([dailyTask('daily')]);
+    const runtime = createRuntime();
+    await runtime.start();
+
+    const state = await stateOf('daily');
+    expect(state).toMatchObject({
+      lastStatus: 'error',
+      lastScheduledFor: SLOT + 2 * 86_400_000,
+      nextRunAt: SLOT + 3 * 86_400_000,
+    });
+    expect(state.lastError).toBe('Missed: 3 scheduled runs from 2026-11-24 20:00 to 2026-11-26 20:00 (UTC) did not start. Missed runs are never run late; the next run is at 2026-11-27 20:00.');
+    expect(state.lastRunAt).toBeUndefined();
+
+    const updateSpy = vi.spyOn(projectConfigRuntime, 'updateScheduledTaskStateIf');
+    await runtime.syncProject('proj');
+    expect(updateSpy).not.toHaveBeenCalled();
+    runtime.stop();
+  });
+
+  it('does not mark missed runs that another process ran between the read and the write', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(SLOT + 2 * 86_400_000 + 3_600_000);
+    await seed([dailyTask('daily')]);
+    const conditionalUpdate = projectConfigRuntime.updateScheduledTaskStateIf;
+    vi.spyOn(projectConfigRuntime, 'updateScheduledTaskStateIf').mockImplementation(async (...args) => {
+      // Another process sharing the config ran the task and moved it on.
+      await projectConfigRuntime.updateScheduledTaskState('proj', 'daily', {
+        lastStatus: 'success',
+        lastRunAt: Date.now(),
+        nextRunAt: SLOT + 3 * 86_400_000,
+      });
+      return conditionalUpdate(...args);
+    });
+    const runtime = createRuntime();
+    await runtime.start();
+
+    const state = await stateOf('daily');
+    expect(state).toMatchObject({ lastStatus: 'success', nextRunAt: SLOT + 3 * 86_400_000 });
+    expect(state.lastError).toBeUndefined();
+    runtime.stop();
+  });
+
+  it('reports the scheduler as not loaded while a reload is failing, even after an earlier load', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(SLOT - 3_600_000);
+    await seed([dailyTask('daily')]);
+    const runtime = createRuntime();
+    await runtime.start();
+    expect(runtime.getLoadState().loaded).toBe(true);
+
+    await writeFile(projectConfigRuntime.resolveProjectConfigPath('proj'), '{ not json', 'utf8');
+    await runtime.syncAllProjects();
+
+    const loadState = runtime.getLoadState();
+    expect(loadState.lastLoadAt).not.toBeNull();
+    expect(loadState.loaded).toBe(false);
+    expect(loadState.loadErrors).toEqual([expect.objectContaining({ projectID: 'proj' })]);
+    runtime.stop();
+  });
+
+  it('does not report a frequent task for a short restart, only for a long gap', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(SLOT);
+    await seed([cronTask('minutely-short', '* * * * *', SLOT - 3 * 60_000), cronTask('minutely-long', '* * * * *', SLOT - 2 * 3_600_000)]);
+    const runtime = createRuntime();
+    await runtime.start();
+
+    expect(await stateOf('minutely-short')).toMatchObject({ lastStatus: 'success', nextRunAt: SLOT + 60_000 });
+    const long = await stateOf('minutely-long');
+    expect(long).toMatchObject({ lastStatus: 'error', nextRunAt: SLOT + 60_000 });
+    expect(long.lastError).toMatch(/^Missed: 121 scheduled runs from 2026-11-24 18:00 to 2026-11-24 20:00 \(UTC\)/);
+    runtime.stop();
+  });
+
+  it('does not report a stored slot of a schedule that changed while the server was down', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(SLOT + 86_400_000);
+    await seed([cronTask('moved', '30 7 * * *', SLOT)]);
+    const runtime = createRuntime();
+    await runtime.start();
+
+    expect((await stateOf('moved')).lastStatus).toBe('success');
+    runtime.stop();
+  });
+});
+
+describe('scheduled-tasks runtime around a slot', () => {
+  const SLOT = Date.UTC(2026, 10, 25, 20, 0, 0);
+  const DAY = 86_400_000;
+  let tempRoot;
+  let projectConfigRuntime;
+  let runs;
+  let runtimes;
+
+  const dailyTask = () => ({
+    id: 't',
+    name: 't',
+    enabled: true,
+    schedule: { kind: 'daily', times: ['20:00'], timezone: 'UTC' },
+    execution: { prompt: 'go', providerID: 'openai', modelID: 'gpt-5' },
+    state: { createdAt: SLOT - DAY, updatedAt: SLOT - DAY, lastStatus: 'idle', nextRunAt: SLOT },
+  });
+  const onceTask = () => ({
+    ...dailyTask(),
+    schedule: { kind: 'once', date: '2026-11-25', time: '20:00', timezone: 'UTC' },
+  });
+
+  // Real file I/O settles on the event loop, not on fake timers.
+  const settle = async (ms) => {
+    const end = performance.now() + ms;
+    while (performance.now() < end) await new Promise((resolve) => setImmediate(resolve));
+  };
+  const advance = async (ms, step = 250) => {
+    for (let left = ms; left > 0; left -= step) {
+      await vi.advanceTimersByTimeAsync(Math.min(step, left));
+      await settle(15);
+    }
+    await settle(60);
+  };
+
+  const setup = async (task, startAt, jitter) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(startAt);
+    vi.spyOn(Math, 'random').mockReturnValue(jitter);
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'oc-runtime-slot-'));
+    await mkdir(path.join(tempRoot, 'repo'), { recursive: true });
+    await mkdir(path.join(tempRoot, 'config'), { recursive: true });
+    projectConfigRuntime = createProjectConfigRuntime({
+      fsPromises: await import('fs/promises'),
+      path,
+      projectsDirPath: path.join(tempRoot, 'config'),
+    });
+    await writeFile(projectConfigRuntime.resolveProjectConfigPath('proj'), JSON.stringify({ version: 1, scheduledTasks: [task] }), 'utf8');
+    runs = [];
+    runtimes = [];
+  };
+
+  // A run is counted where it would create its session; it stops there.
+  const createProcess = (name) => {
+    const runtime = createScheduledTasksRuntime({
+      buildOpenCodeUrl: () => 'http://localhost',
+      getOpenCodeAuthHeaders: () => ({}),
+      waitForOpenCodeReady: async () => {
+        runs.push(name);
+        throw new Error('stop after dispatch');
+      },
+      projectConfigRuntime,
+      listProjects: async () => [{ id: 'proj', path: path.join(tempRoot, 'repo') }],
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    });
+    runtimes.push(runtime);
+    return runtime;
+  };
+
+  const taskState = async () => (await projectConfigRuntime.listScheduledTasks('proj'))[0].state;
+
+  afterEach(async () => {
+    for (const runtime of runtimes) runtime.stop();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    await rm(tempRoot, { recursive: true, force: true });
+  });
+
+  it.each([['daily', dailyTask], ['once', onceTask]])('runs a %s task exactly once while task list reads hammer its slot', async (_label, task) => {
+    await setup(task(), SLOT - 60_000, 0.99);
+    const runtime = createProcess('A');
+    await runtime.start();
+    await advance(50_000, 5_000);
+    for (let offset = -10_000; offset <= 8_000; offset += 500) {
+      await Promise.all([runtime.syncProject('proj'), runtime.syncProject('proj')]);
+      await advance(500);
+    }
+    await advance(3_000);
+
+    expect(runs).toEqual(['A']);
+    expect((await taskState()).lastScheduledFor).toBe(SLOT);
+  }, 60_000);
+
+  it.each([['daily', dailyTask], ['once', onceTask]])('lets a %s slot run when a second process starts just after it', async (_label, task) => {
+    await setup(task(), SLOT - 60_000, 0.99);
+    await createProcess('A').start();
+    await advance(60_100);
+    await createProcess('B').start();
+    await advance(70_000, 1_000);
+
+    expect(runs).toEqual(['A']);
+    const state = await taskState();
+    expect(state.lastScheduledFor).toBe(SLOT);
+    expect(state.lastError ?? '').not.toMatch(/^Missed/);
+  }, 60_000);
+
+  it.each([
+    ['daily', dailyTask, 'Missed: 1 scheduled run at 2026-11-25 20:00 (UTC)'],
+    ['once', onceTask, 'Missed: the one-time run at 2026-11-25 20:00 (UTC)'],
+  ])('does not run a %s slot late when the only process starts after it, and reports it after the grace', async (_label, task, message) => {
+    await setup(task(), SLOT + 3_000, 0.5);
+    await createProcess('A').start();
+    await advance(10_000, 1_000);
+    expect((await taskState()).lastStatus).toBe('idle');
+
+    await advance(60_000, 1_000);
+    expect(runs).toEqual([]);
+    expect((await taskState()).lastError).toMatch(new RegExp(`^${message.replace(/[()]/g, '\\$&')}`));
+  }, 60_000);
 });

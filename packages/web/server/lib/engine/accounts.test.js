@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
-import { EngineAccounts } from './accounts.js';
+import { AccountError, EngineAccounts } from './accounts.js';
+import { AGY_ACCOUNT_HOME_ENV } from './antigravity/platform.js';
 import { LocalSessionStore } from './store.js';
 import { registerEngineRoutes } from './routes.js';
 import { createEngineRegistry } from './registry.js';
@@ -33,8 +34,8 @@ describe('engine accounts', () => {
     expect(reload.resolve('codex').id).toBe('default');
     expect(() => reload.resolve('codex', first.id)).toThrow('Unknown account');
     expect(first.id).not.toBe(second.id);
-    expect(accounts.list('antigravity')).toEqual({ supported: false, data: [{ id: 'default', label: 'Default', isDefault: true }] });
-    expect(() => accounts.create('antigravity', 'Other')).toThrow('not supported');
+    expect(accounts.list('opencode')).toEqual({ supported: false, data: [{ id: 'default', label: 'Default', isDefault: true }] });
+    expect(() => accounts.create('opencode', 'Other')).toThrow('not supported');
   });
 
   it('rejects invalid names, duplicate names and path-shaped ids', () => {
@@ -69,6 +70,16 @@ describe('engine accounts', () => {
     // A subprocess receives the complete sanitized environment, without an inherited merge.
     const result = await runCli({ command: process.execPath, isWindows: false }, ['-e', 'process.stdout.write(JSON.stringify({key:process.env.OPENAI_API_KEY,home:process.env.CODEX_HOME}))'], { env });
     expect(JSON.parse(result.stdout)).toEqual({ home: env.CODEX_HOME });
+  });
+
+  it('gives a named Antigravity account its own home and no inherited Google credential', () => {
+    const profile = accounts.create('antigravity', 'Work');
+    const inherited = { GEMINI_API_KEY: 'key', GOOGLE_API_KEY: 'key', AGY_ADC_AUTH: '1', GOOGLE_APPLICATION_CREDENTIALS: '/adc.json', GOOGLE_CLOUD_PROJECT: 'p', SSH_CONNECTION: 'x', PATH: '/bin' };
+    const env = accounts.environment('antigravity', profile.id, inherited);
+    expect(env).toEqual({ PATH: '/bin', [AGY_ACCOUNT_HOME_ENV]: accounts.home('antigravity', profile.id) });
+    expect(fs.statSync(env[AGY_ACCOUNT_HOME_ENV]).isDirectory()).toBe(true);
+    const claude = accounts.create('claude', 'Work');
+    expect(accounts.environment('claude', claude.id, inherited).GEMINI_API_KEY).toBe('key');
   });
 
   it('rolls back a failed metadata write and keeps the original named home', () => {
@@ -214,6 +225,21 @@ describe('account routes and session binding', () => {
     expect((await removal).status).toBe(500);
     expect(accounts.resolve('claude', profile.id).id).toBe(profile.id);
     expect(fs.existsSync(accounts.home('claude', profile.id))).toBe(true);
+  });
+
+  it('tells why a named account was refused instead of a bare model discovery failure', async () => {
+    const profile = accounts.create('claude', 'Work');
+    const refusal = 'This CLI keeps the sign-in of a named account in the shared macOS Keychain.';
+    engine.readAccountModels = async ({ env }) => {
+      if (env) throw new AccountError(refusal, 409);
+      return engine.modelCatalog();
+    };
+    const created = await request('/api/sessions', 'POST', { engine: 'claude', accountId: profile.id });
+    expect(created.status).toBe(400);
+    expect(JSON.stringify(created.body)).toContain(refusal);
+    const scoped = accounts.adapter(engine, profile.id);
+    await expect(scoped.ensureModelCatalog()).rejects.toMatchObject({ status: 409, message: refusal });
+    expect(scoped.modelCatalog().error).toBe(refusal);
   });
 
   it('resumes removal after a server crash left the profile blocked', async () => {

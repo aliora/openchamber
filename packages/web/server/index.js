@@ -1106,6 +1106,9 @@ const sessionGoalRuntime = createSessionGoalRuntime({
     if (settings.notifyOnCompletion === false) {
       return;
     }
+    if (await notificationTriggerRuntime.isSessionMuted(sessionId, directory)) {
+      return;
+    }
     const title = status === 'complete'
       ? 'Goal complete'
       : (status === 'budgetLimited' ? 'Goal reached its token budget' : 'Goal blocked');
@@ -1845,8 +1848,8 @@ const scheduledTasksRuntime = createScheduledTasksRuntime({
   sessionKnowledgeRuntime,
   persistSessionGoal: (sessionID, directory, goal) =>
     persistSessionMetadataPatch(sessionID, { openchamber: { goal } }, { directory }),
-  markSessionScheduled: (sessionID, directory) =>
-    persistSessionMetadataPatch(sessionID, { openchamber: { kind: 'scheduled' } }, { directory }),
+  markSessionScheduled: (sessionID, directory, runMarker) =>
+    persistSessionMetadataPatch(sessionID, { openchamber: runMarker }, { directory }),
   setSessionAutoAccept: (sessionId, enabled, directory) => permissionAutoAcceptRuntime.setSessionPolicy(sessionId, enabled, directory),
   emitTaskRunEvent: (event) => {
     void projectConfigRuntime.listScheduledTasks(event.projectID)
@@ -2624,6 +2627,7 @@ async function main(options = {}) {
         bunBinaryResolved: resolvedBunBinary || null,
         desktopNotifyEnabled: ENV_DESKTOP_NOTIFY,
         apiOnly,
+        scheduledTasks: scheduledTasksRuntime.getLoadState(),
       };
     },
     // Port this instance serves on and the active tunnel's public URL (if

@@ -15,6 +15,16 @@ const JITTER_MAX_MS = 2_000;
 const TASK_TITLE_MAX_LENGTH = 120;
 const TASK_DUE_SLACK_MS = 5_000;
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
+const LOAD_RETRY_MIN_MS = 5_000;
+const LOAD_RETRY_MAX_MS = 60_000;
+// Long enough for a fired timer's claim, in this process or another one
+// sharing the config, to wait out the project lock, so a slot being claimed
+// right now is never reported as missed.
+const MISSED_GRACE_MS = 60_000;
+// A task that runs more often than this misses a run on every restart; only a
+// gap at least this long is worth reporting for it.
+const MISSED_NOTICE_MIN_MS = 60 * 60 * 1000;
+const MISSED_COUNT_LIMIT = 10_000;
 
 const buildTaskKey = (projectID, taskID) => `${projectID}:${taskID}`;
 
@@ -331,6 +341,11 @@ export const createScheduledTasksRuntime = (deps) => {
   const tasksByProject = new Map();
   const projectPathByID = new Map();
   const timersByTaskKey = new Map();
+  const armedRunAtByTaskKey = new Map();
+  const missedRecheckTimers = new Map();
+  const loadFailures = new Map();
+  let loadRetryTimer = null;
+  let lastLoadAt = null;
   const queuedTaskKeys = new Set();
   const runningTaskKeys = new Set();
   const runningCountByProject = new Map();
@@ -343,6 +358,7 @@ export const createScheduledTasksRuntime = (deps) => {
       clearTimeout(timer);
       timersByTaskKey.delete(taskKey);
     }
+    armedRunAtByTaskKey.delete(taskKey);
   };
 
   const clearProjectTimers = (projectID) => {
@@ -356,11 +372,19 @@ export const createScheduledTasksRuntime = (deps) => {
     }
   };
 
+  // Timers of tasks that are still there stay armed: syncTaskSchedule
+  // re-arms one only when its slot changes, so a sync never opens a window
+  // in which a due task has no timer.
   const setProjectTasks = (projectID, tasks) => {
-    clearProjectTimers(projectID);
     const taskMap = new Map();
     for (const task of tasks) {
       taskMap.set(task.id, task);
+    }
+    for (const taskID of tasksByProject.get(projectID)?.keys() ?? []) {
+      if (!taskMap.has(taskID)) {
+        clearTimerForKey(buildTaskKey(projectID, taskID));
+        queuedTaskKeys.delete(buildTaskKey(projectID, taskID));
+      }
     }
     tasksByProject.set(projectID, taskMap);
   };
@@ -399,6 +423,7 @@ export const createScheduledTasksRuntime = (deps) => {
     }, boundedDelay);
 
     timersByTaskKey.set(taskKey, timer);
+    armedRunAtByTaskKey.set(taskKey, nextRunAt);
   };
 
   const updateInMemoryTask = (projectID, nextTask) => {
@@ -412,21 +437,156 @@ export const createScheduledTasksRuntime = (deps) => {
     taskMap.set(nextTask.id, nextTask);
   };
 
+  const isOccurrenceOf = (task, runAt) => Number.isFinite(runAt)
+    && computeNextRunAt(task, runAt - TASK_DUE_SLACK_MS - 1) === runAt;
+
+  // A one-time slot that passed without being claimed.
+  const missedOnceSlot = (projectID, task, nowMs) => {
+    if (!task.enabled || task.schedule?.kind !== 'once') return null;
+    const taskKey = buildTaskKey(projectID, task.id);
+    if (queuedTaskKeys.has(taskKey) || runningTaskKeys.has(taskKey) || task.state?.lastStatus === 'running') return null;
+    // From the epoch, the next run of a once schedule is its slot.
+    const slot = computeNextRunAt(task, 0);
+    if (!Number.isFinite(slot) || slot > nowMs) return null;
+    const lastScheduledFor = task.state?.lastScheduledFor;
+    if (Number.isFinite(lastScheduledFor) && Math.abs(lastScheduledFor - slot) <= TASK_DUE_SLACK_MS) return null;
+    return slot;
+  };
+
+  const recordMissedOnce = async (projectID, task, slot) => {
+    const { date, time, timezone } = task.schedule;
+    const result = await projectConfigRuntime.updateScheduledTaskStateIf(
+      projectID,
+      task.id,
+      (candidate) => candidate.enabled
+        && candidate.state?.lastStatus !== 'running'
+        && !(Number.isFinite(candidate.state?.lastScheduledFor)
+          && Math.abs(candidate.state.lastScheduledFor - slot) <= TASK_DUE_SLACK_MS),
+      {
+        lastStatus: 'error',
+        lastError: `Missed: the one-time run at ${date} ${time} (${timezone}) did not start. One-time tasks are never run late; run it manually if it is still needed.`,
+        lastScheduledFor: slot,
+        nextRunAt: undefined,
+      },
+    );
+    if (result.updated) {
+      updateInMemoryTask(projectID, result.task);
+      logger.warn?.('[ScheduledTasks] one-time task missed its slot', { projectID, taskID: task.id, slot: new Date(slot).toISOString() });
+    }
+  };
+
+  // Recurring runs whose slots passed with nobody to claim them (the server
+  // was down or the project had not loaded), counted from the stored
+  // nextRunAt while it is still an occurrence of the schedule.
+  const missedRecurringRuns = (projectID, task, nowMs) => {
+    if (!task.enabled || !task.schedule || task.schedule.kind === 'once') return null;
+    const taskKey = buildTaskKey(projectID, task.id);
+    if (queuedTaskKeys.has(taskKey) || runningTaskKeys.has(taskKey) || task.state?.lastStatus === 'running') return null;
+    const first = task.state?.nextRunAt;
+    if (!isOccurrenceOf(task, first) || first > nowMs) return null;
+    const lastScheduledFor = task.state?.lastScheduledFor;
+    if (Number.isFinite(lastScheduledFor) && Math.abs(lastScheduledFor - first) <= TASK_DUE_SLACK_MS) return null;
+    const period = computeNextRunAt(task, first) - first;
+    if (period < MISSED_NOTICE_MIN_MS && nowMs - first < MISSED_NOTICE_MIN_MS) return null;
+    let last = first;
+    let count = 1;
+    for (let next = computeNextRunAt(task, last); Number.isFinite(next) && next <= nowMs && count < MISSED_COUNT_LIMIT; next = computeNextRunAt(task, last)) {
+      last = next;
+      count += 1;
+    }
+    return { first, last, count };
+  };
+
+  const recordMissedRecurring = async (projectID, task, { first, last, count }, nextRunAt) => {
+    const zone = task.schedule.timezone || DateTime.local().zoneName;
+    const format = (ms) => DateTime.fromMillis(ms, { zone }).toFormat('yyyy-LL-dd HH:mm');
+    const runs = count >= MISSED_COUNT_LIMIT ? `at least ${count} scheduled runs` : `${count} scheduled run${count === 1 ? '' : 's'}`;
+    const span = count === 1 ? `at ${format(first)}` : `from ${format(first)} to ${format(last)}`;
+    const next = Number.isFinite(nextRunAt) ? `the next run is at ${format(nextRunAt)}` : 'there is no next run';
+    const result = await projectConfigRuntime.updateScheduledTaskStateIf(
+      projectID,
+      task.id,
+      (candidate) => candidate.enabled
+        && candidate.state?.lastStatus !== 'running'
+        && candidate.state?.nextRunAt === first,
+      {
+        lastStatus: 'error',
+        lastError: `Missed: ${runs} ${span} (${zone}) did not start. Missed runs are never run late; ${next}.`,
+        lastScheduledFor: last,
+        nextRunAt,
+      },
+    );
+    if (result.updated) {
+      updateInMemoryTask(projectID, result.task);
+      logger.warn?.('[ScheduledTasks] recurring task missed runs', {
+        projectID,
+        taskID: task.id,
+        count,
+        first: new Date(first).toISOString(),
+        last: new Date(last).toISOString(),
+      });
+    }
+  };
+
+  const scheduleMissedRecheck = (projectID, at) => {
+    if (!started || missedRecheckTimers.has(projectID)) return;
+    const timer = setTimeout(() => {
+      missedRecheckTimers.delete(projectID);
+      void syncProject(projectID).catch((error) => {
+        logger.warn?.('[ScheduledTasks] missed-run recheck failed', { projectID, error: safeErrorMessage(error) });
+        scheduleMissedRecheck(projectID, Date.now() + MISSED_GRACE_MS);
+      });
+    }, Math.max(0, at - Date.now()) + 1_000);
+    timer.unref?.();
+    missedRecheckTimers.set(projectID, timer);
+  };
+
   const syncTaskSchedule = async (projectID, task) => {
     if (!task) {
       return;
     }
-    const nextRunAt = computeNextRunAt(task, Date.now());
-    const statePatch = {
-      nextRunAt: Number.isFinite(nextRunAt) ? nextRunAt : undefined,
+    const now = Date.now();
+    const taskKey = buildTaskKey(projectID, task.id);
+    const storedRunAt = task.state?.nextRunAt;
+    const computed = computeNextRunAt(task, now);
+    // A stored slot that is still the schedule's next occurrence is kept while
+    // it is ahead or its timer is waiting out the jitter: recomputing it
+    // within TASK_DUE_SLACK_MS of the slot would skip to the one after.
+    const keepStored = isOccurrenceOf(task, storedRunAt)
+      && (storedRunAt > now || armedRunAtByTaskKey.get(taskKey) === storedRunAt)
+      && !(Number.isFinite(computed) && computed < storedRunAt);
+    const nextRunAt = keepStored ? storedRunAt : (Number.isFinite(computed) ? computed : undefined);
+
+    if (armedRunAtByTaskKey.get(taskKey) !== nextRunAt) {
+      if (nextRunAt === undefined) clearTimerForKey(taskKey);
+      else scheduleTask(projectID, task.id, nextRunAt);
+    }
+
+    const missedSlot = missedOnceSlot(projectID, task, now);
+    const missedRuns = missedSlot === null ? missedRecurringRuns(projectID, task, now) : null;
+    const missedFrom = missedSlot ?? missedRuns?.first;
+    if (missedFrom !== undefined) {
+      // A process that just started (this one or another sharing the config)
+      // may still claim the slot: leave the task as stored, so neither its
+      // claim nor the later count is disturbed, and look again after the grace.
+      if (missedFrom > now - MISSED_GRACE_MS) {
+        scheduleMissedRecheck(projectID, missedFrom + MISSED_GRACE_MS);
+      } else if (missedSlot !== null) {
+        await recordMissedOnce(projectID, task, missedSlot);
+      } else {
+        await recordMissedRecurring(projectID, task, missedRuns, nextRunAt);
+      }
+      return;
+    }
+    if (nextRunAt === storedRunAt) {
+      return;
+    }
+    const result = await projectConfigRuntime.updateScheduledTaskState(projectID, task.id, {
+      nextRunAt,
       updatedAt: Date.now(),
-    };
-    const result = await projectConfigRuntime.updateScheduledTaskState(projectID, task.id, statePatch);
+    });
     if (result.task) {
       updateInMemoryTask(projectID, result.task);
-      if (result.task.enabled && Number.isFinite(result.task.state?.nextRunAt)) {
-        scheduleTask(projectID, result.task.id, result.task.state.nextRunAt);
-      }
     }
   };
 
@@ -480,12 +640,56 @@ export const createScheduledTasksRuntime = (deps) => {
     for (const task of tasks) {
       await syncTaskSchedule(projectID, task);
     }
+    if (loadFailures.delete(projectID)) {
+      logger.info?.('[ScheduledTasks] project tasks loaded after earlier failure', { projectID });
+      if (loadFailures.size === 0) lastLoadAt = Date.now();
+    }
 
     return tasks;
   };
 
+  const recordLoadFailure = (projectID, error) => {
+    const previous = loadFailures.get(projectID);
+    loadFailures.set(projectID, {
+      projectID,
+      error: safeErrorMessage(error),
+      since: previous?.since ?? Date.now(),
+      attempts: (previous?.attempts ?? 0) + 1,
+    });
+  };
+
+  // A project whose tasks failed to load has no timers at all, so nothing
+  // would ever run for it again; keep retrying until it loads.
+  const scheduleLoadRetry = () => {
+    if (loadRetryTimer) {
+      clearTimeout(loadRetryTimer);
+      loadRetryTimer = null;
+    }
+    if (!started || loadFailures.size === 0) {
+      return;
+    }
+    const attempts = Math.max(...Array.from(loadFailures.values(), (failure) => failure.attempts));
+    const delay = Math.min(LOAD_RETRY_MAX_MS, LOAD_RETRY_MIN_MS * 2 ** (attempts - 1));
+    for (const failure of loadFailures.values()) {
+      logger.error?.('[ScheduledTasks] failed to load project tasks; retrying', { ...failure, retryInMs: delay });
+    }
+    loadRetryTimer = setTimeout(() => {
+      loadRetryTimer = null;
+      void syncAllProjects();
+    }, delay);
+    loadRetryTimer.unref?.();
+  };
+
   const syncAllProjects = async () => {
-    const projects = await listScopes();
+    let projects;
+    try {
+      projects = await listScopes();
+    } catch (error) {
+      recordLoadFailure(null, error);
+      scheduleLoadRetry();
+      return;
+    }
+    loadFailures.delete(null);
     const activeProjectIDs = new Set();
     projectPathByID.clear();
     for (const project of projects) {
@@ -502,6 +706,9 @@ export const createScheduledTasksRuntime = (deps) => {
         tasksByProject.delete(existingProjectID);
       }
     }
+    for (const failedProjectID of Array.from(loadFailures.keys())) {
+      if (!activeProjectIDs.has(failedProjectID)) loadFailures.delete(failedProjectID);
+    }
 
     for (const projectID of activeProjectIDs) {
       try {
@@ -509,12 +716,11 @@ export const createScheduledTasksRuntime = (deps) => {
       } catch (error) {
         // One project's config being unusable (a broken file, a lock timeout)
         // must not keep every other project's tasks from being scheduled.
-        logger.warn?.('[ScheduledTasks] failed to sync project', {
-          projectID,
-          error: error?.message ?? String(error),
-        });
+        recordLoadFailure(projectID, error);
       }
     }
+    if (loadFailures.size === 0) lastLoadAt = Date.now();
+    scheduleLoadRetry();
   };
 
   const queueTaskRun = (projectID, taskID, reason, scheduledFor) => {
@@ -643,13 +849,15 @@ export const createScheduledTasksRuntime = (deps) => {
 
     // Agent, model and variant belong to the session in v2: a scheduled run
     // fixes them here instead of repeating them on every prompt.
+    // Marks a run of a task, so it stays out of In work: nobody sent it. A
+    // task that does not notify silences every notification of its sessions.
+    const runMarker = { kind: 'scheduled', ...(task.notify === false ? { notify: false } : {}) };
     let sessionID;
     try {
       const session = await client.session.create({
         title,
         location: { directory },
-        // Marks a run of a task, so it stays out of In work: nobody sent it.
-        metadata: { openchamber: { kind: 'scheduled' } },
+        metadata: { openchamber: runMarker },
         // No model or agent at all: OpenCode picks its own default.
         ...(selection.providerID && selection.modelID ? {
           model: {
@@ -671,7 +879,7 @@ export const createScheduledTasksRuntime = (deps) => {
       throw error;
     }
 
-    await markSessionScheduled?.(sessionID, directory);
+    await markSessionScheduled?.(sessionID, directory, runMarker);
 
     // Before the event, so a UI refreshing on it already sees the session.
     await onSessionCreated?.(sessionID);
@@ -1266,9 +1474,25 @@ export const createScheduledTasksRuntime = (deps) => {
       clearTimeout(timer);
     }
     timersByTaskKey.clear();
+    armedRunAtByTaskKey.clear();
+    for (const timer of missedRecheckTimers.values()) {
+      clearTimeout(timer);
+    }
+    missedRecheckTimers.clear();
+    if (loadRetryTimer) {
+      clearTimeout(loadRetryTimer);
+      loadRetryTimer = null;
+    }
     queuedTaskKeys.clear();
     queue.length = 0;
   };
+
+  // Memory only, so /health can report it without touching the disk.
+  const getLoadState = () => ({
+    loaded: lastLoadAt !== null && loadFailures.size === 0,
+    lastLoadAt,
+    loadErrors: Array.from(loadFailures.values()),
+  });
 
   const getStatus = () => {
     let enabledCount = 0;
@@ -1286,6 +1510,7 @@ export const createScheduledTasksRuntime = (deps) => {
       hasRunningScheduledTasks: runningCount > 0,
       enabledScheduledTasksCount: enabledCount,
       runningScheduledTasksCount: runningCount,
+      loadErrors: getLoadState().loadErrors,
     };
   };
 
@@ -1296,6 +1521,7 @@ export const createScheduledTasksRuntime = (deps) => {
     syncProject,
     runNow,
     getStatus,
+    getLoadState,
     validateTarget: (projectID, sessionID) => existingSessionTasks.validateTarget(projectID, sessionID),
     listEligibleTargets: (projectID, candidates) => existingSessionTasks.listEligibleTargets(projectID, candidates),
     beforeScheduledTaskSend: (sessionID, directory, item) => existingSessionTasks.beforeSend(sessionID, directory, item),

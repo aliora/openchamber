@@ -436,17 +436,36 @@ export const createNotificationTriggerRuntime = (deps) => {
   // the session-goal runtime sends its own notification when the goal
   // settles. Fetch failures fall through to normal notification behavior.
   // A space's session keeps its metadata in its record inside the space.
-  const hasActiveSessionGoal = async (sessionId, spaceId) => {
-    if (!sessionId || (!spaceId && typeof readSessionMetadata !== 'function')) return false;
+  const readOpenChamberMetadata = async (sessionId, spaceId) => {
+    if (!sessionId || (!spaceId && typeof readSessionMetadata !== 'function')) return null;
     try {
       const metadata = spaceId
         ? (await fetchSessionRecord(sessionId, undefined, spaceId))?.metadata
         : await readSessionMetadata(sessionId);
-      const goal = metadata?.openchamber?.goal;
-      return Boolean(goal && typeof goal === 'object' && goal.status === 'active');
+      return metadata?.openchamber ?? null;
     } catch {
-      return false;
+      return null;
     }
+  };
+
+  const hasActiveSessionGoal = async (sessionId, spaceId) => {
+    const goal = (await readOpenChamberMetadata(sessionId, spaceId))?.goal;
+    return Boolean(goal && typeof goal === 'object' && goal.status === 'active');
+  };
+
+  // A run of a scheduled task with `notify: false` carries
+  // `openchamber.notify: false`; it and every session under it notify
+  // nothing. A read that fails counts as not muted, so a broken lookup never
+  // swallows a notification.
+  const isSessionMuted = async (sessionId, directory, spaceId = null) => {
+    let current = sessionId;
+    const seen = new Set();
+    while (current && !seen.has(current)) {
+      seen.add(current);
+      if ((await readOpenChamberMetadata(current, spaceId))?.notify === false) return true;
+      current = await fetchSessionParentId(current, directory, spaceId);
+    }
+    return false;
   };
 
   /** `spaceId` marks an event of an isolated space: its session is read inside that space. */
@@ -515,6 +534,10 @@ export const createNotificationTriggerRuntime = (deps) => {
         }
 
         if (settings.notifyOnCompletion === false) {
+          return;
+        }
+
+        if (await isSessionMuted(sessionId, notificationDirectory, spaceId)) {
           return;
         }
 
@@ -613,6 +636,7 @@ export const createNotificationTriggerRuntime = (deps) => {
       if (info?.role === 'assistant' && info?.finish === 'error' && sessionId) {
         const settings = await readSettingsFromDisk();
         if (settings.notifyOnError === false) return;
+        if (await isSessionMuted(sessionId, notificationDirectory, spaceId)) return;
 
         const now = Date.now();
         const lastAt = lastErrorNotificationAt.get(sessionId) ?? 0;
@@ -719,6 +743,9 @@ export const createNotificationTriggerRuntime = (deps) => {
         // under the `global` sentinel, which no session record carries, so the
         // notification opens the app instead of a session that cannot load.
         const formSessionId = sessionId === LOCATION_SCOPED_FORM_SESSION_ID ? undefined : sessionId;
+        if (formSessionId && await isSessionMuted(formSessionId, notificationDirectory, spaceId)) {
+          return;
+        }
 
         const texts = notificationTexts(settings.locale);
         let title = /plan\s*mode/i.test(header)
@@ -847,6 +874,10 @@ export const createNotificationTriggerRuntime = (deps) => {
         const settings = await readSettingsFromDisk();
 
         if (!isPermissionNotificationEnabled(settings)) {
+          return;
+        }
+
+        if (await isSessionMuted(sessionId, notificationDirectory, spaceId)) {
           return;
         }
 
@@ -1022,6 +1053,7 @@ export const createNotificationTriggerRuntime = (deps) => {
   return {
     maybeSendPushForTrigger,
     sendScheduledTaskPush,
+    isSessionMuted,
     setAutoAcceptSession,
     setGetIsWindowFocused,
     setGetIsSessionAutoAccepting,

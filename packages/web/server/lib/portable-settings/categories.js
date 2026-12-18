@@ -384,7 +384,9 @@ export const createScheduledTasksCategory = ({ readSettingsFromDiskMigrated, san
     async write(key, value) {
       const project = await projectFor(key);
       if (!project) throw new Error('Project is not registered on this instance');
-      await scheduledTaskService.upsert(project.project.id, { ...value, id: parseScheduledTaskKey(key).taskId });
+      // An imported copy of another machine's task keeps its schedule as is,
+      // even a one-time slot that has passed there.
+      await scheduledTaskService.upsert(project.project.id, { ...value, id: parseScheduledTaskKey(key).taskId }, { allowPastOnce: true });
     },
     async remove(_key, current) {
       await scheduledTaskService.remove(current.projectId, current.taskId);

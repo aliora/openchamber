@@ -86,7 +86,6 @@ test('names the engine the accounts belong to, with the name chosen in Settings'
 test('stays hidden for a single account and for engines without accounts', async () => {
   for (const fixture of [
     { engine: 'codex', accounts: [twoAccounts[1]] },
-    { engine: 'antigravity', accounts: twoAccounts },
     { engine: 'opencode', accounts: twoAccounts },
     { engine: 'claude', accounts: twoAccounts, supported: false },
   ]) {

@@ -17,8 +17,8 @@ const parseJson = (text) => {
   }
 };
 
-const readCommandData = async (run, command) => {
-  const { exitCode, stdout, error } = await run(['-p', `/${command}`, '--output-format', 'json'], { timeoutMs: COMMAND_TIMEOUT_MS });
+const readCommandData = async (run, command, env) => {
+  const { exitCode, stdout, error } = await run(['-p', `/${command}`, '--output-format', 'json'], { timeoutMs: COMMAND_TIMEOUT_MS, env });
   if (error || exitCode !== 0) return null;
   const output = asObject(parseJson(stdout));
   return output?.command?.name === command ? asObject(output.command.data) : null;
@@ -52,26 +52,28 @@ const toWindows = (usage, credits) => {
 const failure = (configured, error) => buildResult({ providerId, providerName, ok: false, configured, error });
 
 export const createAntigravityQuota = ({ run = runAgy, authStatus = getAgyAuthStatus, now = Date.now } = {}) => {
-  let auth = null;
-  let cached = null;
+  const auth = new Map();
+  const cached = new Map();
 
-  const isConfigured = async () => {
-    if (!auth || now() - auth.at >= CACHE_MS) {
-      const status = await authStatus({ run });
-      auth = { at: now(), loggedIn: Boolean(status?.loggedIn) };
-    }
-    return auth.loggedIn;
+  const isConfigured = async ({ accountId = 'default', env } = {}) => {
+    const known = auth.get(accountId);
+    if (known && now() - known.at < CACHE_MS) return known.loggedIn;
+    const status = await authStatus({ run, env });
+    auth.set(accountId, { at: now(), loggedIn: Boolean(status?.loggedIn) });
+    return auth.get(accountId).loggedIn;
   };
 
-  const fetchQuota = async () => {
-    if (cached && now() - cached.at < CACHE_MS) return cached.result;
-    if (!(await isConfigured())) return failure(false, 'Not configured');
+  const fetchQuota = async (scope = {}) => {
+    const accountId = scope.accountId ?? 'default';
+    const known = cached.get(accountId);
+    if (known && now() - known.at < CACHE_MS) return known.result;
+    if (!(await isConfigured(scope))) return failure(false, 'Not configured');
 
-    const [usage, credits] = await Promise.all([readCommandData(run, 'usage'), readCommandData(run, 'credits')]);
+    const [usage, credits] = await Promise.all([readCommandData(run, 'usage', scope.env), readCommandData(run, 'credits', scope.env)]);
     if (!Array.isArray(usage?.groups)) return failure(true, 'agy did not report its usage. Run /usage in agy to check the account.');
 
     const result = buildResult({ providerId, providerName, ok: true, configured: true, usage: { windows: toWindows(usage, credits) } });
-    cached = { at: now(), result };
+    cached.set(accountId, { at: now(), result });
     return result;
   };
 

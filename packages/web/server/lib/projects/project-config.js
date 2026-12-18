@@ -879,7 +879,7 @@ export const createProjectConfigRuntime = (deps) => {
    *   normalization failures here are isolated per loop.
    */
   const reconcileLoopTasks = async (projectID, loops) => {
-    return withProjectWriteLock(projectID, async () => {
+    const plan = async () => {
       const now = Date.now();
       const current = await readProjectConfigFromDisk(projectID);
       const tasks = current.scheduledTasks;
@@ -890,7 +890,7 @@ export const createProjectConfigRuntime = (deps) => {
       // what it runs or when needs a new approval. The returned task says
       // which of the two held it back (`loopApproval`); it is never stored.
       const heldBack = new Map();
-      loops = loops.map((loop) => {
+      const effectiveLoops = loops.map((loop) => {
         if (loop?.scope !== 'project' || loop.definition?.enabled !== true || approvals[loop.filePath] === loop.fingerprint) {
           return loop;
         }
@@ -901,7 +901,7 @@ export const createProjectConfigRuntime = (deps) => {
       const activeLoopFilePaths = new Set();
       const pendingLoops = new Map();
       const loopsByPath = new Map();
-      for (const loop of loops) {
+      for (const loop of effectiveLoops) {
         if (!loop || typeof loop.filePath !== 'string' || !loop.filePath) {
           continue;
         }
@@ -989,14 +989,32 @@ export const createProjectConfigRuntime = (deps) => {
         }
       }
 
-      await writeProjectConfigToDisk(projectID, {
-        version: PROJECT_CONFIG_VERSION,
-        scheduledTasks: toStoredTasks(current, nextTasks, { replacedIDs }),
-      });
+      const storedTasks = toStoredTasks(current, nextTasks, { replacedIDs });
+      const onDisk = current.scheduledTasks.map((task) => current.rawTasksByID.get(task.id));
+      return {
+        changed: JSON.stringify(storedTasks) !== JSON.stringify(onDisk),
+        storedTasks,
+        tasks: nextTasks.map((task) => (
+          task.loopFile && heldBack.has(task.loopFile) ? { ...task, loopApproval: heldBack.get(task.loopFile) } : task
+        )),
+      };
+    };
 
-      return nextTasks.map((task) => (
-        task.loopFile && heldBack.has(task.loopFile) ? { ...task, loopApproval: heldBack.get(task.loopFile) } : task
-      ));
+    // Every task list read runs this, so an unchanged list must not wait for
+    // the project lock or rewrite the file.
+    const planned = await plan();
+    if (!planned.changed) {
+      return planned.tasks;
+    }
+    return withProjectWriteLock(projectID, async () => {
+      const locked = await plan();
+      if (locked.changed) {
+        await writeProjectConfigToDisk(projectID, {
+          version: PROJECT_CONFIG_VERSION,
+          scheduledTasks: locked.storedTasks,
+        });
+      }
+      return locked.tasks;
     });
   };
 

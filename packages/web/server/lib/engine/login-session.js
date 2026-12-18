@@ -138,7 +138,7 @@ export const createLoginSessions = ({
     if (session.state === 'starting' && (session.url || session.code)) session.state = 'waiting';
     const plain = toPlainText(session.output);
     prompts.forEach((prompt, index) => {
-      if (session.answered.has(index) || !prompt.match.test(plain)) return;
+      if (session.answered.has(index) || !(prompt.raw ? prompt.raw.test(session.output) : prompt.match.test(plain))) return;
       session.answered.add(index);
       session.pty.write(prompt.send);
     });
