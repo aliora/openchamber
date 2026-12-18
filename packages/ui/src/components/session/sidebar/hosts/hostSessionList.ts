@@ -4,6 +4,9 @@ import type { SessionSortOrder } from '@/stores/useSessionDisplayStore';
 import { DEFAULT_SESSION_SORT_ORDER, sessionStatusRank, sortSessionsBy } from '../sessionSort';
 
 export const HOST_SESSION_INITIAL_COUNT = 3;
+export const HOST_SESSION_INCREMENT = 5;
+
+const HOST_SESSION_LIST_PREFIX = 'host-list:';
 
 type HostSessionState = {
   waiting: boolean;
@@ -63,4 +66,10 @@ export const isHiddenLocalHost = (host: { descriptor: HostDescriptor; connection
   host.descriptor.kind === 'local' && host.connection.state !== 'live'
 );
 
-export const hostSessionListKey = (runtimeKey: string): string => `host-list:${runtimeKey}`;
+export const hostSessionListKey = (runtimeKey: string): string => `${HOST_SESSION_LIST_PREFIX}${runtimeKey}`;
+
+export const isHostSessionListKey = (containerKey: string): boolean => containerKey.startsWith(HOST_SESSION_LIST_PREFIX);
+
+export const revealMoreHostSessions = (counts: ReadonlyMap<string, number>, containerKey: string): Map<string, number> => (
+  new Map(counts).set(containerKey, (counts.get(containerKey) ?? HOST_SESSION_INITIAL_COUNT) + HOST_SESSION_INCREMENT)
+);

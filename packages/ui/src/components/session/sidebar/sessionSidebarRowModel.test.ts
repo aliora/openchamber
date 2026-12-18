@@ -11,7 +11,7 @@ import { getPinnedSessionKey } from '@/lib/sessionPins';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { HostConnection, HostDescriptor, HostSessionSummary } from '@/lib/hosts/types';
 import { projectMonitoredHost } from './hosts/remoteHostProjection';
-import type { HostSessionEntry } from './hosts/hostSessionList';
+import { revealMoreHostSessions, type HostSessionEntry } from './hosts/hostSessionList';
 
 const timelineItem = (id: string, overrides: Partial<SessionSidebarActivityItem> = {}): SessionSidebarActivityItem => ({
   node: { session: session(id), children: [], worktree: null },
@@ -1184,7 +1184,7 @@ describe('host lists', () => {
     expect(model.searchMatchCount).toBe(4);
   });
 
-  test('a host shows three sessions, waiting and pinned ones always, and the rest on Show more', () => {
+  test('a host shows three sessions, waiting and pinned ones always, and five more on each Show more', () => {
     const input = args([]);
     const older = Array.from({ length: 12 }, (_, index) => local(`old-${index}`, 7 - index / 100));
     input.hosts = hostsArgs([], [
@@ -1199,6 +1199,11 @@ describe('host lists', () => {
     ]);
     const more = buildSessionSidebarRowModel(input).rows.find((row) => row.kind === 'show-control');
     expect(more).toMatchObject({ control: 'more', containerKey: 'host-list:host:mac' });
+
+    input.visibleCountByContainer = revealMoreHostSessions(input.visibleCountByContainer, 'host-list:host:mac');
+    const next = hostRows(buildSessionSidebarRowModel(input));
+    expect(next.filter((row) => row.startsWith('project:'))).toHaveLength(8);
+    expect(next.at(-1)).toBe('more:host-list:host:mac');
 
     input.visibleCountByContainer = revealAllSessions(input.visibleCountByContainer, 'host-list:host:mac');
     const page = hostRows(buildSessionSidebarRowModel(input));

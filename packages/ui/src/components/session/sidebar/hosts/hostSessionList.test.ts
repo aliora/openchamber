@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { HostConnection, HostDescriptor } from '@/lib/hosts/types';
-import { isHiddenLocalHost, selectHostSessionPage, sortHostSessionEntries, type HostSessionEntry } from './hostSessionList';
+import { hostSessionListKey, isHiddenLocalHost, isHostSessionListKey, revealMoreHostSessions, selectHostSessionPage, sortHostSessionEntries, type HostSessionEntry } from './hostSessionList';
 
 type Flags = Partial<Pick<HostSessionEntry<string>, 'waiting' | 'running' | 'pinned' | 'current' | 'createdAt' | 'title'>>;
 
@@ -79,5 +79,20 @@ describe('isHiddenLocalHost', () => {
     expect(isHiddenLocalHost({ descriptor: descriptor('local'), connection: { state: 'connecting' } })).toBe(true);
     expect(isHiddenLocalHost({ descriptor: descriptor('local'), connection: live })).toBe(false);
     expect(isHiddenLocalHost({ descriptor: descriptor('direct'), connection: down })).toBe(false);
+  });
+});
+
+describe('revealMoreHostSessions', () => {
+  test('each Show more under a host adds five sessions to the three shown', () => {
+    const key = hostSessionListKey('host:mac');
+    const once = revealMoreHostSessions(new Map(), key);
+    expect(once.get(key)).toBe(8);
+    expect(revealMoreHostSessions(once, key).get(key)).toBe(13);
+    expect(selectHostSessionPage(range(10), once.get(key)).visible).toHaveLength(8);
+  });
+
+  test('only host lists page five at a time', () => {
+    expect(isHostSessionListKey(hostSessionListKey('host:remote'))).toBe(true);
+    expect(isHostSessionListKey('project-1:main')).toBe(false);
   });
 });
