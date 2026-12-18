@@ -75,7 +75,7 @@ import { isSessionScheduledInMetadata } from '@/lib/sessionScheduled';
 import { projectMonitoredHost } from '../hosts/remoteHostProjection';
 import { usePinnedZone } from '../hosts/usePinnedZone';
 import { useHostSectionOrder } from '../hosts/useHostSectionOrder';
-import { type HostSessionEntry } from '../hosts/hostSessionList';
+import { isHostSessionListKey, revealMoreHostSessions, type HostSessionEntry } from '../hosts/hostSessionList';
 import { useShowHostLists } from '../hosts/useShowHostLists';
 import { revealAllSessions } from '../sessionSidebarReveal';
 
@@ -212,7 +212,9 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const [visibleSessionCountByGroup, setVisibleSessionCountByGroup] = React.useState<Map<string, number>>(new Map());
   const [visibleActivityCountByKey, setVisibleActivityCountByKey] = React.useState<Map<string, number>>(new Map());
   const showMoreGroupSessions = React.useCallback((groupId: string) => {
-    setVisibleSessionCountByGroup((current) => revealAllSessions(current, groupId));
+    setVisibleSessionCountByGroup((current) => (
+      isHostSessionListKey(groupId) ? revealMoreHostSessions(current, groupId) : revealAllSessions(current, groupId)
+    ));
   }, []);
   const resetGroupSessionLimit = React.useCallback((groupId: string) => {
     setVisibleSessionCountByGroup((current) => {

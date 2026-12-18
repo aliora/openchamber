@@ -37,7 +37,7 @@ export const toggleActivityZone = (
   });
 };
 
-/** Show more (the whole rest) or Show fewer under a zone, a host or a group. */
+/** Show more (five more under a host, the whole rest elsewhere) or Show fewer under a zone, a host or a group. */
 export const applyShowControl = (
   row: Extract<SessionSidebarRow, { kind: 'show-control' }>,
   { model, actions }: Pick<SessionProjectListProps, 'model' | 'actions'>,
