@@ -536,7 +536,7 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
       ? ungroupedSessions
       : ungroupedSessions.slice(0, nonArchivedVisibleCount);
   const remainingCount = totalSessions - visibleSessions.length;
-  const canShowLess = !group.isArchivedBucket && !hasSessionSearchQuery && totalSessions > maxVisible && remainingCount === 0;
+  const canShowLess = !group.isArchivedBucket && !hasSessionSearchQuery && totalSessions > maxVisible && nonArchivedVisibleCount > maxVisible;
 
   // Virtualize archived buckets, which can grow into the thousands. Active
   // groups retain normal flow because their incremental Show more control and

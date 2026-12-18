@@ -58,7 +58,7 @@ export const selectHostSessionPage = <T>(
   return {
     visible: visible.map((entry) => entry.value),
     hiddenCount,
-    canShowFewer: hiddenCount === 0 && initialHidden > 0 && shownCount > HOST_SESSION_INITIAL_COUNT,
+    canShowFewer: initialHidden > 0 && shownCount > HOST_SESSION_INITIAL_COUNT,
   };
 };
 

@@ -998,7 +998,8 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     const remaining = ungroupedEntries.length - visibleEntries.length;
     if (!search && !group.isArchivedBucket && remaining > 0) {
       push({ kind: 'show-control', key: `${rowKeyBase}:more`, estimateSize: STATUS_ESTIMATE, control: 'more', containerKey: groupKey, depth: contentDepth, flat: false });
-    } else if (!search && !group.isArchivedBucket && limitedNodes.length > initialLimit && remaining === 0) {
+    }
+    if (!search && !group.isArchivedBucket && limitedNodes.length > initialLimit && requested > initialLimit) {
       push({ kind: 'show-control', key: `${rowKeyBase}:fewer`, estimateSize: STATUS_ESTIMATE, control: 'fewer', containerKey: groupKey, depth: contentDepth, flat: false });
     }
 
@@ -1218,7 +1219,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     const total = entries.length;
     const shown = visibleEntries.length;
     if (total > shown) push({ kind: 'show-control', key: `${containerKey}:more`, estimateSize: STATUS_ESTIMATE, control: 'more', containerKey, flat: true });
-    else if (total > initialLimit) push({ kind: 'show-control', key: `${containerKey}:fewer`, estimateSize: STATUS_ESTIMATE, control: 'fewer', containerKey, flat: true });
+    if (total > initialLimit && requested > initialLimit) push({ kind: 'show-control', key: `${containerKey}:fewer`, estimateSize: STATUS_ESTIMATE, control: 'fewer', containerKey, flat: true });
   };
 
   const appendHostHeader = (header: SessionSidebarHostHeader, runtimeKey: string, newSession: SessionSidebarHostNewSession | null): boolean => {
@@ -1242,7 +1243,8 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     if (search) return;
     if (page.hiddenCount > 0) {
       push({ kind: 'show-control', key: `${containerKey}:more`, estimateSize: STATUS_ESTIMATE, control: 'more', containerKey });
-    } else if (page.canShowFewer) {
+    }
+    if (page.canShowFewer) {
       push({ kind: 'show-control', key: `${containerKey}:fewer`, estimateSize: STATUS_ESTIMATE, control: 'fewer', containerKey });
     }
   };
@@ -1413,7 +1415,8 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     if (collapsed) return;
     if (entries.length > visible.length) {
       push({ kind: 'show-control', key: `${containerKey}:more`, estimateSize: STATUS_ESTIMATE, control: 'more', containerKey, flat: true });
-    } else if (entries.length > SCHEDULED_INITIAL_LIMIT) {
+    }
+    if (entries.length > SCHEDULED_INITIAL_LIMIT && requested > SCHEDULED_INITIAL_LIMIT) {
       push({ kind: 'show-control', key: `${containerKey}:fewer`, estimateSize: STATUS_ESTIMATE, control: 'fewer', containerKey, flat: true });
     }
   };
