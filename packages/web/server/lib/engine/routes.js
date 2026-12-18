@@ -24,6 +24,8 @@ import { AttachmentError, createAttachmentStore } from './attachments.js';
 import { registerAttachmentRoutes } from './attachment-routes.js';
 import { createAutoResume } from './auto-resume.js';
 import { registerSessionTransferRoutes } from './session-transfer-routes.js';
+import { createManagedRemoteControl } from './claude/remote-control-service.js';
+import { registerRemoteControlRoutes } from './claude/remote-control-routes.js';
 import {
   carryPermissionMode,
   createEngineAvailability,
@@ -369,6 +371,13 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
     streamHub.broadcast('global', { type: 'model.updated', created: Date.now(), data: { engine } });
   };
   registerAccountRoutes(app, { registry, accounts, runtime, loginSessions, startLogin, runAuthAction, accountChanged });
+  const remoteControl = registry.get('claude')
+    ? dependencies.remoteControl ?? createManagedRemoteControl({ dataDir: path.dirname(store.storagePath), accounts, readSettings: dependencies.readSettings })
+    : null;
+  if (remoteControl) {
+    registerRemoteControlRoutes(app, { remoteControl, accounts });
+    void remoteControl.start().catch((error) => console.warn(`[remote-control] Could not start: ${error?.message ?? error}`));
+  }
 
   const serialSession = (handler) => (req, res) => runtime.runSessionOperation(req.params.id, () => handler(req, res));
 
@@ -1564,6 +1573,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
       unsubscribeAccountCatalog();
       autoResume.stop();
       await runtime.shutdown();
+      await remoteControl?.shutdown();
       await Promise.all(registry.list().map((adapter) => adapter.shutdown?.()));
     },
   };

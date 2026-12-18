@@ -18,6 +18,7 @@ import { useConfigStore } from '@/stores/useConfigStore';
 import { EngineAppearanceSection } from './EngineAppearanceSection';
 import { EngineModelsSection, type EngineProvider } from './EngineModelsSection';
 import { EngineUninstallDialog } from './EngineUninstallDialog';
+import { RemoteControlSection } from './RemoteControlSection';
 import { useScopedHostRuntime } from './engineHost';
 import { useHostTerminalRunner } from './engineTerminal';
 import { SOURCE_LABEL } from './engineLabels';
@@ -302,6 +303,8 @@ export const EngineDetail: React.FC<EngineDetailProps> = ({ snapshot, provider, 
       </SettingsSection>
 
       <EngineAccountsSection key={engine} engine={engine} enterpriseMode={enterpriseMode} />
+
+      {engine === 'claude' && status.installed ? <RemoteControlSection /> : null}
 
       <EngineAppearanceSection engine={engine} providerID={status.providerID} />
 

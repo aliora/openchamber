@@ -1,3 +1,4 @@
+import { remoteControlI18n } from './remote-control.i18n';
 import { engineAccountsI18n } from './engine-accounts.i18n';
 import { settingsDict } from './nl.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -56,6 +57,7 @@ import { guestStatusViewI18n } from './guest-status-view.i18n';
 
 export const dict = {
   ...engineAccountsI18n['nl'],
+  ...remoteControlI18n['nl'],
   "opencodeCompatibility.bundled": "Claude Code is inbegrepen bij OpenChamber. Werk OpenChamber bij om Claude Code te krijgen.",
   "opencodeCompatibility.title": "Claude Code vereist",
   "opencodeCompatibility.outdatedTitle": "Claude Code bijwerken",

@@ -1,3 +1,4 @@
+import { remoteControlI18n } from './remote-control.i18n';
 import { engineAccountsI18n } from './engine-accounts.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './zh-TW.settings';
@@ -57,6 +58,7 @@ import { guestStatusViewI18n } from './guest-status-view.i18n';
 
 export const dict: Record<I18nKey, string> = {
   ...engineAccountsI18n['zh-TW'],
+  ...remoteControlI18n['zh-TW'],
   "opencodeCompatibility.bundled": "Claude Code 隨 OpenChamber 一起提供。請更新 OpenChamber 以取得 Claude Code。",
   "opencodeCompatibility.title": "需要 Claude Code",
   "opencodeCompatibility.outdatedTitle": "請更新 Claude Code",

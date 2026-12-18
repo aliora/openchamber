@@ -1,3 +1,4 @@
+import { remoteControlI18n } from './remote-control.i18n';
 import { engineAccountsI18n } from './engine-accounts.i18n';
 import { settingsDict } from './he.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -56,6 +57,7 @@ import { guestStatusViewI18n } from './guest-status-view.i18n';
 
 export const dict = {
   ...engineAccountsI18n['he'],
+  ...remoteControlI18n['he'],
   'opencodeCompatibility.bundled': 'Claude Code מגיע יחד עם OpenChamber. יש לעדכן את OpenChamber כדי לקבל את Claude Code.',
   'opencodeCompatibility.title': 'נדרש Claude Code',
   'opencodeCompatibility.outdatedTitle': 'עדכן את Claude Code',

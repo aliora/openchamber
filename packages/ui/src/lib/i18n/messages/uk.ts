@@ -1,3 +1,4 @@
+import { remoteControlI18n } from './remote-control.i18n';
 import { engineAccountsI18n } from './engine-accounts.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './uk.settings';
@@ -57,6 +58,7 @@ import { guestStatusViewI18n } from './guest-status-view.i18n';
 
 export const dict: Record<I18nKey, string> = {
   ...engineAccountsI18n['uk'],
+  ...remoteControlI18n['uk'],
   "opencodeCompatibility.bundled": "Claude Code входить до складу OpenChamber. Оновіть OpenChamber, щоб отримати Claude Code.",
   "opencodeCompatibility.title": "Потрібен Claude Code",
   "opencodeCompatibility.outdatedTitle": "Оновіть Claude Code",
