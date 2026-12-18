@@ -888,6 +888,19 @@ describe('Needs you zone and status filter', () => {
     const expanded = zoneRows(buildSessionSidebarRowModel(input));
     expect(expanded.filter((row) => row.startsWith('mixed-compact:'))).toHaveLength(30);
     expect(expanded).toContain('fewer:activity:attention');
+    expect(expanded).not.toContain('more:activity:attention');
+  });
+
+  test('a zone opened part of the way offers Show more and Show fewer together', () => {
+    const waiting = ids(30);
+    const input = args([project([group([])])]);
+    input.attentionItems = waiting.map((id) => timelineItem(id));
+    input.visibleCountByContainer = new Map([['activity:attention', 10]]);
+
+    const rows = zoneRows(buildSessionSidebarRowModel(input));
+    expect(rows.filter((row) => row.startsWith('mixed-compact:'))).toHaveLength(10);
+    expect(rows).toContain('more:activity:attention');
+    expect(rows).toContain('fewer:activity:attention');
   });
 
   test('collapses from its header and keeps its count, but Collapse all leaves it open', () => {
@@ -1184,7 +1197,7 @@ describe('host lists', () => {
     expect(model.searchMatchCount).toBe(4);
   });
 
-  test('a host shows three sessions, waiting and pinned ones always, and five more on each Show more', () => {
+  test('a host shows three sessions, waiting and pinned ones always, five more on each Show more, and Show fewer once opened', () => {
     const input = args([]);
     const older = Array.from({ length: 12 }, (_, index) => local(`old-${index}`, 7 - index / 100));
     input.hosts = hostsArgs([], [
@@ -1203,12 +1216,13 @@ describe('host lists', () => {
     input.visibleCountByContainer = revealMoreHostSessions(input.visibleCountByContainer, 'host-list:host:mac');
     const next = hostRows(buildSessionSidebarRowModel(input));
     expect(next.filter((row) => row.startsWith('project:'))).toHaveLength(8);
-    expect(next.at(-1)).toBe('more:host-list:host:mac');
+    expect(next.slice(-2)).toEqual(['more:host-list:host:mac', 'fewer:host-list:host:mac']);
 
     input.visibleCountByContainer = revealAllSessions(input.visibleCountByContainer, 'host-list:host:mac');
     const page = hostRows(buildSessionSidebarRowModel(input));
     expect(page.filter((row) => row.startsWith('project:'))).toHaveLength(15);
     expect(page.at(-1)).toBe('fewer:host-list:host:mac');
+    expect(page).not.toContain('more:host-list:host:mac');
   });
 
   test('a watched host lists the sessions pinned on it first, as its own clients do', () => {

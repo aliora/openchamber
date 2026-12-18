@@ -62,6 +62,10 @@ describe('selectHostSessionPage', () => {
     expect(ids(selectHostSessionPage(many))).toEqual(['p1', 'p2', 'open', 'w1', '+1', 'no-fewer']);
   });
 
+  test('a list opened past three offers Show fewer while sessions stay hidden', () => {
+    expect(ids(selectHostSessionPage(range(25), 8)).slice(-2)).toEqual(['+17', 'fewer']);
+  });
+
   test('a short list has nothing to hide', () => {
     expect(ids(selectHostSessionPage(sortHostSessionEntries([entry('a', 1)])))).toEqual(['a', '+0', 'no-fewer']);
   });
