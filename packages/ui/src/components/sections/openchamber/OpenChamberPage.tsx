@@ -4,6 +4,7 @@ import { SessionRetentionSettings } from './SessionRetentionSettings';
 import { FinishedWorktreesSettings } from './FinishedWorktreesSettings';
 import { SessionWorkSettings } from './SessionWorkSettings';
 import { PasskeySettings } from './PasskeySettings';
+import { TotpSettings } from './TotpSettings';
 import { AppLinkSecuritySettings } from './AppLinkSecuritySettings';
 import { DefaultsSettings } from './DefaultsSettings';
 import { GitSettings } from './GitSettings';
@@ -122,6 +123,7 @@ const GeneralSectionContent: React.FC = () => {
             <GeneralWorkspaceSettings firstSection={!isLocalDesktop} />
             {isLocalDesktop && <DesktopNetworkSettings />}
             {showPasskeySettings && <PasskeySettings />}
+            {showPasskeySettings && <TotpSettings />}
             <AppLinkSecuritySettings />
             {/* Remounts on a runtime switch: the names come from that server. */}
             {!isVSCode && <EnvironmentVariablesSettings key={focusedHostId} />}

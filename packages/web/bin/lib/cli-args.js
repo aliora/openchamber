@@ -587,6 +587,8 @@ function parseArgs(argv = process.argv.slice(2)) {
   const scheduleAction = command === 'schedule' ? (positional[1] || 'help') : null;
   const sessionAction = command === 'session' ? (positional[1] || 'help') : null;
   const controlAction = command === 'control' ? (positional[1] || 'help') : null;
+  const authTarget = command === 'auth' ? (positional[1] || null) : null;
+  const authAction = command === 'auth' ? (positional[2] || 'status') : null;
 
   if (options.lan && typeof options.host !== 'string') {
     options.host = '0.0.0.0';
@@ -604,6 +606,8 @@ function parseArgs(argv = process.argv.slice(2)) {
     scheduleAction,
     sessionAction,
     controlAction,
+    authTarget,
+    authAction,
     options,
     removedFlagErrors,
     helpRequested,
@@ -630,6 +634,7 @@ COMMANDS:
   control        Show OpenChamber control-plane commands
   tunnel         Tunnel lifecycle commands
   startup        Manage launch at system startup
+  auth totp      Two-factor sign-in: status, setup, disable
   logs           Tail OpenChamber logs
   connect-url    Generate URL/QR for connecting another client
 

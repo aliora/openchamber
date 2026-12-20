@@ -1982,7 +1982,7 @@ const extractCookieHeader = (response) => {
     .join('; ');
 };
 
-const loginRemoteAndIssueClientToken = async ({ url, password, trustDevice, requestHeaders }) => {
+const loginRemoteAndIssueClientToken = async ({ url, password, totpCode, trustDevice, requestHeaders }) => {
   const baseUrl = normalizeHostUrl(String(url || ''));
   const candidatePassword = typeof password === 'string' ? password : '';
   const safeRequestHeaders = sanitizeRuntimeRequestHeaders(requestHeaders || {});
@@ -2010,6 +2010,7 @@ const loginRemoteAndIssueClientToken = async ({ url, password, trustDevice, requ
     },
     body: JSON.stringify({
       password: candidatePassword,
+      totpCode: totpCode || undefined,
       trustDevice: trustDevice === true,
       issueClientToken: true,
       clientLabel: 'OpenChamber Desktop',
@@ -2017,7 +2018,8 @@ const loginRemoteAndIssueClientToken = async ({ url, password, trustDevice, requ
     }),
   });
   if (!loginResponse.ok) {
-    return { ok: false, status: loginResponse.status };
+    const failure = await loginResponse.json().catch(() => null);
+    return { ok: false, status: loginResponse.status, totpRequired: failure?.totpRequired === true };
   }
 
   const loginPayload = await loginResponse.json().catch(() => null);
@@ -5186,6 +5188,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       return loginRemoteAndIssueClientToken({
         url: args.url,
         password: args.password,
+        totpCode: args.totpCode,
         trustDevice: args.trustDevice === true,
         requestHeaders: args.requestHeaders || {},
       });

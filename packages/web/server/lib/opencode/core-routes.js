@@ -849,6 +849,29 @@ export const registerAuthAndAccessRoutes = (app, dependencies) => {
     }
   });
 
+  const totpRoutes = [
+    ['get', '/api/auth/totp', 'handleTotpStatus'],
+    ['post', '/api/auth/totp/setup', 'handleTotpSetup'],
+    ['post', '/api/auth/totp/enable', 'handleTotpEnable'],
+    ['post', '/api/auth/totp/disable', 'handleTotpDisable'],
+    ['post', '/api/auth/totp/recovery-codes', 'handleTotpRecoveryCodes'],
+  ];
+  for (const [method, routePath, handlerName] of totpRoutes) {
+    app[method](routePath, express.json({ limit: '8kb' }), async (req, res, next) => {
+      const requestScope = tunnelAuthController.classifyRequestScope(req);
+      if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
+        return res.status(403).json({ error: 'Two-factor setup is disabled for tunnel scope', tunnelLocked: true });
+      }
+      try {
+        await uiAuthController.requireSessionAuth(req, res, async () => {
+          await uiAuthController[handlerName](req, res);
+        });
+      } catch (error) {
+        next(error);
+      }
+    });
+  }
+
   app.get('/api/client-auth/clients', async (req, res, next) => {
     await runWithClientManagementAuth(req, res, next, async (authContext) => {
       if (authContext.type === 'client') {

@@ -35,6 +35,7 @@ import { readDesktopLocalPortFromSettings } from './lib/cli-paths.js';
 import { resolveExplicitBinary, searchPathFor } from './lib/cli-executables.js';
 import { startupCommand } from './lib/commands-startup.js';
 import { logsCommand } from './lib/commands-logs.js';
+import { authCommand } from './lib/commands-auth.js';
 import { statusCommand } from './lib/commands-status.js';
 import { scheduleCommand } from './lib/commands-schedule.js';
 import { sessionCommand } from './lib/commands-session.js';
@@ -202,6 +203,8 @@ const commands = {
   logs: logsCommand,
 
   startup: startupCommand,
+
+  auth: authCommand,
 };
 
 commands.serve = createServeCommand({
@@ -233,7 +236,7 @@ commands['connect-url'] = createConnectUrlCommand({
 
 async function main() {
   const parsed = parseArgs();
-  const { command, subcommand, tunnelAction, startupAction, scheduleAction, sessionAction, controlAction, options, removedFlagErrors, helpRequested, versionRequested } = parsed;
+  const { command, subcommand, tunnelAction, startupAction, scheduleAction, sessionAction, controlAction, authTarget, authAction, options, removedFlagErrors, helpRequested, versionRequested } = parsed;
   activeCommandOptions = options;
 
   if (versionRequested) {
@@ -300,6 +303,11 @@ async function main() {
     return;
   }
 
+  if (command === 'auth') {
+    await commands.auth(options, authTarget, authAction);
+    return;
+  }
+
   if (command === 'session') {
     await commands.session(options, sessionAction);
     return;
@@ -324,7 +332,7 @@ async function main() {
   }
 
   if (!commands[command]) {
-    const knownCommands = ['serve', 'stop', 'restart', 'status', 'schedule', 'session', 'models', 'projects', 'control', 'tunnel', 'startup', 'logs'];
+    const knownCommands = ['serve', 'stop', 'restart', 'status', 'schedule', 'session', 'models', 'projects', 'control', 'tunnel', 'startup', 'auth', 'logs'];
     const suggestion = findClosestMatch(command, knownCommands);
     const hint = suggestion ? ` Did you mean '${suggestion}'?` : '';
     if (isJsonMode(options)) {

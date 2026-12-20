@@ -8,6 +8,7 @@ import { repositoryDiscussionsI18n } from './repository-discussions.i18n';
 import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
 import { composerControlsI18n } from './composer-controls.i18n';
 import { draftHostI18n } from './draft-host.i18n';
+import { uiTotpI18n } from './ui-totp.i18n';
 import { sessionTransferI18n } from './session-transfer.i18n';
 import { limitFallbackI18n } from './limit-fallback.i18n';
 import { limitResetI18n } from './limit-reset.i18n';
@@ -177,6 +178,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionMenuHintsI18n['zh-TW'],
   ...composerControlsI18n['zh-TW'],
   ...draftHostI18n['zh-TW'],
+  ...uiTotpI18n['zh-TW'],
   ...sessionTransferI18n['zh-TW'],
   ...limitFallbackI18n['zh-TW'],
   ...limitResetI18n['zh-TW'],

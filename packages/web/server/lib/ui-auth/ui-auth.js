@@ -10,6 +10,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { createUiPasskeys } from './ui-passkeys.js';
+import { createUiTotp } from './ui-totp.js';
 import { sessionCookieNameForRequest } from './session-cookie.js';
 import { hasInternalCredential } from './internal-credential.js';
 import { sourceControlProviderDescriptors } from '../source-control/provider-descriptors.js';
@@ -469,6 +470,7 @@ export const createUiAuth = ({
   readSettingsFromDiskMigrated,
   clientAuthController = null,
   requireClientAuth = false,
+  totpController = null,
 } = {}) => {
   const normalizedPassword = normalizePassword(password);
   const urlAuthTokens = new Map();
@@ -668,6 +670,21 @@ export const createUiAuth = ({
       handleResetAuth: (_req, res) => {
         res.status(400).json({ error: 'UI password not configured' });
       },
+      handleTotpStatus: (_req, res) => {
+        res.json({ available: false, enabled: false, enabledAt: null, recoveryCodesRemaining: 0 });
+      },
+      handleTotpSetup: (_req, res) => {
+        res.status(400).json({ error: 'UI password not configured' });
+      },
+      handleTotpEnable: (_req, res) => {
+        res.status(400).json({ error: 'UI password not configured' });
+      },
+      handleTotpDisable: (_req, res) => {
+        res.status(400).json({ error: 'UI password not configured' });
+      },
+      handleTotpRecoveryCodes: (_req, res) => {
+        res.status(400).json({ error: 'UI password not configured' });
+      },
       ensureSessionToken: async (req, res) => {
         if (hasInternalCredential(req)) return INTERNAL_SESSION_TOKEN;
         const clientAuth = await authenticateClientRequest(req);
@@ -689,6 +706,7 @@ export const createUiAuth = ({
     passwordBinding,
     readSettingsFromDiskMigrated,
   });
+  const totp = totpController || createUiTotp();
 
   const rebuildPasskeyController = () => {
     passkeyController.dispose();
@@ -754,23 +772,31 @@ export const createUiAuth = ({
     }
   };
 
-  const isSessionValid = async (token) => {
+  const readSessionClaims = async (token) => {
     if (!token) {
-      return false;
+      return null;
     }
     try {
       const { jwtVerify } = await loadJose();
-      await jwtVerify(token, jwtSecret);
-      return true;
+      const { payload } = await jwtVerify(token, jwtSecret);
+      return payload;
     } catch {
-      return false;
+      return null;
     }
   };
 
-  const issueSession = async (req, res, { trustDevice = false } = {}) => {
+  // Once the second factor is on, a session from before it (or from the
+  // password alone) no longer counts: only sessions that passed it carry `mfa`.
+  const isSessionValid = async (token) => {
+    const claims = await readSessionClaims(token);
+    if (!claims) return false;
+    return !totp.isEnabled() || claims.mfa === true;
+  };
+
+  const issueSession = async (req, res, { trustDevice = false, mfa = false } = {}) => {
     const ttlMs = resolveSessionTtlMs(trustDevice);
     const { SignJWT } = await loadJose();
-    const token = await new SignJWT({ type: 'ui-session' })
+    const token = await new SignJWT({ type: 'ui-session', mfa, trusted: trustDevice })
       .setProtectedHeader({ alg: 'HS256' })
       .setIssuedAt()
       .setExpirationTime(ttlMs / 1000 + 's')
@@ -846,7 +872,9 @@ export const createUiAuth = ({
       return;
     }
     clearSessionCookie(req, res);
-    res.status(401).json({ authenticated: false, locked: true });
+    const body = { authenticated: false, locked: true };
+    if (totp.isEnabled()) body.totp = true;
+    res.status(401).json(body);
   };
 
   const resolveAuthenticatedSessionToken = async (req, { allowUrlToken = true } = {}) => {
@@ -906,11 +934,25 @@ export const createUiAuth = ({
       return;
     }
 
+    const totpEnabled = totp.isEnabled();
+    const totpCode = typeof req.body?.totpCode === 'string' ? req.body.totpCode : '';
+    // Without a code the password is not checked at all, so this answer says
+    // nothing about it and costs no attempt.
+    if (totpEnabled && !totpCode) {
+      clearSessionCookie(req, res);
+      res.status(401).json({ error: 'Invalid credentials', totpRequired: true });
+      return;
+    }
+
     const candidate = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (!verifyPassword(candidate)) {
+    const passwordValid = verifyPassword(candidate);
+    const codeValid = !totpEnabled || totp.verify(totpCode, { commit: passwordValid });
+    if (!passwordValid || !codeValid) {
       await recordFailedAttempt(req);
       clearSessionCookie(req, res);
-      res.status(401).json({ error: 'Invalid credentials' });
+      const body = { error: 'Invalid credentials' };
+      if (totpEnabled) body.totpRequired = true;
+      res.status(401).json(body);
       return;
     }
 
@@ -918,7 +960,7 @@ export const createUiAuth = ({
 
     const trustDevice = isTrustedDeviceRequest(req.body?.trustDevice);
     const ttlMs = resolveSessionTtlMs(trustDevice);
-    await issueSession(req, res, { trustDevice });
+    await issueSession(req, res, { trustDevice, mfa: totpEnabled });
     let clientTokenResult = null;
     if (req.body?.issueClientToken === true && typeof clientAuthController?.createClient === 'function') {
       clientTokenResult = await clientAuthController.createClient({
@@ -1000,7 +1042,8 @@ export const createUiAuth = ({
     try {
       const trustDevice = isTrustedDeviceRequest(req.body?.trustDevice);
       const ttlMs = resolveSessionTtlMs(trustDevice);
-      await issueSession(req, res, { trustDevice });
+      // A passkey requires user verification on the device, so it already is a second factor.
+      await issueSession(req, res, { trustDevice, mfa: true });
       let clientTokenResult = null;
       if (req.body?.issueClientToken === true && typeof clientAuthController?.createClient === 'function') {
         clientTokenResult = await clientAuthController.createClient({
@@ -1066,6 +1109,85 @@ export const createUiAuth = ({
     }
   };
 
+  const respondInvalidCredentials = async (req, res) => {
+    await recordFailedAttempt(req);
+    res.status(401).json({ error: 'Invalid credentials' });
+  };
+
+  const readBodyString = (req, key) => (typeof req.body?.[key] === 'string' ? req.body[key] : '');
+
+  const handleTotpStatus = (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ available: true, ...totp.getStatus() });
+  };
+
+  const handleTotpSetup = async (req, res) => {
+    if (!(await admitLoginAttempt(req, res))) return;
+    if (totp.isEnabled()) {
+      res.status(409).json({ error: 'Two-factor authentication is already enabled' });
+      return;
+    }
+    if (!verifyPassword(readBodyString(req, 'password'))) {
+      await respondInvalidCredentials(req, res);
+      return;
+    }
+    await clearRateLimit(req);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(totp.beginSetup());
+  };
+
+  const handleTotpEnable = async (req, res) => {
+    if (!(await admitLoginAttempt(req, res))) return;
+    const recoveryCodes = totp.finishSetup(readBodyString(req, 'setupId'), readBodyString(req, 'code'));
+    if (!recoveryCodes) {
+      await respondInvalidCredentials(req, res);
+      return;
+    }
+    await clearRateLimit(req);
+    // Every other browser session drops on the next request; this one just
+    // proved the new factor, so it is reissued instead of signed out.
+    const claims = await readSessionClaims(getTokenFromRequest(req));
+    await issueSession(req, res, { trustDevice: claims?.trusted === true, mfa: true });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ enabled: true, recoveryCodes });
+  };
+
+  const verifyPasswordAndCode = (req) => {
+    const passwordValid = verifyPassword(readBodyString(req, 'password'));
+    const codeValid = totp.verify(readBodyString(req, 'code'), { commit: passwordValid });
+    return passwordValid && codeValid;
+  };
+
+  const handleTotpDisable = async (req, res) => {
+    if (!(await admitLoginAttempt(req, res))) return;
+    if (!totp.isEnabled()) {
+      res.json({ enabled: false });
+      return;
+    }
+    if (!verifyPasswordAndCode(req)) {
+      await respondInvalidCredentials(req, res);
+      return;
+    }
+    await clearRateLimit(req);
+    totp.disable();
+    res.json({ enabled: false });
+  };
+
+  const handleTotpRecoveryCodes = async (req, res) => {
+    if (!(await admitLoginAttempt(req, res))) return;
+    if (!totp.isEnabled()) {
+      res.status(409).json({ error: 'Two-factor authentication is not enabled' });
+      return;
+    }
+    if (!verifyPasswordAndCode(req)) {
+      await respondInvalidCredentials(req, res);
+      return;
+    }
+    await clearRateLimit(req);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ recoveryCodes: totp.regenerateRecoveryCodes() });
+  };
+
   const dispose = () => {
     loginRateLimiter.clear();
     if (rateLimitCleanupTimer) {
@@ -1092,6 +1214,11 @@ export const createUiAuth = ({
     handlePasskeyRevoke,
     handlePasskeyRename,
     handleResetAuth,
+    handleTotpStatus,
+    handleTotpSetup,
+    handleTotpEnable,
+    handleTotpDisable,
+    handleTotpRecoveryCodes,
     ensureSessionToken: (req, _res) => {
       if (hasInternalCredential(req)) return INTERNAL_SESSION_TOKEN;
       const urlAuth = authenticateUrlAuthToken(req);

@@ -40,6 +40,7 @@ const resetHarness = () => {
   desktopHostsSetCalls = 0;
   runtimeSwitchCalls = 0;
   sessionStatusOk = false;
+  respondToFetch = null;
   homeReady = true;
   ensureHomeCalls = 0;
   homeResolutionHangs = false;
@@ -216,6 +217,7 @@ const reactJsxRuntime = {
 let desktopShell = false;
 let runtimeFetchRejects = true;
 let sessionStatusOk = false;
+let respondToFetch: ((path: string, init?: RequestInit) => Response) | null = null;
 let homeReady = true;
 let ensureHomeCalls = 0;
 let homeResolutionHangs = false;
@@ -292,10 +294,11 @@ mock.module('@/lib/directoryPersistence', () => ({
 }));
 
 mock.module('@/lib/runtime-fetch', () => ({
-  runtimeFetch: mock(async () => {
+  runtimeFetch: mock(async (path: string, init?: RequestInit) => {
     if (runtimeFetchRejects) {
       throw new Error('offline');
     }
+    if (respondToFetch) return respondToFetch(path, init);
 
     return new Response(JSON.stringify({ authenticated: sessionStatusOk }), {
       status: sessionStatusOk ? 200 : 401,
@@ -343,6 +346,7 @@ mock.module('@/lib/desktopHosts', () => ({
     desktopHostsSetCalls += 1;
     return Promise.resolve();
   },
+  desktopHostDirectUrls: mock(() => []),
   getDesktopHostApiUrl: mock(() => ''),
   normalizeHostUrl: mock(() => ''),
 }));
@@ -593,3 +597,71 @@ describe('SessionAuthGate status-check failure behavior', () => {
     }
   });
 });
+
+describe('SessionAuthGate two-factor step', () => {
+  const jsonResponse = (status: number, body: Record<string, boolean | string>) => new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+
+  const typeInto = (tree: unknown, value: string) => {
+    const input = findElement(tree, 'input');
+    expect(input).not.toBeNull();
+    (input?.props.onChange as ((event: { target: { value: string } }) => void) | undefined)?.({ target: { value } });
+  };
+
+  const submit = async (tree: unknown) => {
+    const form = findElement(tree, 'form');
+    expect(form).not.toBeNull();
+    await (form?.props.onSubmit as ((event: { preventDefault: () => void }) => Promise<void>) | undefined)?.({ preventDefault: () => undefined });
+  };
+
+  test('asks for the code after the password and sends both together', async () => {
+    resetHarness();
+    desktopShell = false;
+    runtimeFetchRejects = false;
+    const logins: string[] = [];
+    let acceptLogin = false;
+    respondToFetch = (path, init) => {
+      if (init?.method !== 'POST') return jsonResponse(401, { authenticated: false, locked: true, totp: true });
+      logins.push(String(init.body));
+      return acceptLogin ? jsonResponse(200, { authenticated: true }) : jsonResponse(401, { error: 'Invalid credentials', totpRequired: true });
+    };
+
+    typeInto(await renderGate(), 'secret');
+    await submit(await renderGate());
+    expect(logins).toHaveLength(0);
+
+    const codeTree = await renderGate();
+    expect(collectText(codeTree)).toContain('sessionAuth.totp.title');
+    expect(findElement(codeTree, 'input')?.props.autoComplete).toBe('one-time-code');
+
+    typeInto(codeTree, '123456');
+    await submit(await renderGate());
+    expect(JSON.parse(logins[0])).toMatchObject({ password: 'secret', totpCode: '123456' });
+    expect(collectText(await renderGate())).toContain('sessionAuth.totp.error.invalid');
+
+    acceptLogin = true;
+    typeInto(await renderGate(), '654321');
+    await submit(await renderGate());
+    expect(collectText(await renderGate())).toContain('child');
+  });
+
+  test('keeps the single password step when the server has no second factor', async () => {
+    resetHarness();
+    desktopShell = false;
+    runtimeFetchRejects = false;
+    const logins: string[] = [];
+    respondToFetch = (path, init) => {
+      if (init?.method !== 'POST') return jsonResponse(401, { authenticated: false, locked: true });
+      logins.push(String(init.body));
+      return jsonResponse(200, { authenticated: true });
+    };
+
+    typeInto(await renderGate(), 'secret');
+    await submit(await renderGate());
+    expect(JSON.parse(logins[0])).not.toHaveProperty('totpCode');
+    expect(collectText(await renderGate())).toContain('child');
+  });
+});
+

@@ -14,6 +14,17 @@ Pairing v2 is implemented by `packages/web/server/lib/client-auth/pairing.js`. I
 - `packages/web/server/lib/client-auth/remote-clients.js`: trusted-device client token storage, bearer authentication, last-used tracking, and revocation.
 - `packages/web/server/lib/client-auth/pairing.js`: short-lived Pairing v2 sessions and one-time secret redemption into trusted-device client tokens.
 
+## Two-factor sign-in (TOTP)
+`ui-totp.js` adds an optional second factor to the UI password: a 6-digit RFC 6238 code (SHA-1, 30 s) from Google Authenticator or any TOTP app, built on Node `crypto` only.
+
+- Store: `$OPENCHAMBER_DATA_DIR/ui-totp.json`, mode `0600`, written atomically. It holds the base32 secret, `lastUsedStep` and SHA-256 hashes of 10 one-time recovery codes. It is re-read on each check, so `openchamber auth totp setup|disable` applies to a running server. A store that exists but cannot be parsed keeps the factor on and accepts no code.
+- Verification accepts one step of drift either way, compares every candidate with `timingSafeEqual`, and refuses any step at or below `lastUsedStep`, so a code works once. A recovery code is marked used.
+- Sign-in: with TOTP on, `POST /auth/session` without `totpCode` answers `401 { error: 'Invalid credentials', totpRequired: true }` without checking the password or spending an attempt. With a code, password and code are checked together and either failure gives the same `401`, counted by the shared login rate limit. The code is only consumed when the password was right.
+- Sessions: the JWT carries `mfa`. While TOTP is on, `isSessionValid` accepts only `mfa: true`, so sessions from before it was enabled stop working; the browser that enables it gets a fresh `mfa` cookie. Passkey sign-in issues `mfa: true` (WebAuthn user verification is required).
+- Not affected: bearer `oc_client_*` device tokens already issued (paired desktop/mobile apps, relay traffic, host tokens), the internal server credential, and pairing redeem. Issuing a new device token or a pairing session needs a sign-in that passed both factors, or the `desktop-local` client.
+- Clients: the web sign-in screen, the desktop remote sign-in and the mobile app's password step show a code field once the server answers `totpRequired`. Desktop SSH instances sign in with the stored password only, so against a server with TOTP on they stop with an explicit two-factor error; add that server with a pairing code instead.
+- Management (`requireSessionAuth`, browser session only): `GET /api/auth/totp`, `POST /api/auth/totp/setup { password }`, `POST /api/auth/totp/enable { setupId, code }`, `POST /api/auth/totp/disable { password, code }`, `POST /api/auth/totp/recovery-codes { password, code }`. The pending secret lives in memory for 10 minutes and is written only after the first code matches.
+
 ## Session cookie scoping
 Browsers key a cookie jar on the host only, never the port (RFC 6265). Two OpenChamber instances reached through the same hostname on different ports therefore shared a single `oc_ui_session` cookie. Logging into the second overwrote the first instance's session cookie (issue #2377). This affects LAN and loopback hosts alike.
 
@@ -32,7 +43,7 @@ The engines run inside this server, so "the OpenCode server" that background run
 
 ## Public exports (ui-auth.js)
 - `readSessionTtlMs(raw, unitMs, fallbackMs)`: parses a positive session lifetime from an environment value, else the fallback. Defaults come from `OPENCHAMBER_UI_SESSION_TTL_HOURS` (12) and `OPENCHAMBER_UI_TRUSTED_SESSION_TTL_DAYS` (7, used when the user ticks "trust this device").
-- `createUiAuth({ password, cookieName, sessionTtlMs, trustedSessionTtlMs, readSettingsFromDiskMigrated })`: creates UI auth controller with methods:
+- `createUiAuth({ password, cookieName, sessionTtlMs, trustedSessionTtlMs, readSettingsFromDiskMigrated, totpController })`: creates UI auth controller with methods:
   - `enabled`
   - `requireAuth(req, res, next)`
   - `handleSessionStatus(req, res)`
@@ -46,6 +57,7 @@ The engines run inside this server, so "the OpenCode server" that background run
   - `handlePasskeyRevoke(req, res)`
   - `handlePasskeyRename(req, res)`
   - `handleResetAuth(req, res)`
+  - `handleTotpStatus`, `handleTotpSetup`, `handleTotpEnable`, `handleTotpDisable`, `handleTotpRecoveryCodes`
   - `ensureSessionToken(req, res)`
   - `dispose()`
 

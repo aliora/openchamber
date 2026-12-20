@@ -50,6 +50,8 @@ const ERROR_SCREEN_RETRY_DELAY_MS = 5_000;
 const TRUST_DEVICE_STORAGE_KEY = 'openchamber.uiAuth.trustDevice';
 const LOCAL_DESKTOP_CLIENT_KIND = 'desktop-local';
 const LOCAL_DESKTOP_CLIENT_DEDUPE_KEY = 'desktop-local';
+const TOTP_CODE_PLACEHOLDER = '000000';
+const RECOVERY_CODE_PLACEHOLDER = 'xxxxx-xxxxx';
 
 const readLocalOrigin = (): string => {
   if (typeof window === 'undefined') return '';
@@ -124,7 +126,7 @@ const readStoredTrustDevice = (): boolean => {
   return window.localStorage.getItem(TRUST_DEVICE_STORAGE_KEY) === 'true';
 };
 
-const submitPassword = async (password: string, trustDevice: boolean): Promise<Response> => {
+const submitPassword = async (password: string, trustDevice: boolean, totpCode: string): Promise<Response> => {
   const issueClientToken = shouldIssueDesktopClientToken();
   const response = await runtimeFetch(STATUS_CHECK_ENDPOINT, {
     method: 'POST',
@@ -135,6 +137,7 @@ const submitPassword = async (password: string, trustDevice: boolean): Promise<R
     },
     body: JSON.stringify({
       password,
+      totpCode: totpCode || undefined,
       trustDevice,
       issueClientToken,
       clientLabel: 'OpenChamber Desktop',
@@ -182,6 +185,7 @@ const isRuntimeIdentityActive = (identity: RuntimeIdentity): boolean => {
 type DesktopPasswordLoginResult = {
   token: string;
   status?: number;
+  totpRequired?: boolean;
 };
 
 const issueDesktopClientTokenViaShell = async (
@@ -189,6 +193,7 @@ const issueDesktopClientTokenViaShell = async (
   trustDevice: boolean,
   runtime: RuntimeIdentity,
   requestHeaders: Record<string, string>,
+  totpCode: string,
 ): Promise<DesktopPasswordLoginResult | null> => {
   if (!isDesktopShell() || typeof window === 'undefined') {
     return null;
@@ -196,17 +201,18 @@ const issueDesktopClientTokenViaShell = async (
   const response = await invokeDesktop('desktop_remote_password_login', {
     url: runtime.apiBaseUrl,
     password,
+    totpCode,
     trustDevice,
     requestHeaders,
   }).catch(() => null);
   if (!response || typeof response !== 'object') {
     return null;
   }
-  const token = (response as { token?: unknown }).token;
-  const status = (response as { status?: unknown }).status;
+  const { token, status, totpRequired } = response as { token?: unknown; status?: unknown; totpRequired?: unknown };
   return {
     token: typeof token === 'string' ? token.trim() : '',
     ...(typeof status === 'number' ? { status } : {}),
+    totpRequired: totpRequired === true,
   };
 };
 
@@ -363,7 +369,19 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
   const [isPasskeyBusy, setIsPasskeyBusy] = React.useState(false);
   const [trustDevice, setTrustDevice] = React.useState<boolean>(() => readStoredTrustDevice());
   const [activePasskeyAction, setActivePasskeyAction] = React.useState<'auth' | 'register' | null>(null);
+  const [totpRequired, setTotpRequired] = React.useState(false);
+  const [isTotpStep, setIsTotpStep] = React.useState(false);
+  const [totpCode, setTotpCode] = React.useState('');
+  const [useRecoveryCode, setUseRecoveryCode] = React.useState(false);
   const passwordInputRef = React.useRef<HTMLInputElement | null>(null);
+  const totpInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  const clearCredentials = React.useCallback(() => {
+    setPassword('');
+    setTotpCode('');
+    setIsTotpStep(false);
+    setUseRecoveryCode(false);
+  }, []);
   const hasResyncedRef = React.useRef(skipAuth || embedded);
   const hasBootstrapResyncedRef = React.useRef(skipAuth || embedded);
   // Whether the home directory was resolved after authentication. Until then
@@ -498,7 +516,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
           return;
         }
         if (response.status === 401) {
-          let data: { tunnelLocked?: boolean; debug?: { hasRefreshToken: boolean; message: string } } = {};
+          let data: { tunnelLocked?: boolean; totp?: boolean; debug?: { hasRefreshToken: boolean; message: string } } = {};
           try {
             data = JSON.parse(responseText);
           } catch {
@@ -506,6 +524,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
           }
           resetTransientRetry();
           setIsTunnelLocked(data.tunnelLocked === true);
+          setTotpRequired(data.totp === true);
           setPasskeyStatus(latestPasskeyStatus);
           setState('locked');
           setRetryAfter(undefined);
@@ -566,7 +585,8 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       // written: the window host's old session replaced the one clicked.
       if (!ownsRuntime(detail.runtimeKey) || isHostFocusMove(detail)) return;
       cancelPasskeyCeremony();
-      setPassword('');
+      clearCredentials();
+      setTotpRequired(false);
       setErrorMessage('');
       setRetryAfter(undefined);
       setIsTunnelLocked(false);
@@ -578,7 +598,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       setState('pending');
       void checkStatus();
     });
-  }, [checkStatus, ownsRuntime, resetTransientRetry, skipAuth]);
+  }, [checkStatus, clearCredentials, ownsRuntime, resetTransientRetry, skipAuth]);
 
   React.useEffect(() => {
     if (homeChecked || state !== 'authenticated') return;
@@ -624,11 +644,12 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
   }, [skipAuth, state]);
 
   React.useEffect(() => {
-    if (state === 'locked' && passwordInputRef.current) {
-      passwordInputRef.current.focus();
-      passwordInputRef.current.select();
+    const input = isTotpStep ? totpInputRef.current : passwordInputRef.current;
+    if (state === 'locked' && input) {
+      input.focus();
+      input.select();
     }
-  }, [state]);
+  }, [isTotpStep, state, useRecoveryCode]);
 
   React.useEffect(() => {
     if (skipAuth) {
@@ -686,6 +707,16 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
     if (!password || isSubmitting) {
       return;
     }
+    // The code is asked for on its own step; both go to the server together so
+    // a wrong password and a wrong code look the same.
+    if (totpRequired && !isTotpStep) {
+      setErrorMessage('');
+      setIsTotpStep(true);
+      return;
+    }
+    if (isTotpStep && !totpCode) {
+      return;
+    }
 
     if (isPasskeyBusy) {
       cancelActivePasskey();
@@ -693,24 +724,35 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
 
     const runtime = captureRuntimeIdentity();
     const requestHeaders = getRuntimeExtraHeadersSync();
+    const code = isTotpStep ? totpCode : '';
     setIsSubmitting(true);
     setErrorMessage('');
 
+    const rejectCredentials = (needsTotp: boolean) => {
+      setIsTunnelLocked(false);
+      setState('locked');
+      if (needsTotp && !isTotpStep) {
+        setTotpRequired(true);
+        setIsTotpStep(true);
+        return;
+      }
+      setTotpCode('');
+      setErrorMessage(t(isTotpStep ? 'sessionAuth.totp.error.invalid' : 'sessionAuth.error.incorrectPassword'));
+    };
+
     try {
       if (shouldUseDesktopShellPasswordLogin()) {
-        const shellLogin = await issueDesktopClientTokenViaShell(password, trustDevice, runtime, requestHeaders);
+        const shellLogin = await issueDesktopClientTokenViaShell(password, trustDevice, runtime, requestHeaders, code);
         if (!isRuntimeIdentityActive(runtime)) return;
         if (shellLogin?.token) {
-          setPassword('');
+          clearCredentials();
           setIsTunnelLocked(false);
           if (!await applyDesktopClientToken(shellLogin.token, runtime, requestHeaders)) return;
           setState('authenticated');
           return;
         }
         if (shellLogin?.status === 401) {
-          setErrorMessage(t('sessionAuth.error.incorrectPassword'));
-          setIsTunnelLocked(false);
-          setState('locked');
+          rejectCredentials(shellLogin.totpRequired === true);
           return;
         }
         if (shellLogin?.status === 429) {
@@ -721,7 +763,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
         }
       }
 
-      const response = await submitPassword(password, trustDevice);
+      const response = await submitPassword(password, trustDevice, code);
       if (!isRuntimeIdentityActive(runtime)) return;
       if (response.ok) {
         const payload = await response.json().catch(() => null) as { clientToken?: unknown } | null;
@@ -733,13 +775,13 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
             ? payload.clientToken.trim()
             : '';
           if (!clientToken) {
-            const shellLogin = await issueDesktopClientTokenViaShell(password, trustDevice, runtime, requestHeaders);
+            const shellLogin = await issueDesktopClientTokenViaShell(password, trustDevice, runtime, requestHeaders, code);
             if (!isRuntimeIdentityActive(runtime)) return;
             clientToken = shellLogin?.token || await issueDesktopClientToken();
             if (!isRuntimeIdentityActive(runtime)) return;
           }
         }
-        setPassword('');
+        clearCredentials();
         setIsTunnelLocked(false);
         if (clientToken) {
           if (!await applyDesktopClientToken(clientToken, runtime, requestHeaders)) return;
@@ -767,9 +809,10 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       }
 
       if (response.status === 401) {
-        setErrorMessage(t('sessionAuth.error.incorrectPassword'));
-        setIsTunnelLocked(false);
-        setState('locked');
+        // SAFETY: the one field read is compared to `true`, so any other body shape is a plain wrong password.
+        const data = await response.json().catch(() => ({})) as { totpRequired?: unknown };
+        if (!isRuntimeIdentityActive(runtime)) return;
+        rejectCredentials(data.totpRequired === true);
         return;
       }
 
@@ -788,20 +831,18 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       if (!isRuntimeIdentityActive(runtime)) return;
       console.warn('Failed to submit UI password:', error);
       const shellLogin = shouldUseDesktopShellPasswordLogin()
-        ? await issueDesktopClientTokenViaShell(password, trustDevice, runtime, requestHeaders)
+        ? await issueDesktopClientTokenViaShell(password, trustDevice, runtime, requestHeaders, code)
         : null;
       if (!isRuntimeIdentityActive(runtime)) return;
       if (shellLogin?.token) {
-        setPassword('');
+        clearCredentials();
         setIsTunnelLocked(false);
         if (!await applyDesktopClientToken(shellLogin.token, runtime, requestHeaders)) return;
         setState('authenticated');
         return;
       }
       if (shellLogin?.status === 401) {
-        setErrorMessage(t('sessionAuth.error.incorrectPassword'));
-        setIsTunnelLocked(false);
-        setState('locked');
+        rejectCredentials(shellLogin.totpRequired === true);
         return;
       }
       if (shellLogin?.status === 429) {
@@ -818,7 +859,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
         setIsSubmitting(false);
       }
     }
-  }, [cancelActivePasskey, isPasskeyBusy, isSubmitting, isTunnelLocked, password, registerPasskeyForCurrentSession, supportsPasskeys, t, trustDevice]);
+  }, [cancelActivePasskey, clearCredentials, isPasskeyBusy, isSubmitting, isTotpStep, isTunnelLocked, password, registerPasskeyForCurrentSession, supportsPasskeys, t, totpCode, totpRequired, trustDevice]);
 
   const handlePasskeyUnlock = React.useCallback(async () => {
     if (isSubmitting || !supportsPasskeys) {
@@ -850,7 +891,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
         if (!await applyDesktopClientToken(clientToken, runtime, requestHeaders)) return;
       }
 
-      setPassword('');
+      clearCredentials();
       setState('authenticated');
     } catch (error) {
       if (!isRuntimeIdentityActive(runtime)) return;
@@ -866,7 +907,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
         setIsPasskeyBusy(false);
       }
     }
-  }, [cancelActivePasskey, isPasskeyBusy, isSubmitting, supportsPasskeys, t, trustDevice]);
+  }, [cancelActivePasskey, clearCredentials, isPasskeyBusy, isSubmitting, supportsPasskeys, t, trustDevice]);
 
   const handlePasskeySetupOnly = React.useCallback(async () => {
     if (isSubmitting || isTunnelLocked || !supportsPasskeys) {
@@ -919,21 +960,110 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
   }
 
   if (state === 'locked') {
+    const lockedTitle = isTunnelLocked
+      ? t('sessionAuth.locked.tunnelTitle')
+      : isTotpStep ? t('sessionAuth.totp.title') : t('sessionAuth.locked.unlockTitle');
+    let lockedDescription = t('sessionAuth.locked.passwordDescription');
+    if (isTunnelLocked) {
+      lockedDescription = t('sessionAuth.locked.tunnelDescription');
+    } else if (isTotpStep) {
+      lockedDescription = useRecoveryCode ? t('sessionAuth.totp.recoveryDescription') : t('sessionAuth.totp.description');
+    }
     return (
       <AuthShell embedded={embedded}>
         <div className="flex flex-col items-center gap-6 w-full max-w-xs">
           <div className="flex flex-col items-center gap-1 text-center">
             <h1 className="text-xl font-semibold text-foreground">
-              {isTunnelLocked ? t('sessionAuth.locked.tunnelTitle') : t('sessionAuth.locked.unlockTitle')}
+              {lockedTitle}
             </h1>
             <p className="typography-meta text-muted-foreground">
-              {isTunnelLocked
-                ? t('sessionAuth.locked.tunnelDescription')
-                : t('sessionAuth.locked.passwordDescription')}
+              {lockedDescription}
             </p>
           </div>
 
-          {!isTunnelLocked && (
+          {!isTunnelLocked && isTotpStep && (
+            <form onSubmit={handleSubmit} className="w-full space-y-2">
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Icon name="shield-keyhole" className="absolute inset-s-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    id="openchamber-ui-totp-code"
+                    ref={totpInputRef}
+                    type="text"
+                    inputMode={useRecoveryCode ? 'text' : 'numeric'}
+                    autoComplete="one-time-code"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    maxLength={useRecoveryCode ? 11 : 6}
+                    placeholder={useRecoveryCode ? RECOVERY_CODE_PLACEHOLDER : TOTP_CODE_PLACEHOLDER}
+                    aria-label={t('sessionAuth.totp.codeAria')}
+                    value={totpCode}
+                    onChange={(event) => {
+                      setTotpCode(event.target.value.trim());
+                      if (errorMessage) {
+                        setErrorMessage('');
+                      }
+                    }}
+                    className="ps-10 font-mono tracking-widest"
+                    aria-invalid={Boolean(errorMessage) || undefined}
+                    aria-describedby={errorMessage ? 'oc-ui-auth-error' : undefined}
+                    disabled={isSubmitting}
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  size="icon"
+                  disabled={!totpCode || isSubmitting}
+                  aria-label={isSubmitting ? t('sessionAuth.actions.unlockingAria') : t('sessionAuth.totp.verify')}
+                >
+                  {isSubmitting ? (
+                    <Icon name="loader-4" className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Icon name="lock-unlock" className="h-4 w-4" />
+                  )}
+                </Button>
+              </div>
+              <div className="flex items-center justify-between pt-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="text-muted-foreground hover:text-foreground"
+                  onClick={() => {
+                    setIsTotpStep(false);
+                    setTotpCode('');
+                    setUseRecoveryCode(false);
+                    setErrorMessage('');
+                  }}
+                  disabled={isSubmitting}
+                >
+                  <Icon name="arrow-left" className="h-4 w-4" />
+                  <span>{t('sessionAuth.totp.back')}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="text-muted-foreground hover:text-foreground"
+                  onClick={() => {
+                    setUseRecoveryCode((current) => !current);
+                    setTotpCode('');
+                    setErrorMessage('');
+                  }}
+                  disabled={isSubmitting}
+                >
+                  {useRecoveryCode ? t('sessionAuth.totp.useAuthenticatorCode') : t('sessionAuth.totp.useRecoveryCode')}
+                </Button>
+              </div>
+              {errorMessage && (
+                <p id="oc-ui-auth-error" className="typography-meta text-destructive">
+                  {errorMessage}
+                </p>
+              )}
+            </form>
+          )}
+
+          {!isTunnelLocked && !isTotpStep && (
             <form onSubmit={handleSubmit} className="w-full space-y-2">
               {canUsePasskey && (
                 <Button
