@@ -4,7 +4,7 @@ import { adoptRelayTunnel, getActiveRelayTunnel } from '@/lib/relay/runtime-tunn
 import type { RelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { getRuntimeApiBaseUrl, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
-import { autoConnectLastInstance, connectSavedMobileConnection, createMobilePasswordOperationTracker, editedConnectionCandidates, refreshedConnectionCandidates, isActiveRuntimeConnection, loadMobileConnections, migrateLegacyInlineTokenRecords, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
+import { autoConnectLastInstance, buildMobilePasswordLoginBody, connectSavedMobileConnection, createMobilePasswordOperationTracker, editedConnectionCandidates, refreshedConnectionCandidates, isActiveRuntimeConnection, loadMobileConnections, migrateLegacyInlineTokenRecords, mobileLoginNeedsTotp, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
 
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;
@@ -736,5 +736,28 @@ describe('relay probe while the runtime is on the relay', () => {
     } finally {
       restoreRelayGlobals();
     }
+  });
+});
+
+describe('mobile password login with an authenticator code', () => {
+  test('sends the code only when one was entered', () => {
+    installTestWindow();
+    try {
+      expect(JSON.parse(buildMobilePasswordLoginBody('ui-secret', ''))).not.toHaveProperty('totpCode');
+      expect(JSON.parse(buildMobilePasswordLoginBody('ui-secret', ' 123456 '))).toMatchObject({
+        password: 'ui-secret',
+        totpCode: '123456',
+        issueClientToken: true,
+        clientKind: 'mobile',
+      });
+    } finally {
+      restoreGlobals();
+    }
+  });
+
+  test('tells a code request apart from a wrong password', async () => {
+    expect(await mobileLoginNeedsTotp(Response.json({ error: 'Invalid credentials', totpRequired: true }, { status: 401 }))).toBe(true);
+    expect(await mobileLoginNeedsTotp(Response.json({ error: 'Invalid credentials' }, { status: 401 }))).toBe(false);
+    expect(await mobileLoginNeedsTotp(new Response('rate limited', { status: 429 }))).toBe(false);
   });
 });

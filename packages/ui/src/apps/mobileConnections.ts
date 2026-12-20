@@ -18,6 +18,7 @@
 import { SecureStorage } from '@aparajita/capacitor-secure-storage';
 import { Capacitor } from '@capacitor/core';
 import React from 'react';
+import { z } from 'zod';
 
 import { failoverErrorText, resolveFailoverUrls } from '@/components/sections/remote-instances/hostListEdits';
 import { useI18n } from '@/lib/i18n';
@@ -68,6 +69,26 @@ const mobileDevicePlatform = (): string | undefined => {
   } catch {
     return undefined;
   }
+};
+
+export const buildMobilePasswordLoginBody = (password: string, totpCode: string): string => {
+  return JSON.stringify({
+    password,
+    totpCode: totpCode.trim() || undefined,
+    trustDevice: true,
+    issueClientToken: true,
+    clientLabel: 'OpenChamber Mobile',
+    clientKind: 'mobile',
+    devicePlatform: mobileDevicePlatform(),
+    dedupeKey: mobileClientDedupeKey(),
+  });
+};
+
+const totpChallengeSchema = z.object({ totpRequired: z.literal(true) });
+
+export const mobileLoginNeedsTotp = async (response: Pick<Response, 'json'>): Promise<boolean> => {
+  const body: unknown = await response.json().catch(() => null);
+  return totpChallengeSchema.safeParse(body).success;
 };
 const MOBILE_CONNECTIONS_LIMIT = 12;
 const MOBILE_CONNECT_TIMEOUT_MS = 8000;
@@ -1624,9 +1645,10 @@ type UseMobileConnection = {
   isPasswordBusy: boolean;
   error: string | null;
   pendingConnection: MobilePendingConnection | null;
+  totpRequired: boolean;
   connect: (input: MobileConnectInput) => Promise<void>;
   redeemPairingConnection: (payload: PairingConnectionPayload) => Promise<void>;
-  submitPassword: (password: string) => Promise<void>;
+  submitPassword: (password: string, totpCode?: string) => Promise<void>;
   cancelPassword: () => void;
   saveConnection: (input: MobileConnectInput) => Promise<MobileSavedConnection | null>;
   removeConnection: (id: string) => Promise<MobileSavedConnection | null>;
@@ -1641,6 +1663,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
   const [busyOperation, setBusyOperation] = React.useState<'connect' | 'password' | 'pairing' | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [pendingConnection, setPendingConnection] = React.useState<MobilePendingConnection | null>(null);
+  const [totpRequired, setTotpRequired] = React.useState(false);
   const connectionsRef = React.useRef(connections);
   const busyRef = React.useRef<'connect' | 'password' | 'pairing' | null>(null);
   const passwordOperationRef = React.useRef(createMobilePasswordOperationTracker());
@@ -1719,6 +1742,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
       }
       if (result.status === 'needs-login') {
         persistMetadata({ id: saved?.id, label, candidates });
+        setTotpRequired(false);
         setPendingConnection({
           id: saved?.id ?? crypto.randomUUID(),
           label,
@@ -1836,7 +1860,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
     }
   }, [beginBusy, endBusy, onConnected, persistMetadata, t]);
 
-  const submitPassword = React.useCallback(async (password: string) => {
+  const submitPassword = React.useCallback(async (password: string, totpCode = '') => {
     if (!pendingConnection || !password.trim() || busyRef.current === 'password') return;
     setError(null);
     beginBusy('password');
@@ -1865,7 +1889,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         // Same dedupe key as pairing: re-authenticating after a token expires
         // reuses this phone's existing device record instead of duplicating it.
-        body: JSON.stringify({ password, trustDevice: true, issueClientToken: true, clientLabel: 'OpenChamber Mobile', clientKind: 'mobile', devicePlatform: mobileDevicePlatform(), dedupeKey: mobileClientDedupeKey() }),
+        body: buildMobilePasswordLoginBody(password, totpCode),
       };
       logConnect('password:start', { transport: chosen.kind });
       const login = chosen.kind === 'relay'
@@ -1875,7 +1899,15 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
       if (!isCurrentOperation()) return;
       logConnect('password:done', { ok: response?.ok === true, status: response?.status ?? null, error: login.failure });
       if (!response?.ok) {
-        setError(t('mobile.connect.error.passwordFailed'));
+        const needsTotp = response ? await mobileLoginNeedsTotp(response) : false;
+        if (!isCurrentOperation()) return;
+        if (!needsTotp) {
+          setError(t('mobile.connect.error.passwordFailed'));
+          return;
+        }
+        // The first answer only says a code is needed; it is not a failed attempt.
+        setTotpRequired(true);
+        if (totpCode.trim()) setError(t('sessionAuth.totp.error.invalid'));
         return;
       }
       const body = await response.json().catch(() => null) as { clientToken?: unknown } | null;
@@ -1930,6 +1962,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
   const cancelPassword = React.useCallback(() => {
     passwordOperationRef.current.cancel();
     endBusy('password');
+    setTotpRequired(false);
     setPendingConnection(null);
     setError(null);
   }, [endBusy]);
@@ -2001,6 +2034,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
     isPasswordBusy: busyOperation === 'password',
     error,
     pendingConnection,
+    totpRequired,
     connect,
     redeemPairingConnection,
     submitPassword,

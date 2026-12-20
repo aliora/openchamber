@@ -28,7 +28,7 @@ export const MobileConnectionWelcome: React.FC<{
 }> = ({ onConnected, notice = null }) => {
   const { t } = useI18n();
   const conn = useMobileConnection(onConnected);
-  const { connections, isBusy, isPasswordBusy, error, pendingConnection } = conn;
+  const { connections, isBusy, isPasswordBusy, error, pendingConnection, totpRequired } = conn;
   const [serverUrl, setServerUrl] = React.useState('');
   const [connectionName, setConnectionName] = React.useState('');
   const [clientToken, setClientToken] = React.useState('');
@@ -43,6 +43,7 @@ export const MobileConnectionWelcome: React.FC<{
   // Which saved connection is being connected to, for the per-row spinner.
   const [connectingId, setConnectingId] = React.useState<string | null>(null);
   const [password, setPassword] = React.useState('');
+  const [totpCode, setTotpCode] = React.useState('');
   // Hidden diagnostics: long-press the logo to open the connection event log —
   // reachable even when a user has been bounced back to this screen.
   const [debugOpen, setDebugOpen] = React.useState(false);
@@ -149,11 +150,12 @@ export const MobileConnectionWelcome: React.FC<{
 
   const handlePasswordSubmit = React.useCallback((event: React.FormEvent) => {
     event.preventDefault();
-    void conn.submitPassword(password);
-  }, [conn, password]);
+    void conn.submitPassword(password, totpCode);
+  }, [conn, password, totpCode]);
 
   const cancelPassword = React.useCallback(() => {
     setPassword('');
+    setTotpCode('');
     conn.cancelPassword();
   }, [conn]);
 
@@ -213,8 +215,23 @@ export const MobileConnectionWelcome: React.FC<{
               autoFocus
               className={mobileConnectionInputClass}
             />
+            {totpRequired ? (
+              <>
+                <p className="px-1 text-center typography-small text-muted-foreground">{t('sessionAuth.totp.description')}</p>
+                <input
+                  {...mobileInputKeyboardProps}
+                  value={totpCode}
+                  onChange={(event) => setTotpCode(event.target.value)}
+                  aria-label={t('sessionAuth.totp.codeAria')}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  className={mobileConnectionInputClass}
+                />
+              </>
+            ) : null}
             {error ? <p className="px-1 text-center typography-small text-[var(--status-error)]">{error}</p> : null}
-            <Button type="submit" size="lg" className="mt-1 h-12 w-full" disabled={isPasswordBusy || !password.trim()}>
+            <Button type="submit" size="lg" className="mt-1 h-12 w-full" disabled={isPasswordBusy || !password.trim() || (totpRequired && !totpCode.trim())}>
               {isPasswordBusy ? t('mobile.connect.connecting') : t('mobile.connect.unlockButton')}
             </Button>
             <Button

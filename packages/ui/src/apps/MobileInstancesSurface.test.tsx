@@ -8,6 +8,13 @@ type SaveInput = { id?: string; url?: string; label?: string; clientToken?: stri
 
 const redeemed: PairingConnectionPayload[] = [];
 const saved: SaveInput[] = [];
+const passwordSubmits: Array<{ password: string; totpCode?: string }> = [];
+type PendingLogin = { id: string; label: string; candidates: unknown[] };
+type LoginState = { pendingConnection: PendingLogin | null; totpRequired: boolean };
+const loginState: LoginState = {
+  pendingConnection: null,
+  totpRequired: false,
+};
 
 mock.module('./mobileConnections', () => ({
   connectionDisplayUrl: () => '',
@@ -20,10 +27,11 @@ mock.module('./mobileConnections', () => ({
       isBusy: false,
       isPasswordBusy: false,
       error,
-      pendingConnection: null,
+      pendingConnection: loginState.pendingConnection,
+      totpRequired: loginState.totpRequired,
       connect: async () => undefined,
       redeemPairingConnection: async (payload: PairingConnectionPayload) => { redeemed.push(payload); },
-      submitPassword: async () => undefined,
+      submitPassword: async (password: string, totpCode?: string) => { passwordSubmits.push({ password, totpCode }); },
       cancelPassword: () => undefined,
       saveConnection: async (input: SaveInput) => { saved.push(input); return null; },
       removeConnection: async () => null,
@@ -38,13 +46,18 @@ const pairingLink = encodePairingConnectionPayload(buildPairingConnectionPayload
   candidates: [{ type: 'lan', url: 'http://192.168.1.20:4096' }],
 }));
 
-test('the add-by-address form redeems pairing links and refuses to save them as server URLs', async () => {
+const installDom = () => {
   const dom = new Window({ url: 'http://localhost', width: 390, height: 844 });
   Object.assign(globalThis, {
     window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage,
     Element: dom.Element, HTMLElement: dom.HTMLElement, HTMLInputElement: dom.HTMLInputElement, Node: dom.Node,
     MutationObserver: dom.MutationObserver, getComputedStyle: dom.getComputedStyle.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
   });
+  return dom;
+};
+
+test('the add-by-address form redeems pairing links and refuses to save them as server URLs', async () => {
+  const dom = installDom();
 
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
@@ -110,4 +123,60 @@ test('the add-by-address form redeems pairing links and refuses to save them as 
   expect(failoverInputs().map((input) => input.type)).toEqual(['text', 'text']);
 
   await act(async () => root.unmount());
+});
+
+const renderPasswordStep = async (pendingConnection: PendingLogin, totpRequired: boolean) => {
+  const dom = installDom();
+  loginState.pendingConnection = pendingConnection;
+  loginState.totpRequired = totpRequired;
+  const { createRoot } = await import('react-dom/client');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const { MobileInstancesSurface } = await import('./MobileInstancesSurface');
+
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(<I18nProvider><MobileInstancesSurface onConnect={() => undefined} onActiveConnectionDeleted={() => undefined} /></I18nProvider>);
+  });
+  const unmount = async () => {
+    await act(async () => root.unmount());
+    loginState.pendingConnection = null;
+    loginState.totpRequired = false;
+  };
+  return { dom, container, unmount };
+};
+
+const dispatchDomEvent = (dom: Window, target: EventTarget | null, type: string) => act(async () => {
+  // SAFETY: the target belongs to this happy-dom window, so its Event class is the one the target dispatches.
+  target?.dispatchEvent(new dom.Event(type, { bubbles: true, cancelable: true }) as unknown as Event);
+});
+
+test('the password step asks for the authenticator code when the server requires one', async () => {
+  const { dom, container, unmount } = await renderPasswordStep({ id: 'srv', label: 'Oracle', candidates: [] }, true);
+  const typeInto = async (input: HTMLInputElement | null, value: string) => {
+    if (!input) throw new Error('expected an input');
+    Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+    await dispatchDomEvent(dom, input, 'input');
+  };
+  const submitButton = () => container.querySelector<HTMLButtonElement>('button[type="submit"]');
+  const codeInput = () => container.querySelector<HTMLInputElement>('input[aria-label="Authentication code"]');
+
+  expect(codeInput()?.getAttribute('autocomplete')).toBe('one-time-code');
+  await typeInto(container.querySelector<HTMLInputElement>('input[type="password"]'), 'ui-secret');
+  expect(submitButton()?.disabled).toBe(true);
+
+  await typeInto(codeInput(), '123456');
+  expect(submitButton()?.disabled).toBe(false);
+  await dispatchDomEvent(dom, container.querySelector('form'), 'submit');
+  expect(passwordSubmits).toEqual([{ password: 'ui-secret', totpCode: '123456' }]);
+
+  await unmount();
+});
+
+test('the password step has no code field while the server does not ask for one', async () => {
+  const { container, unmount } = await renderPasswordStep({ id: 'srv', label: 'Pi5', candidates: [] }, false);
+  expect(container.querySelector('input[aria-label="Authentication code"]')).toBeNull();
+  expect(container.querySelector('input[type="password"]')).not.toBeNull();
+  await unmount();
 });

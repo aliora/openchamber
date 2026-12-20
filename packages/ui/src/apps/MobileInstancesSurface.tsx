@@ -151,7 +151,7 @@ export const MobileInstancesSurface: React.FC<{
   const { t } = useI18n();
   const conn = useMobileConnection(onConnect);
   const {
-    connections, isBusy, isPasswordBusy, error, pendingConnection,
+    connections, isBusy, isPasswordBusy, error, pendingConnection, totpRequired,
     connect, submitPassword, cancelPassword, saveConnection, removeConnection, setError,
   } = conn;
   const [editingId, setEditingId] = React.useState<string | null>(null);
@@ -180,6 +180,7 @@ export const MobileInstancesSurface: React.FC<{
   const [clientToken, setClientToken] = React.useState('');
   const [failovers, setFailovers] = React.useState<AddressDraft[]>([]);
   const [password, setPassword] = React.useState('');
+  const [totpCode, setTotpCode] = React.useState('');
   const [isScanning, setIsScanning] = React.useState(false);
   const scanBlink = useWaitingBlink(isScanning);
   const [isCompletingScan, setIsCompletingScan] = React.useState(false);
@@ -308,11 +309,12 @@ export const MobileInstancesSurface: React.FC<{
 
   const handlePasswordSubmit = React.useCallback((event: React.FormEvent) => {
     event.preventDefault();
-    void submitPassword(password);
-  }, [password, submitPassword]);
+    void submitPassword(password, totpCode);
+  }, [password, submitPassword, totpCode]);
 
   const cancelPasswordPrompt = React.useCallback(() => {
     setPassword('');
+    setTotpCode('');
     cancelPassword();
   }, [cancelPassword]);
 
@@ -364,8 +366,23 @@ export const MobileInstancesSurface: React.FC<{
               autoFocus
               className={inputClass}
             />
+            {totpRequired ? (
+              <>
+                <p className="px-1 typography-small text-muted-foreground">{t('sessionAuth.totp.description')}</p>
+                <input
+                  {...mobileInputKeyboardProps}
+                  value={totpCode}
+                  onChange={(event) => setTotpCode(event.target.value)}
+                  aria-label={t('sessionAuth.totp.codeAria')}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  className={inputClass}
+                />
+              </>
+            ) : null}
             {error ? <p className="px-1 typography-small text-[var(--status-error)]">{error}</p> : null}
-            <Button type="submit" size="lg" className="mt-1 h-12 w-full" disabled={isPasswordBusy || !password.trim()}>
+            <Button type="submit" size="lg" className="mt-1 h-12 w-full" disabled={isPasswordBusy || !password.trim() || (totpRequired && !totpCode.trim())}>
               {isPasswordBusy ? t('mobile.connect.connecting') : t('mobile.connect.unlockButton')}
             </Button>
             <Button type="button" variant="ghost" size="sm" className="w-full" onClick={cancelPasswordPrompt}>
