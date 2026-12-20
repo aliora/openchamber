@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 
 import { ElectronSshManager } from './ssh-manager.mjs';
 
@@ -439,6 +440,79 @@ printf '4321\\n'`);
     });
     expect(settings.desktopHosts).toEqual([{ id: 'ssh-1', label: 'SSH Host', url: localUrl, apiUrl: localUrl, clientToken: 'ssh-client-token' }]);
   });
+  test('reports two-factor authentication instead of a rejected password when issuing a client token', async () => {
+    const server = http.createServer(async (req, res) => {
+      await readBody(req);
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Invalid credentials', totpRequired: true }));
+    });
+    const localUrl = await listen(server);
+    const manager = new ElectronSshManager({
+      settingsFilePath: path.join(os.tmpdir(), 'unused-settings.json'),
+      appVersion: '0.0.0-test',
+      emit: () => undefined,
+    });
+
+    const failure = await manager.issueClientToken(localUrl, 'ui-secret').catch((error) => error);
+    expect(failure.code).toBe('REMOTE_TOTP_REQUIRED');
+    expect(failure.message).toContain('two-factor authentication');
+  });
+
+  test('keeps the rejected-password error when the server does not ask for a code', async () => {
+    const server = http.createServer(async (req, res) => {
+      await readBody(req);
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Invalid credentials' }));
+    });
+    const localUrl = await listen(server);
+    const manager = new ElectronSshManager({
+      settingsFilePath: path.join(os.tmpdir(), 'unused-settings.json'),
+      appVersion: '0.0.0-test',
+      emit: () => undefined,
+    });
+
+    const failure = await manager.issueClientToken(localUrl, 'ui-secret').catch((error) => error);
+    expect(failure.code).toBeUndefined();
+    expect(failure.message).toContain('password was rejected');
+  });
+
+  test.skipIf(process.platform === 'win32')('the remote probe script tells a server asking for a code apart from a wrong password', async () => {
+    let totpOn = true;
+    const server = http.createServer(async (req, res) => {
+      await readBody(req);
+      if (req.url === '/auth/session') {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(totpOn ? { error: 'Invalid credentials', totpRequired: true } : { error: 'Invalid credentials' }));
+        return;
+      }
+      if (req.url === '/api/system/info') {
+        res.writeHead(401).end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
+    });
+    const port = Number(new URL(await listen(server)).port);
+    const manager = new ElectronSshManager({
+      settingsFilePath: path.join(os.tmpdir(), 'unused-settings.json'),
+      appVersion: '0.0.0-test',
+      emit: () => undefined,
+    });
+    manager.runRemoteCommand = async (_parsed, _controlPath, script) => (await promisify(execFile)('/bin/sh', ['-c', script])).stdout;
+    const parsed = { destination: 'user@example.test', args: [] };
+
+    const probeFailure = await manager.probeRemoteServer(parsed, '/tmp/control.sock', port, 'ui-secret').catch((error) => error);
+    expect(probeFailure.code).toBe('REMOTE_TOTP_REQUIRED');
+    // Readiness checks must surface it instead of ending in "failed to become reachable".
+    const readinessFailure = await manager.remoteServerRunning(parsed, '/tmp/control.sock', port, 'ui-secret').catch((error) => error);
+    expect(readinessFailure.code).toBe('REMOTE_TOTP_REQUIRED');
+
+    totpOn = false;
+    const wrongPassword = await manager.probeRemoteServer(parsed, '/tmp/control.sock', port, 'ui-secret').catch((error) => error);
+    expect(wrongPassword.code).toBeUndefined();
+    expect(wrongPassword.message).toContain('configured password was rejected');
+    expect(await manager.remoteServerRunning(parsed, '/tmp/control.sock', port, 'ui-secret')).toBe(false);
+  });
+
   test.skipIf(process.platform === 'win32')('finds the newest nvm npm that the SSH login shell does not have on PATH', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-ssh-nvm-'));
     const executable = (file, script) => {

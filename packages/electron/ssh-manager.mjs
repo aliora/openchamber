@@ -412,6 +412,17 @@ const parseProbeStatusLine = (line, prefix) => {
 const isAuthHttpStatus = (status) => status === 401 || status === 403;
 const isLivenessHttpStatus = (status) => (status >= 200 && status <= 299) || isAuthHttpStatus(status);
 
+const REMOTE_TOTP_REQUIRED = 'REMOTE_TOTP_REQUIRED';
+
+// SSH sign-in only carries the stored password; an authenticator code is
+// single-use and cannot be stored, so this is reported instead of retried.
+const remoteTotpRequiredError = () => Object.assign(
+  new Error('Remote OpenChamber has two-factor authentication on, and an SSH connection cannot enter the authenticator code. Connect to that server with a pairing code instead, or turn two-factor authentication off there'),
+  { code: REMOTE_TOTP_REQUIRED },
+);
+
+const isRemoteTotpRequired = (error) => error?.code === REMOTE_TOTP_REQUIRED;
+
 export class ElectronSshManager {
   constructor(options) {
     this.settingsFilePath = options.settingsFilePath;
@@ -929,6 +940,8 @@ export class ElectronSshManager {
       }),
     });
     if (!loginResponse.ok) {
+      const failure = await loginResponse.json().catch(() => null);
+      if (failure?.totpRequired === true) throw remoteTotpRequiredError();
       throw new Error(`Configured OpenChamber UI password was rejected by forwarded server (status ${loginResponse.status})`);
     }
 
@@ -1151,14 +1164,18 @@ export class ElectronSshManager {
   async probeRemoteServer(parsed, controlPath, port, openchamberPassword) {
     const authPayload = openchamberPassword ? JSON.stringify({ password: openchamberPassword }) : '{}';
     const authEnabled = openchamberPassword ? '1' : '0';
-    const script = `AUTH_STATUS=0; INFO_STATUS=0; HEALTH_STATUS=0; BODY_FILE="$(mktemp)"; COOKIE_FILE="$(mktemp)"; cleanup(){ rm -f "$BODY_FILE" "$COOKIE_FILE"; }; trap cleanup EXIT; if command -v curl >/dev/null 2>&1; then if [ "${authEnabled}" = "1" ]; then AUTH_STATUS="$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' -c "$COOKIE_FILE" -H 'content-type: application/json' --data ${shellQuote(authPayload)} http://127.0.0.1:${port}/auth/session || true)"; if [ "$AUTH_STATUS" = "200" ]; then INFO_STATUS="$(curl -sS --max-time 3 -b "$COOKIE_FILE" -o "$BODY_FILE" -w '%{http_code}' http://127.0.0.1:${port}/api/system/info || true)"; else INFO_STATUS="$(curl -sS --max-time 3 -o "$BODY_FILE" -w '%{http_code}' http://127.0.0.1:${port}/api/system/info || true)"; fi; else INFO_STATUS="$(curl -sS --max-time 3 -o "$BODY_FILE" -w '%{http_code}' http://127.0.0.1:${port}/api/system/info || true)"; fi; HEALTH_STATUS="$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:${port}/health || true)"; elif command -v wget >/dev/null 2>&1; then wget -qO "$BODY_FILE" http://127.0.0.1:${port}/api/system/info >/dev/null 2>&1; if [ $? -eq 0 ]; then INFO_STATUS=200; fi; wget -qO- http://127.0.0.1:${port}/health >/dev/null 2>&1; if [ $? -eq 0 ]; then HEALTH_STATUS=200; fi; else exit 127; fi; printf 'INFO_STATUS=%s\\nAUTH_STATUS=%s\\nHEALTH_STATUS=%s\\n' "$INFO_STATUS" "$AUTH_STATUS" "$HEALTH_STATUS"; cat "$BODY_FILE" 2>/dev/null || true`;
+    const script = `AUTH_STATUS=0; AUTH_TOTP=0; INFO_STATUS=0; HEALTH_STATUS=0; BODY_FILE="$(mktemp)"; COOKIE_FILE="$(mktemp)"; AUTH_FILE="$(mktemp)"; cleanup(){ rm -f "$BODY_FILE" "$COOKIE_FILE" "$AUTH_FILE"; }; trap cleanup EXIT; if command -v curl >/dev/null 2>&1; then if [ "${authEnabled}" = "1" ]; then AUTH_STATUS="$(curl -sS --max-time 3 -o "$AUTH_FILE" -w '%{http_code}' -c "$COOKIE_FILE" -H 'content-type: application/json' --data ${shellQuote(authPayload)} http://127.0.0.1:${port}/auth/session || true)"; if grep -q '"totpRequired":true' "$AUTH_FILE" 2>/dev/null; then AUTH_TOTP=1; fi; if [ "$AUTH_STATUS" = "200" ]; then INFO_STATUS="$(curl -sS --max-time 3 -b "$COOKIE_FILE" -o "$BODY_FILE" -w '%{http_code}' http://127.0.0.1:${port}/api/system/info || true)"; else INFO_STATUS="$(curl -sS --max-time 3 -o "$BODY_FILE" -w '%{http_code}' http://127.0.0.1:${port}/api/system/info || true)"; fi; else INFO_STATUS="$(curl -sS --max-time 3 -o "$BODY_FILE" -w '%{http_code}' http://127.0.0.1:${port}/api/system/info || true)"; fi; HEALTH_STATUS="$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:${port}/health || true)"; elif command -v wget >/dev/null 2>&1; then wget -qO "$BODY_FILE" http://127.0.0.1:${port}/api/system/info >/dev/null 2>&1; if [ $? -eq 0 ]; then INFO_STATUS=200; fi; wget -qO- http://127.0.0.1:${port}/health >/dev/null 2>&1; if [ $? -eq 0 ]; then HEALTH_STATUS=200; fi; else exit 127; fi; printf 'INFO_STATUS=%s\\nAUTH_STATUS=%s\\nHEALTH_STATUS=%s\\nAUTH_TOTP=%s\\n' "$INFO_STATUS" "$AUTH_STATUS" "$HEALTH_STATUS" "$AUTH_TOTP"; cat "$BODY_FILE" 2>/dev/null || true`;
     const output = await this.runRemoteCommand(parsed, controlPath, script);
     const lines = output.split(/\r?\n/);
     const infoStatus = parseProbeStatusLine(lines[0], 'INFO_STATUS=') || 0;
     const authStatus = parseProbeStatusLine(lines[1], 'AUTH_STATUS=') || 0;
     const healthStatus = parseProbeStatusLine(lines[2], 'HEALTH_STATUS=') || 0;
-    const body = lines.slice(3).join('\n');
+    const totpStatus = parseProbeStatusLine(lines[3], 'AUTH_TOTP=');
+    const body = lines.slice(totpStatus === null ? 3 : 4).join('\n');
     const passwordAccepted = authStatus === 200;
+    if (openchamberPassword && totpStatus === 1) {
+      throw remoteTotpRequiredError();
+    }
 
     if (isLivenessHttpStatus(infoStatus)) {
       if (isAuthHttpStatus(infoStatus)) {
@@ -1185,7 +1202,8 @@ export class ElectronSshManager {
     try {
       await this.probeRemoteSystemInfo(parsed, controlPath, port, openchamberPassword);
       return true;
-    } catch {
+    } catch (error) {
+      if (isRemoteTotpRequired(error)) throw error;
       return false;
     }
   }
