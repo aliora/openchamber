@@ -75,7 +75,7 @@ const formatWireSession = (session, adapter) => {
       updated: session.updatedAt || Date.now(),
       // The store keeps a flag only. Without a time here clients list the
       // session as active again after their next load.
-      ...(session.archived ? { archived: session.updatedAt || Date.now() } : {}),
+      archived: session.archived ? session.updatedAt || Date.now() : undefined,
     },
     tokens: session.tokens || { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     cost: session.cost || 0,
