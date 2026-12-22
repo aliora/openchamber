@@ -13,12 +13,15 @@ const JOB_STATES = { running: 'çalışıyor', waiting: 'bekliyor', done: 'bitti
 const short = (text, max = MAX_TITLE_CHARS) => maskSecrets(String(text ?? '')).replace(/\s+/g, ' ').trim().slice(0, max);
 const listOr = (rows, none) => (rows.length > 0 ? rows.join('; ') : none);
 
+/** What a listener should recognise. The user's own names come before the projects, so the limit never drops them. */
+export const namesToKnow = ({ hosts, projectNames, knownNames = [] }) =>
+  [...new Set([...OWN_NAMES, ...knownNames, ...hosts.map(({ label }) => label), ...projectNames].map((name) => short(name)))].slice(0, MAX_NAMES);
+
 /** What the talking model may answer from by itself; anything missing here is handed over. */
-export function buildSnapshot({ hosts, projectNames, jobs, sessions, pending, working, lastResult }) {
-  const names = new Set([...OWN_NAMES, ...hosts.map(({ label }) => label), ...projectNames].map((name) => short(name)));
+export function buildSnapshot({ hosts, projectNames, knownNames, jobs, sessions, pending, working, lastResult }) {
   const lines = [
     'DURUM',
-    `Adlar: ${[...names].slice(0, MAX_NAMES).join(', ')}.`,
+    `Adlar: ${namesToKnow({ hosts, projectNames, knownNames }).join(', ')}.`,
     `Makineler: ${listOr(hosts.map(({ label, online }) => `${label} ${online ? 'açık' : 'ulaşılamıyor'}`), 'yok')}.`,
     `Vega'nın işleri: ${listOr(
       jobs.slice(-MAX_JOBS).map((job) => `${short(job.title)} (${job.hostLabel}, ${JOB_STATES[job.status] ?? job.status}${job.step?.detail ? `, ${short(job.step.detail)}` : ''})`),

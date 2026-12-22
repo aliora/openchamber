@@ -2,6 +2,8 @@ export const VEGA_SILENCE_TIMEOUT_MIN_SEC = 15;
 export const VEGA_SILENCE_TIMEOUT_MAX_SEC = 600;
 const VEGA_PATTERNS_MAX = 20;
 const VEGA_PATTERN_MAX_LENGTH = 80;
+const VEGA_KNOWN_NAMES_MAX = 40;
+const VEGA_KNOWN_NAME_MAX_LENGTH = 60;
 
 export const VEGA_VOICE_ENGINES = ['auto', 'gemini', 'fallback'] as const;
 export type VegaVoiceEngineSetting = (typeof VEGA_VOICE_ENGINES)[number];
@@ -59,11 +61,17 @@ export const VEGA_DEFAULTS = {
   fallbackVoice: 'Yelda',
 } as const;
 
-/** Trimmed, distinct, non-empty patterns within the length cap, at most `VEGA_PATTERNS_MAX`. */
-export const sanitizeVegaPatterns = (entries: readonly string[]): string[] => {
-  const kept = entries.map((entry) => entry.trim()).filter((entry) => entry.length > 0 && entry.length <= VEGA_PATTERN_MAX_LENGTH);
-  return [...new Set(kept)].slice(0, VEGA_PATTERNS_MAX);
+const distinctUpTo = (entries: readonly string[], maxLength: number, maxCount: number): string[] => {
+  const kept = entries.map((entry) => entry.trim()).filter((entry) => entry.length > 0 && entry.length <= maxLength);
+  return [...new Set(kept)].slice(0, maxCount);
 };
+
+/** Trimmed, distinct, non-empty patterns within the length cap, at most `VEGA_PATTERNS_MAX`. */
+export const sanitizeVegaPatterns = (entries: readonly string[]): string[] =>
+  distinctUpTo(entries, VEGA_PATTERN_MAX_LENGTH, VEGA_PATTERNS_MAX);
+
+export const sanitizeVegaKnownNames = (entries: readonly string[]): string[] =>
+  distinctUpTo(entries, VEGA_KNOWN_NAME_MAX_LENGTH, VEGA_KNOWN_NAMES_MAX);
 
 /** Gemini Live prebuilt voices offered as cards; any other Live voice name can still be typed under Advanced. */
 export const VEGA_LIVE_VOICES = [

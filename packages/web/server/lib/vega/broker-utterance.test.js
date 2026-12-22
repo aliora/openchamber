@@ -52,7 +52,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-const setup = async ({ capabilities = ['utterance'] } = {}) => {
+const setup = async ({ capabilities = ['utterance'], knownNames } = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-utterance-'));
   const voice = new Voice();
   const turns = [];
@@ -88,7 +88,7 @@ const setup = async ({ capabilities = ['utterance'] } = {}) => {
     jobs: createJobStore({ persistPath: path.join(dir, 'jobs.json') }),
     hosts,
     manager: { summarize: async () => '' },
-    settings: () => ({ silenceTimeoutSec: 90, voiceApprovable: [], criticalPatterns: [] }),
+    settings: () => ({ silenceTimeoutSec: 90, voiceApprovable: [], criticalPatterns: [], knownNames }),
     getApiKey: () => null,
     honestyLogPath: path.join(dir, 'honesty.log'),
     auditLogPath: path.join(dir, 'audit.jsonl'),
@@ -301,6 +301,13 @@ describe('sentences the client heard itself', () => {
     const { hear } = await setup();
     const { snapshot } = await hear('u1', 'Selam');
     expect(snapshot).toMatch(/^Adlar: OpenChamber, Vega, Opus, Sonnet, Haiku, Mac, Orman Feneri\.$/m);
+  });
+
+  it('tells the client and the fast model the names the user listed', async () => {
+    const { client, hear } = await setup({ knownNames: ['Mavi Fener'] });
+    expect((await hear('u1', 'Selam')).snapshot).toMatch(/^Adlar: OpenChamber, Vega, Opus, Sonnet, Haiku, Mavi Fener, Mac, Orman Feneri\.$/m);
+    expect(client.of('names')[0].names).toContain('Mavi Fener');
+    expect(client.of('names').at(-1).names).toContain('Orman Feneri');
   });
 
   it('stops talking as soon as the user starts', async () => {

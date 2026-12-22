@@ -860,7 +860,7 @@ describe('settings registry gate', () => {
     autoDeleteEnabled: true, autoDeleteAfterDays: 30, sessionRetentionOnlyArchived: false, sessionRetentionAction: 'archive', mergedWorktreeCleanupEnabled: true, worktreeArchiveOnDoneEnabled: true, terminalShell: 'zsh', terminalLoginShells: ['zsh'],
     openInAppId: 'vscode', dictationEnabled: true, sttProvider: 'local', sttServerUrl: 'http://localhost:8001/v1', sttModel: 'm', sttLocalModel: 'm', sttLanguage: 'en', sttVocabulary: ['zone', 'deploy'],
     vegaEnabled: true, vegaDefaultHostId: 'local', vegaVoice: 'en-us-enya', vegaModel: 'gemini-4-live', vegaSilenceTimeoutSec: 60,
-    vegaCriticalPatterns: ['git push'], vegaVoiceApprovable: ['git status'], vegaVaultDir: '/home/testuser/vault', vegaVoiceEngine: 'fallback', vegaFallbackVoice: 'Yelda', vegaBrainModel: 'sonnet', vegaTalkerModel: 'haiku', vegaSttPrimary: 'whisper-base', vegaSttFallback: 'text', vegaSttHints: ['Gate'],
+    vegaCriticalPatterns: ['git push'], vegaVoiceApprovable: ['git status'], vegaVaultDir: '/home/testuser/vault', vegaVoiceEngine: 'fallback', vegaFallbackVoice: 'Yelda', vegaBrainModel: 'sonnet', vegaTalkerModel: 'haiku', vegaSttPrimary: 'whisper-base', vegaSttFallback: 'text', vegaSttHints: ['Gate'], vegaKnownNames: ['Mavi Fener'],
     vegaGeminiEndpoint: 'vertex', vegaVertexProject: '123456789012', vegaVertexRegion: 'us-central1', vegaEndOfSpeechMs: 500,
     limitFallback: { enabled: true, scope: 'all', order: [{ engine: 'claude', accountId: 'default' }], returnOnReset: true, notify: true },
     tunnelProvider: 'cloudflare', tunnelMode: 'quick', tunnelHttpsPort: 8443, tunnelBootstrapTtlMs: 600000, tunnelSessionTtlMs: 86400000, managedLocalTunnelConfigPath: '/tmp/x',
@@ -957,6 +957,8 @@ describe('settings registry gate', () => {
     expect(helpers.sanitizeSettingsUpdate({ vegaSttPrimary: 'gemini-3.8-flash', vegaSttFallback: 'text' })).toEqual({ vegaSttPrimary: 'gemini-3.8-flash', vegaSttFallback: 'text' });
     expect(helpers.sanitizeSettingsUpdate({ vegaSttPrimary: 'whisper-large', vegaSttFallback: 'gemini-3.5-flash' })).toEqual({});
     expect(helpers.sanitizeSettingsUpdate({ vegaSttHints: [' Gate ', 'Gate', '', 7] })).toEqual({ vegaSttHints: ['Gate'] });
+    expect(helpers.sanitizeSettingsUpdate({ vegaKnownNames: [' Mavi Fener ', 'Mavi Fener', '', 7, 'x'.repeat(61)] })).toEqual({ vegaKnownNames: ['Mavi Fener'] });
+    expect(helpers.sanitizeSettingsUpdate({ vegaKnownNames: Array.from({ length: 45 }, (_, index) => `Ad ${index}`) }).vegaKnownNames).toHaveLength(40);
     expect(helpers.sanitizeSettingsUpdate({ vegaGeminiEndpoint: 'aistudio', vegaVertexRegion: ' europe-west4 ', vegaVertexProject: '' }))
       .toEqual({ vegaGeminiEndpoint: 'aistudio', vegaVertexRegion: 'europe-west4', vegaVertexProject: '' });
     expect(helpers.sanitizeSettingsUpdate({ vegaGeminiEndpoint: 'openai', vegaVertexRegion: 'evil.com/x', vegaVertexProject: 'a b' })).toEqual({});

@@ -43,4 +43,10 @@ describe('readVegaSettings speech recognition', () => {
       sttHints: DEFAULT_STT_HINTS,
     });
   });
+
+  it('knows no extra names until the user lists some', () => {
+    expect(readVegaSettings({}).knownNames).toEqual([]);
+    expect(readVegaSettings({ vegaKnownNames: ['Mavi Fener'] }).knownNames).toEqual(['Mavi Fener']);
+    expect(readVegaSettings({ vegaKnownNames: 'Mavi Fener' }).knownNames).toEqual([]);
+  });
 });

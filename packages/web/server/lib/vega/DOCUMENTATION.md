@@ -90,7 +90,7 @@ Server to client: `state {state, voiceAvailable, voiceEngine, reason?,
 grantAvailable, autoApprove, conversationId?, autoApproveBy?,
 autoApproveExpiresInMs?}`, `transcript {role, text, final, id, at, source?, flags?, page?: {html}}`,
 `history {lines}` (each line `{id, role, text, final, source?, flags, spoken, at?, page?}`),
-`jobs {jobs}`, `pending {item}`, `show {jobId, sessionId, hostId}`,
+`jobs {jobs}`, `names {names}`, `pending {item}`, `show {jobId, sessionId, hostId}`,
 `error {message}`, `audio.flush`,
 `activity {id, jobId, hostLabel, kind, label, at}` (kind: read, write,
 command, search, web, agent, other, approval; label at most 80 characters),
@@ -414,7 +414,10 @@ lines and jobs (`startedAt`) are ordered on one clock.
   user speaks again, with an empty text until there are words. A final sentence
   joins the turn, an empty one says the answer that was kept back, and so do
   8 s without a further live message.
-- The `Adlar` line of `DURUM` names the machines, projects and models, and the
+- The `Adlar` line of `DURUM` names the models, the names the user listed in
+  `vegaKnownNames`, the machines and the projects. Clients with the `utterance`
+  capability get the same list as `names` after `hello` and whenever the
+  projects are read, for their own recogniser. The
   fast session matches misheard words to it. Only its own answer and the text
   it hands over are corrected. Spoken approvals read the words as recognised.
 - A new brain session gets the earlier conversation (`history-context.js`:
@@ -603,7 +606,8 @@ It has to understand words the speech recogniser got wrong. Measured on
 2026-12-22 with 20 sentences a phone had recognised: given a list with all
 names in it, Sonnet recovered 14 of 15 names and Haiku 10. With the list a
 server really had, which missed some of the names, Sonnet recovered 12.
-`vegaTalkerModel` can select `haiku`.
+`vegaTalkerModel` can select `haiku`. `vegaKnownNames` holds the missing names, up
+to 40 of at most 60 characters. It is empty by default and has no settings page.
 
 ### Why an unheard answer finishes instead of being stopped
 

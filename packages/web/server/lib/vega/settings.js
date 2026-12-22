@@ -20,6 +20,7 @@ const vegaSettingsSchema = z.object({
   vegaSilenceTimeoutSec: z.number().min(15).max(600).catch(60).default(60),
   vegaCriticalPatterns: stringList.default([]),
   vegaVoiceApprovable: stringList.default([]),
+  vegaKnownNames: z.array(z.string().max(60)).max(40).catch([]).default([]),
   vegaVaultDir: z.string().min(1).optional().catch(undefined),
   vegaVoiceEngine: z.enum(['auto', 'gemini', 'fallback']).catch('auto').default('auto'),
   vegaFallbackVoice: z.string().min(1).max(80).catch('Yelda').default('Yelda'),
@@ -52,5 +53,6 @@ export function readVegaSettings(settings) {
     sttPrimary: parsed.vegaSttPrimary,
     sttFallback: parsed.vegaSttFallback,
     sttHints: parsed.vegaSttHints,
+    knownNames: parsed.vegaKnownNames,
   };
 }

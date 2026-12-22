@@ -20,7 +20,7 @@ import { isRenderTool, maskPage, pageFromCall, pageProblem, takePage, withPages 
 import { compareReading } from './read-drift.js';
 import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
 import { createSessionWatch } from './session-watch.js';
-import { buildSnapshot } from './snapshot.js';
+import { buildSnapshot, namesToKnow } from './snapshot.js';
 import { ACK_LINES, sanitizeSpeech, splitReply } from './spoken-reply.js';
 import { EXPLAIN_SYSTEM, VEGA_TOOLS, buildSystemInstruction, explainPrompt } from './tools.js';
 import { spokenDecision } from './yes-or-no.js';
@@ -984,7 +984,13 @@ export function createBroker({
       .flat()
       .flatMap((project) => [project.label, path.basename(project.path ?? '')])
       .filter(Boolean);
+    for (const [ws, { hears }] of clients) if (hears) send(ws, namesMessage());
   };
+
+  const namesMessage = () => ({
+    type: 'names',
+    names: namesToKnow({ hosts: hosts.list(), projectNames, knownNames: settings().knownNames }),
+  });
 
   const startJob = async (action, requestId) => {
     const label = hosts.labelOf(action.host);
@@ -1047,6 +1053,7 @@ export function createBroker({
     buildSnapshot({
       hosts: hosts.list(),
       projectNames,
+      knownNames: settings().knownNames,
       jobs: jobs.list().map((job) => ({ ...job, step: jobSteps.get(job.id) })),
       sessions: sessionRows,
       pending: currentPending(),
@@ -1840,6 +1847,7 @@ export function createBroker({
         send(ws, stateFor(ws));
         send(ws, jobsMessage());
         send(ws, { type: 'pending', item: currentPending() });
+        if (clients.get(ws).hears) send(ws, namesMessage());
         return;
       case 'wake':
         if (message.rejoin === true && speakingElsewhere(ws)) return;
