@@ -219,6 +219,72 @@ describe('sentences the client heard itself', () => {
     await vi.waitFor(() => expect(brain.sent).toEqual(['Loglara bak']));
   });
 
+  describe('while the user goes on with the sentence', () => {
+    const goOn = (client, text = '') => client.say({ type: 'utterance', id: 'u2', text, final: false, continues: 'u1' });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+    it('keeps the turn open past the acknowledgement delay and joins the late rest', async () => {
+      const { hear, client, voice, brain } = await setup();
+      const first = await hear('u1', 'Lens testlerini');
+      goOn(client);
+      first.onSentence('Lens testlerine bakıyorum.');
+      first.resolve({ status: 'done', text: '', handoff: 'Lens testlerine bak' });
+      await new Promise((resolve) => setTimeout(resolve, 1700));
+      expect(voice.spoken).toEqual([]);
+      expect((await hear('u2', 'tekrar çalıştır', { continues: 'u1' })).text).toBe('Lens testlerini tekrar çalıştır');
+      expect(brain.sent).toEqual([]);
+      expect(client.of('transcript').filter((line) => line.id === 'said-u2').map((line) => line.text)).toEqual(['Lens testlerini tekrar çalıştır']);
+    });
+
+    it('says the whole answer when the sound was noise', async () => {
+      const { hear, client, voice, brain } = await setup();
+      const first = await hear('u1', 'Loglara bak');
+      goOn(client);
+      first.onSentence('Loglara bakıyorum.');
+      first.onSentence('Birazdan söylerim.');
+      first.resolve({ status: 'done', text: '', handoff: 'Loglara bak' });
+      await settle();
+      expect(brain.sent).toEqual([]);
+      client.say({ type: 'utterance', id: 'u2', text: '', final: true });
+      await vi.waitFor(() => expect(voice.spoken).toEqual(['Loglara bakıyorum.', 'Birazdan söylerim.']));
+      expect(brain.sent).toEqual(['Loglara bak']);
+    });
+
+    it('starts work without an announcement when the sound was noise', async () => {
+      const { hear, client, voice, brain } = await setup();
+      const first = await hear('u1', 'Loglara bak');
+      goOn(client);
+      first.resolve({ status: 'done', text: '', handoff: 'Loglara bak' });
+      await settle();
+      expect(voice.spoken).toEqual([]);
+      client.say({ type: 'utterance', id: 'u2', text: '', final: true });
+      await vi.waitFor(() => expect(brain.sent).toEqual(['Loglara bak']));
+      expect(ACK_LINES).toContain(voice.spoken[0]);
+    });
+
+    it('answers when the rest never comes', async () => {
+      const { hear, client, voice } = await setup();
+      const first = await hear('u1', 'Selam');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      goOn(client);
+      first.onSentence('Selam.');
+      await vi.advanceTimersByTimeAsync(7900);
+      expect(voice.spoken).toEqual([]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(voice.spoken).toEqual(['Selam.']);
+    });
+
+    it('does not keep back the rest of an answer the user already hears', async () => {
+      const { hear, client, voice } = await setup();
+      const first = await hear('u1', 'Selam');
+      first.onSentence('Selam.');
+      await settle();
+      goOn(client);
+      first.onSentence('Nasılsın?');
+      await vi.waitFor(() => expect(voice.spoken).toEqual(['Selam.', 'Nasılsın?']), { timeout: 2500 });
+    });
+  });
+
   it('starts no work the user stopped before hearing of it', async () => {
     const { hear, client, voice, brain } = await setup();
     silentVoice(voice);

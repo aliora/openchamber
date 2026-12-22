@@ -409,6 +409,11 @@ lines and jobs (`startedAt`) are ordered on one clock.
   answer, so a sentence can still go on after it. A joined sentence keeps the
   start time of its first part, so it can approve only a request that was read
   before the user began to speak.
+- A live `utterance` with `continues` keeps an unanswered turn open: the answer
+  is worked out, stays unsaid and its work waits. Clients send it as soon as the
+  user speaks again, with an empty text until there are words. A final sentence
+  joins the turn, an empty one says the answer that was kept back, and so do
+  8 s without a further live message.
 - The `Adlar` line of `DURUM` names the machines, projects and models, and the
   fast session matches misheard words to it. Only its own answer and the text
   it hands over are corrected. Spoken approvals read the words as recognised.

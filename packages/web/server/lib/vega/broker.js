@@ -65,6 +65,8 @@ const ELSEWHERE = 'başka cihazda';
 // Lines that only say the job is still going; the user is woken for an outcome, a question or a permission.
 const BACKGROUND_LINE_KINDS = new Set(['progress', 'milestone', 'long']);
 const ACK_AFTER_MS = 1500;
+/** A client that vanished in the middle of a sentence must not keep the answer back for good. */
+const HOLD_LIMIT_MS = 8000;
 const MAX_REMEMBERED_UTTERANCES = 100;
 
 // A double quote inside the line would end the quoted frame early and the model would read only its tail.
@@ -199,6 +201,9 @@ export function createBroker({
   let slowAnswerTimer = null;
   let handedOver = '';
   let heldTask = null;
+  /** The turn the user is going on with right now; its answer is worked out and stays unsaid. */
+  let heldTurn = null;
+  let holdTimer = null;
   let lastBrainResult = '';
   let sessionRows = [];
   let sleepToolTimer = null;
@@ -1075,7 +1080,32 @@ export function createBroker({
     turnTranscript = '';
   };
 
+  const letGoOfTurn = () => {
+    timers.clearTimeout(holdTimer);
+    heldTurn = null;
+  };
+
+  const holdTurn = (utterance) => {
+    timers.clearTimeout(holdTimer);
+    heldTurn = utterance;
+    holdTimer = timers.setTimeout(resumeTurn, HOLD_LIMIT_MS);
+  };
+
+  /** Nothing was added to the sentence after all, so the answer kept back is said now. */
+  const resumeTurn = () => {
+    const turn = heldTurn;
+    letGoOfTurn();
+    if (turn) userTurnEndedAt = now();
+    if (turn?.sentences?.length) turn.sentences.forEach((sentence) => sayAnswer(sentence, turn));
+    else if (heldTask) startHeldTask();
+    else if (turn?.slow) injectAck(turn);
+    flushInjections();
+  };
+
+  const sayAnswer = (text, turn) => injectText(text, { role: 'vega', source: 'talker', kind: 'start', turn });
+
   const stopFastAnswer = () => {
+    letGoOfTurn();
     heldTask = null;
     timers.clearTimeout(slowAnswerTimer);
     talker?.cancel();
@@ -1085,8 +1115,11 @@ export function createBroker({
   const talk = async (utterance) => {
     userTurnEndedAt = now();
     let spoken = false;
+    utterance.sentences = [];
     timers.clearTimeout(slowAnswerTimer);
     slowAnswerTimer = timers.setTimeout(() => {
+      utterance.slow = true;
+      if (heldTurn === utterance) return;
       spoken = true;
       injectAck(utterance);
     }, ACK_AFTER_MS);
@@ -1095,7 +1128,8 @@ export function createBroker({
       if (!text || utterance.joined) return;
       timers.clearTimeout(slowAnswerTimer);
       spoken = true;
-      injectText(text, { role: 'vega', source: 'talker', kind: 'start', turn: utterance });
+      utterance.sentences.push(text);
+      if (heldTurn !== utterance) sayAnswer(text, utterance);
     });
     // The timer belongs to the newer sentence by now.
     if (outcome.status === 'replaced' || utterance.joined) return;
@@ -1106,6 +1140,7 @@ export function createBroker({
     if (!task) return;
     // The user may still go on with this sentence; until they hear something of the answer the work waits.
     heldTask = { utterance, task };
+    if (heldTurn === utterance) return;
     if (utterance.heardBack) startHeldTask({ acknowledged: true });
     else if (!spoken) injectAck(utterance);
   };
@@ -1877,21 +1912,22 @@ export function createBroker({
     claimOwner(ws);
     armSleep();
     const line = `said-${id}`;
+    const before = utterances.get(String(message.continues ?? ''));
+    const joins = before === latestUtterance && before?.answered === false;
     if (!message.final) {
+      if (joins) holdTurn(before);
       stopTalking();
       lastUserSpeechAt = now();
-      transcript('user', text, false, line);
+      if (text) transcript('user', text, false, line);
       return;
     }
     if (!text) {
       withdrawLine(line);
       // Noise ended the line that was to announce the work.
-      startHeldTask();
-      flushInjections();
+      resumeTurn();
       return;
     }
-    const before = utterances.get(String(message.continues ?? ''));
-    const joins = before === latestUtterance && before?.answered === false;
+    letGoOfTurn();
     if (joins) {
       before.joined = true;
       heldTask = null;
@@ -2096,6 +2132,7 @@ export function createBroker({
       jobSteps.dispose();
       sessionWatch.sleep();
       timers.clearTimeout(sleepTimer);
+      letGoOfTurn();
       timers.clearTimeout(ownerGoneTimer);
       timers.clearTimeout(flushTimer);
       timers.clearTimeout(reconnectTimer);
