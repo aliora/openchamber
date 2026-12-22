@@ -16,6 +16,8 @@ const windowsSchema = z.record(z.string(), windowSchema);
 
 const limitResetSchema = z.object({
   grantId: z.string(),
+  kind: z.enum(['full', 'session', 'weekly', 'fable']),
+  status: z.enum(['ready', 'needsLimit', 'blocked', 'unconfirmed', 'page']),
   expiresAt: z.number().nullable(),
   weeklyResetsAt: z.number().nullable(),
 });

@@ -613,16 +613,21 @@ row's tooltip.
 
 A configured Claude account ends with a limit reset row
 (`components/usage/LimitResetControl.tsx`, shared with the mobile usage cards).
-With an unused reset reported it reads "Full reset" with its last day and a
-Reset button. The button opens a two-step confirmation that names the account,
-says the reset works once, and says when the weekly limit renews anyway; the
-second step opens Anthropic's reset page. Usage is read again when the window
-next gets focus.
+With an unused reset reported it names what the reset renews, with its last day
+and a Reset button. The button opens a two-step confirmation that names the
+account, says what is renewed and that it cannot be undone, and says when the
+weekly limit renews anyway. The second step sends the request, once: the window
+cannot close and the button stays off until the answer. Usage is read again
+after every answer. A refusal offers Anthropic's reset page; an unclear answer
+says that the reset may be spent and is never sent again.
 
-Without one the row is a plain link to that page. Anthropic may hide a reset
-from OpenChamber, so the row neither claims one nor says there is none, and its
-tooltip warns that the browser may be signed in to another account. Why the page
-and not a request: see `packages/web/server/lib/quota/DOCUMENTATION.md`.
+A reset that cannot be used now (no limit reached, held back, or an earlier
+request without a clear answer) says why and links to the reset page instead.
+
+Without a reported reset the row is a plain link to that page. Anthropic may
+hide a reset from OpenChamber, so the row neither claims one nor says there is
+none, and its tooltip warns that the browser may be signed in to another
+account. The request itself: `packages/web/server/lib/quota/DOCUMENTATION.md`.
 
 ## Actions
 

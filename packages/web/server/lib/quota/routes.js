@@ -10,7 +10,7 @@ const resolveProviderScope = (accounts, providerId, requestedAccountId) => {
   return providerId === 'antigravity' ? { ...scope, env: accounts.environment(providerId, account.id) } : scope;
 };
 
-export function registerQuotaRoutes(app, { getQuotaProviders, accounts = new EngineAccounts(), onLimitReset }) {
+export function registerQuotaRoutes(app, { getQuotaProviders, accounts = new EngineAccounts(), onLimitReset, limitResetClaims }) {
   app.get('/api/quota/providers', async (_req, res) => {
     try {
       const optionsByProvider = {};
@@ -35,13 +35,31 @@ export function registerQuotaRoutes(app, { getQuotaProviders, accounts = new Eng
       const result = scope.accountId === 'default'
         ? await fetchQuotaForProvider(providerId)
         : await fetchQuotaForProvider(providerId, scope);
-      if (result.limitReset && onLimitReset) {
-        void onLimitReset({ account: accounts.resolve(providerId, scope.accountId), limitReset: result.limitReset });
+      if (!result.limitReset) return res.json({ ...result, accountId: scope.accountId });
+
+      const limitReset = await limitResetClaims.withClaimStatus(scope.accountId, result.limitReset);
+      if (limitReset.status !== 'unconfirmed') {
+        void onLimitReset({ account: accounts.resolve(providerId, scope.accountId), limitReset });
       }
-      res.json({ ...result, accountId: scope.accountId });
+      res.json({ ...result, limitReset, accountId: scope.accountId });
     } catch (error) {
       console.error('Failed to fetch quota:', error);
       res.status(error.status || 500).json({ error: error.message || 'Failed to fetch quota' });
+    }
+  });
+
+  app.post('/api/quota/claude/limit-reset', async (req, res) => {
+    try {
+      const { accountId, grantId } = req.body ?? {};
+      if (!accountId || !grantId) {
+        return res.status(400).json({ error: 'accountId and grantId are required' });
+      }
+      const scope = resolveProviderScope(accounts, 'claude', accountId);
+      const { claimClaudeLimitReset } = await getQuotaProviders();
+      res.json(await claimClaudeLimitReset(scope, { grantId, claims: limitResetClaims }));
+    } catch (error) {
+      console.error('Failed to use the limit reset:', error?.message);
+      res.status(error.status || 500).json({ error: 'Failed to use the limit reset' });
     }
   });
 }

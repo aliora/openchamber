@@ -243,17 +243,24 @@ describe('Claude quota provider (VS Code parity)', () => {
 
   test('reports an unused limit reset and ignores an expired or malformed one', async () => {
     signInClaude('limit-reset-token');
-    const read = async (cedar_ember: string | { eligible: boolean; ineligible_reason?: string; grants: { id: string; expires_at: string }[] }) => {
+    const read = async (cedar_ember: string | { eligible: boolean; ineligible_reason?: string; next_grant_id?: string; grants: { id: string; resets_left: number; usable_now?: boolean; use_requires_limit?: boolean; type?: string; ends_at: string }[] }) => {
       stubFetchReturning(async () => mockResponse({ limits: [], cedar_ember }));
       return (await fetchQuotaForProvider('claude')).limitReset;
     };
 
-    assert.deepEqual(await read({ eligible: true, grants: [{ id: 'reset-1', expires_at: '2099-01-01T00:00:00Z' }] }), {
+    const grant = { id: 'reset-1', type: 'full', resets_left: 1, usable_now: true, ends_at: '2099-01-01T00:00:00Z' };
+    const offer = { eligible: true, next_grant_id: 'reset-1' };
+
+    assert.deepEqual(await read({ ...offer, grants: [grant] }), {
       grantId: 'reset-1',
+      kind: 'full',
+      status: 'page',
       expiresAt: Date.parse('2099-01-01T00:00:00Z'),
       weeklyResetsAt: null,
     });
-    assert.equal(await read({ eligible: true, grants: [{ id: 'reset-1', expires_at: '2020-01-01T00:00:00Z' }] }), undefined);
+    assert.equal((await read({ ...offer, grants: [{ ...grant, use_requires_limit: true }] }))?.status, 'needsLimit');
+    assert.equal(await read({ ...offer, grants: [{ ...grant, resets_left: 0 }] }), undefined);
+    assert.equal(await read({ ...offer, grants: [{ ...grant, ends_at: '2020-01-01T00:00:00Z' }] }), undefined);
     assert.equal(await read({ eligible: false, ineligible_reason: 'surface', grants: [] }), undefined);
     assert.equal(await read('unexpected'), undefined);
   });

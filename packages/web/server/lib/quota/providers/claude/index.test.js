@@ -74,12 +74,19 @@ describe('Claude quota provider', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({
         ...PAYLOAD,
-        cedar_ember: { eligible: true, grants: [{ id: 'reset-1', expires_at: '2099-01-01T00:00:00Z' }] },
+        cedar_ember: {
+          eligible: true,
+          next_grant_id: 'reset-1',
+          grants: [{ id: 'reset-1', type: 'full', resets_left: 1, usable_now: true, ends_at: '2099-01-01T00:00:00Z' }],
+        },
       }))
       .mockResolvedValueOnce(errorResponse(429));
     vi.stubGlobal('fetch', fetchMock);
 
-    const limitReset = { grantId: 'reset-1', expiresAt: Date.parse('2099-01-01T00:00:00Z'), weeklyResetsAt: null };
+    const limitReset = {
+      grantId: 'reset-1', kind: 'full', status: 'ready', resetsLeft: 1,
+      expiresAt: Date.parse('2099-01-01T00:00:00Z'), weeklyResetsAt: null,
+    };
     expect((await fetchQuota()).limitReset).toEqual(limitReset);
     expect((await fetchQuota()).limitReset).toEqual(limitReset);
     expect(fetchMock.mock.calls.map(([url, init]) => [url, init.method ?? 'GET'])).toEqual([

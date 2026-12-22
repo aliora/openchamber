@@ -2,6 +2,7 @@ import { registerFsRoutes } from '../fs/routes.js';
 import { createRipgrepResolver } from '../fs/ripgrep.js';
 import { registerEnvironmentRoutes } from '../environment/routes.js';
 import { registerQuotaRoutes } from '../quota/routes.js';
+import { createLimitResetClaims } from '../quota/limit-reset-claims.js';
 import { createLimitResetNotice } from '../quota/limit-reset-notice.js';
 import { registerSmallModelRoutes } from '../small-model/routes.js';
 import { registerWalkthroughRoutes } from '../walkthrough/routes.js';
@@ -438,6 +439,10 @@ export const createFeatureRoutesRuntime = (dependencies) => {
         filePath: path.join(openchamberDataDir, 'limit-reset-notices.json'),
         readSettings: readSettingsFromDiskMigrated,
         emitNotification,
+      }),
+      limitResetClaims: createLimitResetClaims({
+        fsPromises,
+        filePath: path.join(openchamberDataDir, 'limit-reset-claims.json'),
       }),
     });
     registerSmallModelRoutes(app, { getSmallModelService });

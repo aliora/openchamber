@@ -53,8 +53,8 @@ test('a limit reset belongs to its Claude account and takes the weekly renewal f
   const show = (overrides: Partial<ProviderResult>) => act(async () => useQuotaStore.setState({ results: [result(overrides)] }));
   try {
     await act(async () => root.render(<I18nProvider><Probe /></I18nProvider>));
-    await show({ accountId: 'work', limitReset: { grantId: 'reset-1', expiresAt: 500, weeklyResetsAt: null } });
-    expect(visibleLimitReset).toEqual({ grantId: 'reset-1', expiresAt: 500, weeklyResetsAt: 900 });
+    await show({ accountId: 'work', limitReset: { grantId: 'reset-1', kind: 'full', status: 'ready', expiresAt: 500, weeklyResetsAt: null } });
+    expect(visibleLimitReset).toEqual({ grantId: 'reset-1', kind: 'full', status: 'ready', expiresAt: 500, weeklyResetsAt: 900 });
     await show({ accountId: 'home' });
     expect(visibleLimitReset).toBeNull();
     await show({ providerId: 'codex', providerName: 'Codex' });

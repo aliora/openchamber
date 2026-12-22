@@ -17,8 +17,8 @@ const en = {
   planModeTitle: 'Switch to plan mode',
   buildModeTitle: 'Switch to build mode',
   limitResetTitle: 'Claude limit reset available',
-  limitResetBody: '{account}: one full reset is waiting for you in Usage.',
-  limitResetBodyUntil: '{account}: one full reset is waiting for you in Usage. Use it by {date}.',
+  limitResetBody: '{account}: a limit reset is waiting for you in Usage.',
+  limitResetBodyUntil: '{account}: a limit reset is waiting for you in Usage. Use it by {date}.',
 };
 
 const de = {
@@ -33,8 +33,8 @@ const de = {
   planModeTitle: 'Zum Planmodus wechseln',
   buildModeTitle: 'Zum Build-Modus wechseln',
   limitResetTitle: 'Claude-Limit kann zurückgesetzt werden',
-  limitResetBody: '{account}: Unter Nutzung wartet ein vollständiges Zurücksetzen auf dich.',
-  limitResetBodyUntil: '{account}: Unter Nutzung wartet ein vollständiges Zurücksetzen auf dich. Nutze es bis {date}.',
+  limitResetBody: '{account}: Unter Nutzung wartet ein Zurücksetzen der Limits auf dich.',
+  limitResetBodyUntil: '{account}: Unter Nutzung wartet ein Zurücksetzen der Limits auf dich. Nutze es bis {date}.',
 };
 
 const fr = {
@@ -49,8 +49,8 @@ const fr = {
   planModeTitle: 'Passer en mode plan',
   buildModeTitle: 'Passer en mode build',
   limitResetTitle: 'Réinitialisation des limites Claude disponible',
-  limitResetBody: '{account} : une réinitialisation complète vous attend dans Utilisation.',
-  limitResetBodyUntil: '{account} : une réinitialisation complète vous attend dans Utilisation. À utiliser avant le {date}.',
+  limitResetBody: '{account} : une réinitialisation des limites vous attend dans Utilisation.',
+  limitResetBodyUntil: '{account} : une réinitialisation des limites vous attend dans Utilisation. À utiliser avant le {date}.',
 };
 
 const nl = {
@@ -65,8 +65,8 @@ const nl = {
   planModeTitle: 'Naar planmodus schakelen',
   buildModeTitle: 'Naar buildmodus schakelen',
   limitResetTitle: 'Claude-limiet kan worden gereset',
-  limitResetBody: '{account}: er staat één volledige reset voor je klaar bij Gebruik.',
-  limitResetBodyUntil: '{account}: er staat één volledige reset voor je klaar bij Gebruik. Gebruik hem vóór {date}.',
+  limitResetBody: '{account}: er staat een limietreset voor je klaar bij Gebruik.',
+  limitResetBodyUntil: '{account}: er staat een limietreset voor je klaar bij Gebruik. Gebruik hem vóór {date}.',
 };
 
 const zhCN = {
@@ -81,8 +81,8 @@ const zhCN = {
   planModeTitle: '切换到 Plan 模式',
   buildModeTitle: '切换到 Build 模式',
   limitResetTitle: 'Claude 限额可重置',
-  limitResetBody: '{account}：用量中有一次完整重置可用。',
-  limitResetBodyUntil: '{account}：用量中有一次完整重置可用，请在 {date} 前使用。',
+  limitResetBody: '{account}：用量中有一次限额重置可用。',
+  limitResetBodyUntil: '{account}：用量中有一次限额重置可用，请在 {date} 前使用。',
 };
 
 const zhTW = {
@@ -97,8 +97,8 @@ const zhTW = {
   planModeTitle: '切換到 Plan 模式',
   buildModeTitle: '切換到 Build 模式',
   limitResetTitle: 'Claude 限額可重設',
-  limitResetBody: '{account}：用量中有一次完整重設可用。',
-  limitResetBodyUntil: '{account}：用量中有一次完整重設可用，請在 {date} 前使用。',
+  limitResetBody: '{account}：用量中有一次限額重設可用。',
+  limitResetBodyUntil: '{account}：用量中有一次限額重設可用，請在 {date} 前使用。',
 };
 
 const uk = {
@@ -113,8 +113,8 @@ const uk = {
   planModeTitle: 'Перейти в режим планування',
   buildModeTitle: 'Перейти в режим збирання',
   limitResetTitle: 'Доступне скидання ліміту Claude',
-  limitResetBody: '{account}: у розділі використання на вас чекає одне повне скидання.',
-  limitResetBodyUntil: '{account}: у розділі використання на вас чекає одне повне скидання. Скористайтеся ним до {date}.',
+  limitResetBody: '{account}: у розділі використання на вас чекає одне скидання ліміту.',
+  limitResetBodyUntil: '{account}: у розділі використання на вас чекає одне скидання ліміту. Скористайтеся ним до {date}.',
 };
 
 const es = {
@@ -129,8 +129,8 @@ const es = {
   planModeTitle: 'Cambiar al modo plan',
   buildModeTitle: 'Cambiar al modo build',
   limitResetTitle: 'Restablecimiento del límite de Claude disponible',
-  limitResetBody: '{account}: tienes un restablecimiento completo en Uso.',
-  limitResetBodyUntil: '{account}: tienes un restablecimiento completo en Uso. Úsalo antes del {date}.',
+  limitResetBody: '{account}: tienes un restablecimiento del límite en Uso.',
+  limitResetBodyUntil: '{account}: tienes un restablecimiento del límite en Uso. Úsalo antes del {date}.',
 };
 
 const ptBR = {
@@ -145,8 +145,8 @@ const ptBR = {
   planModeTitle: 'Mudar para o modo plano',
   buildModeTitle: 'Mudar para o modo build',
   limitResetTitle: 'Redefinição do limite do Claude disponível',
-  limitResetBody: '{account}: há uma redefinição completa à sua espera em Uso.',
-  limitResetBodyUntil: '{account}: há uma redefinição completa à sua espera em Uso. Use até {date}.',
+  limitResetBody: '{account}: há uma redefinição de limite à sua espera em Uso.',
+  limitResetBodyUntil: '{account}: há uma redefinição de limite à sua espera em Uso. Use até {date}.',
 };
 
 const ko = {
@@ -161,8 +161,8 @@ const ko = {
   planModeTitle: 'Plan 모드로 전환',
   buildModeTitle: 'Build 모드로 전환',
   limitResetTitle: 'Claude 한도 초기화 가능',
-  limitResetBody: '{account}: 사용량에서 전체 초기화를 한 번 쓸 수 있습니다.',
-  limitResetBodyUntil: '{account}: 사용량에서 전체 초기화를 한 번 쓸 수 있습니다. {date}까지 사용하세요.',
+  limitResetBody: '{account}: 사용량에서 한도 초기화를 한 번 쓸 수 있습니다.',
+  limitResetBodyUntil: '{account}: 사용량에서 한도 초기화를 한 번 쓸 수 있습니다. {date}까지 사용하세요.',
 };
 
 const pl = {
@@ -177,8 +177,8 @@ const pl = {
   planModeTitle: 'Przełącz na tryb planowania',
   buildModeTitle: 'Przełącz na tryb budowania',
   limitResetTitle: 'Dostępny reset limitu Claude',
-  limitResetBody: '{account}: w sekcji Zużycie czeka jeden pełny reset.',
-  limitResetBodyUntil: '{account}: w sekcji Zużycie czeka jeden pełny reset. Wykorzystaj go do {date}.',
+  limitResetBody: '{account}: w sekcji Zużycie czeka jeden reset limitu.',
+  limitResetBodyUntil: '{account}: w sekcji Zużycie czeka jeden reset limitu. Wykorzystaj go do {date}.',
 };
 
 const ja = {
@@ -193,8 +193,8 @@ const ja = {
   planModeTitle: 'Plan モードに切り替え',
   buildModeTitle: 'Build モードに切り替え',
   limitResetTitle: 'Claude の上限をリセットできます',
-  limitResetBody: '{account}: 使用量で完全リセットを 1 回使えます。',
-  limitResetBodyUntil: '{account}: 使用量で完全リセットを 1 回使えます。期限は {date} です。',
+  limitResetBody: '{account}: 使用量で上限リセットを 1 回使えます。',
+  limitResetBodyUntil: '{account}: 使用量で上限リセットを 1 回使えます。期限は {date} です。',
 };
 
 const tr = {
@@ -209,8 +209,8 @@ const tr = {
   planModeTitle: 'Plan moduna geç',
   buildModeTitle: 'Build moduna geç',
   limitResetTitle: 'Claude limit sıfırlama hakkı geldi',
-  limitResetBody: '{account}: Kullanım bölümünde bir tam sıfırlama hakkın var.',
-  limitResetBodyUntil: '{account}: Kullanım bölümünde bir tam sıfırlama hakkın var. Son kullanma: {date}.',
+  limitResetBody: '{account}: Kullanım bölümünde bir limit sıfırlama hakkın var.',
+  limitResetBodyUntil: '{account}: Kullanım bölümünde bir limit sıfırlama hakkın var. Son kullanma: {date}.',
 };
 
 const ar = {
@@ -225,8 +225,8 @@ const ar = {
   planModeTitle: 'التبديل إلى وضع التخطيط',
   buildModeTitle: 'التبديل إلى وضع البناء',
   limitResetTitle: 'إعادة تعيين حد Claude متاحة',
-  limitResetBody: '{account}: لديك إعادة تعيين كاملة واحدة في الاستخدام.',
-  limitResetBodyUntil: '{account}: لديك إعادة تعيين كاملة واحدة في الاستخدام. استخدمها قبل {date}.',
+  limitResetBody: '{account}: لديك إعادة تعيين واحدة للحد في الاستخدام.',
+  limitResetBodyUntil: '{account}: لديك إعادة تعيين واحدة للحد في الاستخدام. استخدمها قبل {date}.',
 };
 
 const he = {
@@ -241,8 +241,8 @@ const he = {
   planModeTitle: 'מעבר למצב תכנון',
   buildModeTitle: 'מעבר למצב בנייה',
   limitResetTitle: 'איפוס מגבלת Claude זמין',
-  limitResetBody: '{account}: איפוס מלא אחד מחכה לך בשימוש.',
-  limitResetBodyUntil: '{account}: איפוס מלא אחד מחכה לך בשימוש. יש לנצל אותו עד {date}.',
+  limitResetBody: '{account}: איפוס מגבלה אחד מחכה לך בשימוש.',
+  limitResetBodyUntil: '{account}: איפוס מגבלה אחד מחכה לך בשימוש. יש לנצל אותו עד {date}.',
 };
 
 export const NOTIFICATION_TEXT_BY_LOCALE = {

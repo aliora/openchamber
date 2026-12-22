@@ -10,3 +10,6 @@ export {
   listConfiguredQuotaProviders,
   fetchQuotaForProvider
 } from './providers/index.js';
+
+/** @public */
+export { spendLimitReset as claimClaudeLimitReset } from './providers/claude/index.js';

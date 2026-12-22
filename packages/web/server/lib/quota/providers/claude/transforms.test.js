@@ -83,42 +83,83 @@ describe('Claude usage transforms', () => {
 
 describe('Claude limit reset', () => {
   const NOW = Date.parse('2026-12-22T10:00:00Z');
-  const offer = (overrides = {}) => ({
+  const GRANT = {
+    id: 'full-reset-1',
+    type: 'full',
+    resets_left: 1,
+    starts_at: '2026-12-01T00:00:00Z',
+    ends_at: '2026-12-25T08:00:00Z',
+    clears: ['five_hour', 'seven_day'],
+    paused: false,
+    usable_now: true,
+    use_requires_limit: false,
+    gives_back_weekly: false,
+  };
+  const offer = (grant = {}, overrides = {}) => ({
     cedar_ember: {
       eligible: true,
-      grants: [{ id: 'full-reset-1', expires_at: '2026-12-25T08:00:00Z' }],
+      at_limit: false,
+      grants: [{ ...GRANT, ...grant }],
       next_grant_id: 'full-reset-1',
       weekly_resets_at: '2026-12-24T00:00:00Z',
+      cooldown_until: null,
       ...overrides,
     },
   });
+  const read = (grant, overrides) => toLimitReset(offer(grant, overrides), NOW);
 
-  it('reports an unused grant with its expiry and the weekly renewal', () => {
-    expect(toLimitReset(offer(), NOW)).toEqual({
+  it('reports a usable grant with its expiry and the weekly renewal', () => {
+    expect(read()).toEqual({
       grantId: 'full-reset-1',
+      kind: 'full',
+      status: 'ready',
+      resetsLeft: 1,
       expiresAt: Date.parse('2026-12-25T08:00:00Z'),
       weeklyResetsAt: Date.parse('2026-12-24T00:00:00Z'),
     });
+    expect(read({ ends_at: null }, { weekly_resets_at: null })).toMatchObject({ expiresAt: null, weeklyResetsAt: null });
   });
 
   it('reports nothing when Anthropic does not offer the reset to this client', () => {
     expect(toLimitReset({ cedar_ember: null }, NOW)).toBeNull();
-    expect(toLimitReset(offer({ eligible: false, ineligible_reason: 'surface', grants: [], next_grant_id: null }), NOW)).toBeNull();
-    expect(toLimitReset(offer({ eligible: false }), NOW)).toBeNull();
+    expect(read({}, { eligible: false, ineligible_reason: 'surface', grants: [], next_grant_id: null })).toBeNull();
+    expect(read({}, { eligible: false })).toBeNull();
   });
 
-  it('drops expired grants and prefers the one Anthropic would use next', () => {
-    const expired = { id: 'old', expires_at: '2026-12-21T00:00:00Z' };
-    const later = { id: 'later', expires_at: '2027-01-02T00:00:00Z' };
-    const next = { id: 'next', expires_at: '2026-12-30T00:00:00Z' };
-    expect(toLimitReset(offer({ grants: [expired], next_grant_id: 'old' }), NOW)).toBeNull();
-    expect(toLimitReset(offer({ grants: [expired, later, next], next_grant_id: 'next' }), NOW).grantId).toBe('next');
-    expect(toLimitReset(offer({ grants: [expired, later], next_grant_id: 'old' }), NOW).grantId).toBe('later');
+  it('drops grants that are spent, over or not started', () => {
+    for (const grant of [
+      { resets_left: 0 }, { resets_left: undefined }, { resets_left: '1' },
+      { ends_at: '2026-12-21T00:00:00Z' }, { starts_at: '2026-12-23T00:00:00Z' },
+      { id: undefined }, { id: '../other' },
+    ]) {
+      expect(read(grant), JSON.stringify(grant)).toBeNull();
+    }
   });
 
-  it('keeps an offer whose expiry it cannot read, without a date', () => {
-    expect(toLimitReset(offer({ grants: [{ until: 'soon' }], weekly_resets_at: null }), NOW))
-      .toEqual({ grantId: 'full-reset-1', expiresAt: null, weeklyResetsAt: null });
+  it('prefers the grant Anthropic would use next and holds back any other', () => {
+    const grants = [{ ...GRANT, id: 'later' }, { ...GRANT, id: 'next' }];
+    expect(read({}, { grants, next_grant_id: 'next' })).toMatchObject({ grantId: 'next', status: 'ready' });
+    expect(read({}, { grants, next_grant_id: null })).toMatchObject({ grantId: 'later', status: 'blocked' });
+  });
+
+  it('is ready only when Anthropic would accept the reset now', () => {
+    expect(read({ paused: true }).status).toBe('blocked');
+    expect(read({ usable_now: false }).status).toBe('blocked');
+    expect(read({ usable_now: undefined }).status).toBe('blocked');
+    expect(read({}, { cooldown_until: '2026-12-22T11:00:00Z' }).status).toBe('blocked');
+    expect(read({}, { cooldown_until: '2026-12-22T09:00:00Z' }).status).toBe('ready');
+    expect(read({ use_requires_limit: true }).status).toBe('needsLimit');
+    expect(read({ usable_now: false, unavailable_reason: 'needs_limit' }).status).toBe('needsLimit');
+    expect(read({ use_requires_limit: true }, { at_limit: true }).status).toBe('ready');
+  });
+
+  it('says which limits the grant renews', () => {
+    expect(read({ type: 'session' }).kind).toBe('session');
+    expect(read({ type: 'weekly' }).kind).toBe('weekly');
+    expect(read({ type: 'weekly', gives_back_weekly: true }).kind).toBe('fable');
+    expect(read({ type: undefined, clears: ['five_hour'] }).kind).toBe('session');
+    expect(read({ type: undefined, clears: ['seven_day'] }).kind).toBe('weekly');
+    expect(read({ type: undefined }).kind).toBe('full');
   });
 
   it('reads an unknown shape as no reset', () => {

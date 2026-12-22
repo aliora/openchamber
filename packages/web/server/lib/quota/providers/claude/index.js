@@ -12,15 +12,14 @@ import { createHash } from 'crypto';
 import path from 'path';
 
 import { buildResult } from '../../utils/index.js';
+import { authHeaders, isExpired, USAGE_URL } from './api.js';
 import { findClaudeCredential } from './auth.js';
+import { claimLimitReset } from './limit-reset.js';
 import { toClaudeUsage, toLimitReset } from './transforms.js';
 
 export const providerId = 'claude';
 export const providerName = 'Claude';
 
-// Without the query Anthropic answers `cedar_ember: null`, whatever the account holds.
-const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage?cedar_ember=1';
-const OAUTH_BETA_HEADER = 'oauth-2025-04-20';
 const DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
 const MAX_COOLDOWN_MS = 60 * 60 * 1000;
 const SESSION_EXPIRED_ERROR = 'Claude session expired. Open Claude Code to sign in again.';
@@ -93,8 +92,7 @@ const fetchQuotaUncoalesced = async (options, state) => {
   }
   state.lastFingerprint = fingerprint;
 
-  const expiresAt = credential.expiresAt;
-  if (Number.isFinite(expiresAt) && expiresAt > 0 && expiresAt <= Date.now()) {
+  if (isExpired(credential)) {
     return failure(SESSION_EXPIRED_ERROR);
   }
 
@@ -107,10 +105,7 @@ const fetchQuotaUncoalesced = async (options, state) => {
   try {
     response = await fetch(USAGE_URL, {
       method: 'GET',
-      headers: {
-        Authorization: `Bearer ${credential.accessToken}`,
-        'anthropic-beta': OAUTH_BETA_HEADER
-      }
+      headers: authHeaders(credential)
     });
   } catch (error) {
     return failure(error instanceof Error ? error.message : 'Request failed');
@@ -163,6 +158,14 @@ export const fetchQuota = (options) => {
   });
   state.pendingFetch = pending;
   return state.pendingFetch;
+};
+
+export const spendLimitReset = async (scope, request) => {
+  const result = await claimLimitReset(scope, request);
+  const { cachedUsage } = stateForScope(scopeKeyFor(scope));
+  // A rate-limited refresh would otherwise keep offering the spent reset.
+  if (result.outcome === 'reset' && cachedUsage) cachedUsage.limitReset = null;
+  return result;
 };
 
 /** Test seam: clears the rate-limit cache between cases. */

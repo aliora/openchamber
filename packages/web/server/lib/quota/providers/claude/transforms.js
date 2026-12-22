@@ -126,32 +126,56 @@ export const toClaudeUsage = (rawPayload) => {
   return { windows, models };
 };
 
+const GRANT_ID = /^[a-z0-9_-]{1,40}$/;
+
+const limitResetKind = (grant) => {
+  if (grant.gives_back_weekly === true) return 'fable';
+  if (['session', 'weekly', 'full'].includes(grant.type)) return grant.type;
+  const clears = asArray(grant.clears);
+  const session = clears.includes('five_hour');
+  const weekly = clears.some((limit) => limit !== 'five_hour');
+  if (session === weekly) return 'full';
+  return session ? 'session' : 'weekly';
+};
+
+const limitResetStatus = (offer, grant, now) => {
+  const needsLimit = grant.unavailable_reason === 'needs_limit'
+    || (grant.use_requires_limit === true && offer.at_limit !== true);
+  if (grant.paused === true || grant.id !== offer.next_grant_id || toTimestamp(offer.cooldown_until) > now) return 'blocked';
+  if (needsLimit) return 'needsLimit';
+  return grant.usable_now === true ? 'ready' : 'blocked';
+};
+
 /**
- * The one-time limit reset Anthropic sometimes grants, reported under the code
- * name `cedar_ember`. The grant's own fields are undocumented, so anything that
- * does not clearly say "eligible, with a live grant" reads as no reset.
+ * The limit reset Anthropic sometimes grants, reported under the code name
+ * `cedar_ember`. Anything that does not clearly say "eligible, with a live
+ * grant" reads as no reset. `status` is `ready` only for the grant Anthropic
+ * would accept now; `kind` says which limits it renews.
  *
  * @param {unknown} rawPayload Parsed JSON body of the OAuth usage endpoint.
- * @returns {{ grantId: string, expiresAt: number|null, weeklyResetsAt: number|null }|null}
+ * @returns {{ grantId: string, kind: 'full'|'session'|'weekly'|'fable', status: 'ready'|'needsLimit'|'blocked', resetsLeft: number, expiresAt: number|null, weeklyResetsAt: number|null }|null}
  */
 export const toLimitReset = (rawPayload, now = Date.now()) => {
   const offer = asObject(asObject(rawPayload)?.cedar_ember);
   if (offer?.eligible !== true) return null;
 
-  const nextGrantId = asNonEmptyString(offer.next_grant_id);
-  const grants = asArray(offer.grants);
-  const liveGrants = grants
-    .map((entry) => {
-      const grant = asObject(entry);
-      return {
-        grantId: asNonEmptyString(grant?.id) ?? asNonEmptyString(grant?.grant_id)
-          ?? (grants.length === 1 ? nextGrantId : null),
-        expiresAt: toTimestamp(grant?.expires_at) ?? toTimestamp(grant?.ends_at)
-      };
-    })
-    .filter(({ grantId, expiresAt }) => grantId && (expiresAt === null || expiresAt > now));
-  const grant = liveGrants.find(({ grantId }) => grantId === nextGrantId) ?? liveGrants[0];
+  const liveGrants = asArray(offer.grants).filter((entry) => {
+    const grant = asObject(entry);
+    const endsAt = toTimestamp(grant?.ends_at);
+    return GRANT_ID.test(asNonEmptyString(grant?.id) ?? '')
+      && Number.isInteger(grant.resets_left) && grant.resets_left > 0
+      && (endsAt === null || endsAt > now)
+      && !(toTimestamp(grant.starts_at) > now);
+  });
+  const grant = liveGrants.find(({ id }) => id === offer.next_grant_id) ?? liveGrants[0];
   if (!grant) return null;
 
-  return { ...grant, weeklyResetsAt: toTimestamp(offer.weekly_resets_at) };
+  return {
+    grantId: grant.id,
+    kind: limitResetKind(grant),
+    status: limitResetStatus(offer, grant, now),
+    resetsLeft: grant.resets_left,
+    expiresAt: toTimestamp(grant.ends_at),
+    weeklyResetsAt: toTimestamp(offer.weekly_resets_at)
+  };
 };

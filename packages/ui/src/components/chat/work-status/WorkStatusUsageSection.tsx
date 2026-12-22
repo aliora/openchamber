@@ -170,7 +170,7 @@ export const WorkStatusUsageSection: React.FC = () => {
             );
           })}
           {group.limitReset !== undefined ? (
-            <LimitResetControl accountName={groupTitle(group)} limitReset={group.limitReset}>
+            <LimitResetControl accountName={groupTitle(group)} accountId={group.accountId} limitReset={group.limitReset}>
               {(row) => (
                 <WorkStatusRow
                   className="h-auto py-0.5"

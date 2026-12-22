@@ -25,6 +25,7 @@ const LimitResetCardRow: React.FC<{ group: UsageProviderGroup; limitReset: Limit
   return (
     <LimitResetControl
       accountName={account ? t('chat.workStatus.usage.providerAccount', { provider: group.providerName, account }) : group.providerName}
+      accountId={group.accountId}
       limitReset={limitReset}
     >
       {(row) => (

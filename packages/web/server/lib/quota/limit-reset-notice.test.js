@@ -51,7 +51,7 @@ describe('limit reset notice', () => {
     await start(emit, { locale: 'tr' })({ account: WORK, limitReset: { ...RESET, expiresAt: null } });
     expect(emit.mock.calls[0][0]).toMatchObject({
       title: 'Claude limit sıfırlama hakkı geldi',
-      body: 'Claude (Work): Kullanım bölümünde bir tam sıfırlama hakkın var.',
+      body: 'Claude (Work): Kullanım bölümünde bir limit sıfırlama hakkın var.',
     });
   });
 

@@ -8,7 +8,7 @@ let network: ReturnType<typeof answer>;
 afterEach(() => network.mockRestore());
 
 test('a limit reset passes through, and an unreadable one leaves the usage intact', async () => {
-  const limitReset = { grantId: 'reset-1', expiresAt: 5, weeklyResetsAt: null };
+  const limitReset = { grantId: 'reset-1', kind: 'full', status: 'ready', expiresAt: 5, weeklyResetsAt: null };
   network = answer(limitReset);
   expect((await fetchQuota('claude')).limitReset).toEqual(limitReset);
   network.mockRestore();

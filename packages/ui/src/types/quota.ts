@@ -22,6 +22,13 @@ interface ProviderUsage extends UsageWindows {
 /** A one-time limit reset the provider granted this account. */
 export interface LimitReset {
   grantId: string;
+  /** Which limits it renews; `fable` gives back Fable's weekly usage and the 5-hour limit. */
+  kind: 'full' | 'session' | 'weekly' | 'fable';
+  /**
+   * `ready` can be used here and now. `unconfirmed` was sent without a clear
+   * answer and must not be sent again. `page` is usable, but not from this client.
+   */
+  status: 'ready' | 'needsLimit' | 'blocked' | 'unconfirmed' | 'page';
   expiresAt: number | null;
   /** When the weekly limit renews without using the reset. */
   weeklyResetsAt: number | null;

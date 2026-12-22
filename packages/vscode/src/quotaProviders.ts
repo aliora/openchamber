@@ -54,7 +54,13 @@ type OpenAiUsagePayload = {
   };
 };
 
-type LimitReset = { grantId: string; expiresAt: number | null; weeklyResetsAt: number | null };
+type LimitReset = {
+  grantId: string;
+  kind: 'full' | 'session' | 'weekly' | 'fable';
+  status: 'needsLimit' | 'blocked' | 'page';
+  expiresAt: number | null;
+  weeklyResetsAt: number | null;
+};
 
 type ProviderResult = {
   providerId: string;
@@ -551,22 +557,45 @@ const buildClaudeUsage = (payload: Record<string, unknown>): ProviderUsage => {
   return Object.keys(models).length ? { windows, models } : { windows };
 };
 
-// Mirrors `toLimitReset` in the web server's Claude transforms: the grant's
-// fields are undocumented, so anything unclear reads as no reset.
+const limitResetKind = (grant: NonNullable<ReturnType<typeof asObject>>): LimitReset['kind'] => {
+  if (grant.gives_back_weekly === true) return 'fable';
+  if (grant.type === 'session' || grant.type === 'weekly' || grant.type === 'full') return grant.type;
+  const clears: unknown[] = Array.isArray(grant.clears) ? grant.clears : [];
+  const session = clears.includes('five_hour');
+  const weekly = clears.some((limit) => limit !== 'five_hour');
+  if (session === weekly) return 'full';
+  return session ? 'session' : 'weekly';
+};
+
+// Mirrors `toLimitReset` in the web server's Claude transforms. The extension
+// host has no route that uses a reset, so a usable one points to the reset page.
 const buildClaudeLimitReset = (offer: ReturnType<typeof asObject>): LimitReset | null => {
   if (offer?.eligible !== true) return null;
 
-  const nextGrantId = asNonEmptyString(offer.next_grant_id);
-  const grants = Array.isArray(offer.grants) ? offer.grants : [];
-  const liveGrants = grants.flatMap((entry) => {
+  const now = Date.now();
+  const liveGrants = (Array.isArray(offer.grants) ? offer.grants : []).flatMap((entry) => {
     const grant = asObject(entry);
-    const grantId = asNonEmptyString(grant?.id) ?? asNonEmptyString(grant?.grant_id)
-      ?? (grants.length === 1 ? nextGrantId : null);
-    const expiresAt = toTimestamp(grant?.expires_at) ?? toTimestamp(grant?.ends_at);
-    return grantId && (expiresAt === null || expiresAt > Date.now()) ? [{ grantId, expiresAt }] : [];
+    const grantId = asNonEmptyString(grant?.id);
+    const expiresAt = toTimestamp(grant?.ends_at);
+    const live = grant && Number(grant.resets_left) > 0
+      && (expiresAt === null || expiresAt > now)
+      && (toTimestamp(grant.starts_at) ?? 0) <= now;
+    return live && grantId ? [{ grant, grantId, expiresAt }] : [];
   });
-  const grant = liveGrants.find(({ grantId }) => grantId === nextGrantId) ?? liveGrants[0];
-  return grant ? { ...grant, weeklyResetsAt: toTimestamp(offer.weekly_resets_at) } : null;
+  const next = liveGrants.find(({ grantId }) => grantId === offer.next_grant_id) ?? liveGrants[0];
+  if (!next) return null;
+
+  const { grant, grantId, expiresAt } = next;
+  const held = grant.paused === true || grantId !== offer.next_grant_id || (toTimestamp(offer.cooldown_until) ?? 0) > now;
+  const needsLimit = grant.unavailable_reason === 'needs_limit' || (grant.use_requires_limit === true && offer.at_limit !== true);
+  const usable = !held && !needsLimit && grant.usable_now === true;
+  return {
+    grantId,
+    kind: limitResetKind(grant),
+    status: usable ? 'page' : needsLimit && !held ? 'needsLimit' : 'blocked',
+    expiresAt,
+    weeklyResetsAt: toTimestamp(offer.weekly_resets_at),
+  };
 };
 
 const fetchClaudeQuota = async (): Promise<ProviderResult> => {
