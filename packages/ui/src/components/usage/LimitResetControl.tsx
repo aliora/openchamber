@@ -203,7 +203,7 @@ const LimitResetTerminal: React.FC<{
           ) : (
             <>
               <p>{t('limitReset.terminal.effect')}</p>
-              <p>{t('limitReset.terminal.warning')}</p>
+              <p className="text-[var(--status-warning)]">{t('limitReset.terminal.warning')}</p>
             </>
           )}
         </DialogDescription>
