@@ -53,6 +53,7 @@ describe('SessionBulkActions public behavior', () => {
       await act(async () => root.render(
         <I18nProvider>
           <SessionBulkActions
+            touch={false}
             getFolderScopesForProject={() => [{ scopeKey: '/workspace', directory: '/workspace' }]}
             isInlineEditing
             startFolderRename={(scopeKey, folder) => renameRequests.push({ scopeKey, folder })}

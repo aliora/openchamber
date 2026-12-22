@@ -1286,6 +1286,14 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     scrollerActions.renderProjectStatusIndicator,
     setSingleProjectId,
   ]);
+  const bulkActions = (
+    <SessionBulkActions
+      touch={view.mobileVariant}
+      getFolderScopesForProject={getFolderScopesForProject}
+      isInlineEditing={editingId !== null}
+      startFolderRename={startFolderRename}
+    />
+  );
   return <>
     <SidebarTerminalActivity />
     <ProjectSessionSelectionEffect
@@ -1309,11 +1317,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       descendantIds={sidebarRowModel.selectionDescendantIds}
       sessionsById={sidebarRowModel.sessionById}
     >
-      <SessionBulkActions
-        getFolderScopesForProject={getFolderScopesForProject}
-        isInlineEditing={editingId !== null}
-        startFolderRename={startFolderRename}
-      />
+      {view.mobileVariant ? null : bulkActions}
       <div
         className="contents"
         onPointerEnter={(event) => {
@@ -1325,6 +1329,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
           ? view.renderList({ model: scrollerModel, view: scrollerView, actions: scrollerActionSet })
           : <SessionProjectScroller model={scrollerModel} view={scrollerView} actions={scrollerActionSet} />}
       </div>
+      {view.mobileVariant ? bulkActions : null}
     </SessionRowOrderProvider>
     </SessionPrefetchProvider>
   </>;

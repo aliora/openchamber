@@ -6,6 +6,7 @@ import { Icon } from '@/components/icon/Icon';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 
 export const ROW_ACTION_SLOT_WIDTH = 48;
 
@@ -16,6 +17,7 @@ export const ROW_ACTIONS_WIDTH = 4 * ROW_ACTION_SLOT_WIDTH;
 type MobileSessionWorkAction = { inWork: boolean; onToggle: () => void };
 type MobileSessionPinAction = { pinned: boolean; onToggle: () => void };
 const ROW_SWIPE_SNAP_MS = 180;
+const LONG_PRESS_MS = 500;
 
 // The actions are hidden while the row covers them. WebKit stops painting the
 // row over them while the list animates it (a header opening or closing slides
@@ -34,6 +36,7 @@ export const MobileSwipeActionsRow: React.FC<{
   actions: React.ReactNode;
   revealed: boolean;
   onRevealedChange: (revealed: boolean) => void;
+  onLongPress?: () => void;
   /** Marks the row as the current session so the sheet's open-time
       auto-scroll can find it. */
   dataActiveSession?: boolean;
@@ -46,6 +49,7 @@ export const MobileSwipeActionsRow: React.FC<{
   actions,
   revealed,
   onRevealedChange,
+  onLongPress,
   dataActiveSession,
   contentClassName = 'relative flex w-full items-center bg-background',
   children,
@@ -53,6 +57,9 @@ export const MobileSwipeActionsRow: React.FC<{
   const { direction } = useI18n();
   // Offsets are measured toward the row's end; in RTL that is leftward.
   const sign = direction === 'rtl' ? -1 : 1;
+  const selecting = useSessionMultiSelectStore((state) => state.enabled);
+  const longPressTimerRef = React.useRef(0);
+  const longPressedRef = React.useRef(false);
   const contentRef = React.useRef<HTMLDivElement>(null);
   const actionsRef = React.useRef<HTMLDivElement>(null);
   const startRef = React.useRef<{ x: number; y: number } | null>(null);
@@ -81,11 +88,27 @@ export const MobileSwipeActionsRow: React.FC<{
     applyOffset(revealed ? actionsWidth : 0, true);
   }, [actionsWidth, applyOffset, revealed]);
 
+  React.useEffect(() => {
+    if (selecting && revealed) onRevealedChange(false);
+  }, [onRevealedChange, revealed, selecting]);
+
+  const cancelLongPress = () => window.clearTimeout(longPressTimerRef.current);
+  React.useEffect(() => () => window.clearTimeout(longPressTimerRef.current), []);
+
   const handleTouchStart = (event: React.TouchEvent) => {
-    if (event.touches.length !== 1) return;
+    cancelLongPress();
+    longPressedRef.current = false;
+    if (selecting || event.touches.length !== 1) return;
     const touch = event.touches[0];
     startRef.current = { x: touch.clientX, y: touch.clientY };
     draggingRef.current = false;
+    if (onLongPress && !revealed) {
+      longPressTimerRef.current = window.setTimeout(() => {
+        longPressedRef.current = true;
+        startRef.current = null;
+        onLongPress();
+      }, LONG_PRESS_MS);
+    }
   };
 
   const handleTouchMove = (event: React.TouchEvent) => {
@@ -93,6 +116,7 @@ export const MobileSwipeActionsRow: React.FC<{
     const touch = event.touches[0];
     const dx = (touch.clientX - startRef.current.x) * sign;
     const dy = touch.clientY - startRef.current.y;
+    if (Math.abs(dx) >= 8 || Math.abs(dy) >= 8) cancelLongPress();
     if (!draggingRef.current) {
       if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) return;
       draggingRef.current = true;
@@ -101,7 +125,10 @@ export const MobileSwipeActionsRow: React.FC<{
     applyOffset(Math.max(0, Math.min(actionsWidth, base + dx)), false);
   };
 
-  const handleTouchEnd = () => {
+  const handleTouchEnd = (event: React.TouchEvent) => {
+    cancelLongPress();
+    // The click that follows would take the row out of the selection again.
+    if (longPressedRef.current && event.cancelable) event.preventDefault();
     startRef.current = null;
     if (!draggingRef.current) return;
     draggingRef.current = false;

@@ -40,7 +40,7 @@ type Props = {
   searchMatchCount: number;
   collapseAll: () => void;
   expandAll: () => void;
-  /** The phone's list: its rows have no selection and no project switcher, and its search field is thumb-sized. */
+  /** The phone's list: it has no project switcher, and its search field is thumb-sized. */
   touch?: boolean;
   /** Appended to the display menu, e.g. the phone's Edit order. */
   extraDisplayMenuItems?: React.ReactNode;
@@ -108,7 +108,7 @@ export function SidebarHeader(props: Props): React.ReactNode {
   const isSingleProjectMode = showProjectDisplayControls && projectDisplayMode === 'single';
 
   // One choice per line, rarely touched orders behind submenus that name the
-  // current choice, so the menu stays short: selection first, then the view,
+  // current choice, so the menu stays short: the view first, then
   // its orders, the sections, and collapse.
   const checkMark = <Icon name="check" className="h-4 w-4 text-primary" />;
   const choiceSubmenu = <T extends string>(
@@ -147,16 +147,6 @@ export function SidebarHeader(props: Props): React.ReactNode {
       <span>{t('sessions.sidebar.header.actions.addProject')}</span>
     </DropdownMenuItem>,
   ];
-  if (!touch) {
-    displayMenuSections.push(
-      <DropdownMenuItem key="select" onClick={toggleSelectionMode} className="flex items-center gap-2">
-        <Icon name="checkbox-multiple" className="h-4 w-4" />
-        <span>{selectionModeEnabled
-          ? t('sessions.sidebar.header.actions.exitSelection')
-          : t('sessions.sidebar.header.actions.selectSessions')}</span>
-      </DropdownMenuItem>,
-    );
-  }
   // One view: works under their projects, or every project's works in one
   // list by time, which has no project headers to sort. With other hosts
   // listed, each host lists its sessions directly, with no project to sort.
@@ -325,6 +315,23 @@ export function SidebarHeader(props: Props): React.ReactNode {
               </button>
             </TooltipTrigger>
             <TooltipContent side="bottom" sideOffset={4}><p>{t('sessions.sidebar.header.actions.searchSessions')}</p></TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={toggleSelectionMode}
+                className={cn(headerActionButtonClass, selectionModeEnabled ? PRESSED_BUTTON_CLASS : IDLE_BUTTON_CLASS)}
+                aria-label={t('sessions.sidebar.header.actions.selectSessions')}
+                aria-pressed={selectionModeEnabled}
+              >
+                <Icon name="checkbox-multiple" className={headerActionIconClass} />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" sideOffset={4}><p>{t(selectionModeEnabled
+              ? 'sessions.sidebar.header.actions.exitSelection'
+              : 'sessions.sidebar.header.actions.selectSessions')}</p></TooltipContent>
           </Tooltip>
 
           <DropdownMenu>

@@ -7,13 +7,14 @@ import { BulkSessionDeleteConfirmDialog, type BulkDeleteSessionsConfirmState } f
 import { useSidebarBulkActions } from './useSidebarBulkActions';
 
 type Props = {
+  touch: boolean;
   getFolderScopesForProject: (projectId: string) => readonly { scopeKey: string; directory: string | null }[];
   isInlineEditing: boolean;
   startFolderRename: (scopeKey: string, folder: { id: string; name: string }) => void;
 };
 
 /** Owns the sidebar selection projection and its destructive confirmation. */
-export function SessionBulkActions({ getFolderScopesForProject, isInlineEditing, startFolderRename }: Props): React.ReactNode {
+export function SessionBulkActions({ touch, getFolderScopesForProject, isInlineEditing, startFolderRename }: Props): React.ReactNode {
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = React.useState<BulkDeleteSessionsConfirmState>(null);
   const showDeletionDialog = useUIStore((state) => state.showDeletionDialog);
   const setShowDeletionDialog = useUIStore((state) => state.setShowDeletionDialog);
@@ -45,6 +46,7 @@ export function SessionBulkActions({ getFolderScopesForProject, isInlineEditing,
 
   return <>
     {bulk.selectionModeEnabled ? <BulkActionBar
+      touch={touch}
       selectedCount={bulk.selectedIdsSize}
       scopeKey={bulk.derivedSelectionScope}
       scopeFolders={bulk.bulkScopeFolders}
@@ -56,6 +58,7 @@ export function SessionBulkActions({ getFolderScopesForProject, isInlineEditing,
       onRestore={bulk.handleBulkRestore}
       onArchive={bulk.handleBulkArchive}
       onDelete={bulk.handleBulkHardDelete}
+      onSelectAll={bulk.handleSelectAll}
       onDone={bulk.handleExitSelectionMode}
     /> : null}
     <BulkSessionDeleteConfirmDialog

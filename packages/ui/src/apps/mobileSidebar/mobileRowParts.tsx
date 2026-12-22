@@ -73,10 +73,11 @@ export const MobileTwoLineLayout: React.FC<{
   /** Absent while the row is being renamed: the first line is then the editor. */
   onSelect?: () => void;
   ariaLabel?: string;
+  pressed?: boolean;
   chevron: React.ReactNode;
   firstLine: React.ReactNode;
   secondLine: React.ReactNode;
-}> = ({ indent, onSelect, ariaLabel, chevron, firstLine, secondLine }) => {
+}> = ({ indent, onSelect, ariaLabel, pressed, chevron, firstLine, secondLine }) => {
   const lines = <>
     <span className="flex h-5 min-w-0 items-center gap-2">{firstLine}</span>
     <span className="flex h-4 min-w-0 items-center gap-1.5 text-muted-foreground">
@@ -93,6 +94,7 @@ export const MobileTwoLineLayout: React.FC<{
           className={cn(layoutClass, 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring')}
           style={{ paddingInlineStart: indent, touchAction: 'manipulation' }}
           aria-label={ariaLabel}
+          aria-pressed={pressed}
           onClick={onSelect}
         >
           {lines}

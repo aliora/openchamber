@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils';
 import { useGitBranchLabel } from '@/stores/useGitStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { MobileProjectIcon } from '../MobileProjectIcon';
 import { MobileRunProviderLogos } from '../MobileRunProviderLogos';
 import { MobileSessionRenameForm } from '../MobileSessionRenameForm';
@@ -69,6 +70,10 @@ export const MobileWorktreeRow: React.FC<{
     action();
   };
   const select = () => {
+    if (useSessionMultiSelectStore.getState().enabled) {
+      toggle?.();
+      return;
+    }
     if (revealed) {
       setRevealed(false);
       return;
@@ -291,6 +296,10 @@ export const MobileRunRow: React.FC<{
     action();
   };
   const select = () => {
+    if (useSessionMultiSelectStore.getState().enabled) {
+      toggle?.();
+      return;
+    }
     if (revealed) {
       setRevealed(false);
       return;
@@ -410,6 +419,7 @@ export const MobileDraftRow: React.FC<{
   const branch = useGitBranchLabel(row.detailed ? draft.directory : null);
   const setRevealed = (next: boolean) => useMobileSidebarRowsStore.getState().setRevealed(row.key, next);
   const select = () => {
+    if (useSessionMultiSelectStore.getState().enabled) return;
     if (revealed) {
       setRevealed(false);
       return;

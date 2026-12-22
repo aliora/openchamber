@@ -15,6 +15,7 @@ import { collectSessionWorkInWork } from '@/components/session/sidebar/works/sid
 import { cn } from '@/lib/utils';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useHasSessionTurnDuration } from '@/sync/session-turn-duration';
@@ -42,7 +43,8 @@ const collectDescendantIds = (node: SessionNode): string[] => node.children.flat
  * and its live state on the right before the time. Two lines put the state
  * in a word and the engine on the second, with the chevron as its first
  * icon; branch, PR and issue badges stay in the chat. Swiping reveals
- * archive, pin, Track or Done, delete, rename and Copy ID.
+ * archive, pin, Track or Done, delete, rename and Copy ID. Holding it starts
+ * the selection with it.
  */
 export const MobileSessionRow: React.FC<{
   row: SessionRowModel;
@@ -103,8 +105,16 @@ export const MobileSessionRow: React.FC<{
     ? () => toggleParent(sessionExpansionKey(row.renderContext, row.archived, session.id))
     : undefined;
 
+  const selecting = useSessionMultiSelectStore((state) => state.enabled);
+  const selected = useSessionMultiSelectStore((state) => state.selectedIds.has(session.id));
+  const toggleSelected = () => useSessionMultiSelectStore.getState()
+    .toggleSelected(session.id, row.selectionScopeKey, collectDescendantIds(node), row.key);
   const setRevealed = (next: boolean) => useMobileSidebarRowsStore.getState().setRevealed(row.key, next);
   const select = () => {
+    if (selecting) {
+      toggleSelected();
+      return;
+    }
     // A tap while the actions are out only puts them away.
     if (revealed) {
       setRevealed(false);
@@ -120,6 +130,9 @@ export const MobileSessionRow: React.FC<{
   // duration shows while it runs and until it is read.
   const timeSlot = showActivityDuration
     ? <SessionActivityDuration sessionId={session.id} running={isStreaming} className="shrink-0 typography-micro" />
+    : null;
+  const selectionMark = selecting
+    ? <Icon name={selected ? 'checkbox' : 'checkbox-blank'} className={cn('size-[18px] shrink-0', selected ? 'text-primary' : 'text-muted-foreground')} />
     : null;
   const pinMarker = pinned && !pinnedZoneShown
     ? <Icon name="pushpin" className="size-3 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.session.status.pinned')} />
@@ -153,10 +166,12 @@ export const MobileSessionRow: React.FC<{
       <MobileTwoLineLayout
         indent={geometry.detailedLeft(depth)}
         onSelect={renaming ? undefined : select}
+        pressed={selecting ? selected : undefined}
         chevron={toggle ? <MobileRowChevron expanded={expanded} label={title} kind="session" onToggle={toggle} /> : null}
         firstLine={renaming
           ? renameForm(0, 'h-[1lh] pe-0 typography-ui-label [&_button]:size-6 [&_button>svg]:size-3.5')
           : <>
+            {selectionMark}
             {titleText}
             {pinMarker}
             {liveState}
@@ -195,8 +210,10 @@ export const MobileSessionRow: React.FC<{
           type="button"
           className="flex h-9 min-w-0 flex-1 items-center gap-2.5 pe-3.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           style={{ paddingInlineStart: geometry.textLeft(depth), touchAction: 'manipulation' }}
+          aria-pressed={selecting ? selected : undefined}
           onClick={select}
         >
+          {selectionMark}
           {titleText}
           {pinMarker}
           {doneHint}
@@ -215,8 +232,12 @@ export const MobileSessionRow: React.FC<{
       actionsWidth={ROW_ACTIONS_WIDTH + (work ? ROW_ACTION_SLOT_WIDTH : 0) + (pin ? ROW_ACTION_SLOT_WIDTH : 0)}
       revealed={revealed}
       onRevealedChange={setRevealed}
+      onLongPress={renaming ? undefined : () => {
+        useSessionMultiSelectStore.getState().enable();
+        toggleSelected();
+      }}
       dataActiveSession={active}
-      contentClassName={cn('relative flex w-full items-center bg-background transition-colors', active && MOBILE_ACTIVE_ROW_CLASS)}
+      contentClassName={cn('relative flex w-full items-center bg-background transition-colors', (selecting ? selected : active) && MOBILE_ACTIVE_ROW_CLASS)}
       actions={(
         <MobileSessionRowActions
           sessionId={session.id}

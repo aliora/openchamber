@@ -33,6 +33,7 @@ import { ScrollShadow } from '@/components/ui/ScrollShadow';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { refreshGlobalSessions, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { resolveSidebarGrouping, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
@@ -160,6 +161,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       setEditingOrder(false);
       setEditingProjectId(null);
       useMobileSidebarRowsStore.getState().reset();
+      useSessionMultiSelectStore.getState().disable();
       return;
     }
     setOpenId((id) => id + 1);
@@ -370,6 +372,11 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
         const rows = useMobileSidebarRowsStore.getState();
         if (rows.revealedKey) {
           rows.setRevealed(rows.revealedKey, false);
+          return;
+        }
+        const selection = useSessionMultiSelectStore.getState();
+        if (selection.enabled) {
+          selection.disable();
           return;
         }
         close();
