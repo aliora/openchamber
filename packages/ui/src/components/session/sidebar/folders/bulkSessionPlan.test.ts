@@ -1,14 +1,18 @@
 import { describe, expect, test } from 'bun:test';
+import type { Session } from '@/lib/opencode/model';
+import { createSessionLineage } from '@/stores/sessionLineage';
 import { planBulkSessionAction } from './bulkSessionPlan';
 
-const CHILDREN: Record<string, { id: string; archived?: boolean }[]> = {
-  parent: [{ id: 'child' }, { id: 'archived-child', archived: true }],
-};
-const lineage = {
-  descendantsOf: (id: string, policy: string) => (CHILDREN[id] ?? [])
-    .filter((child) => policy === 'all' || !child.archived)
-    .map((child) => ({ id: child.id })),
-} as unknown as Parameters<typeof planBulkSessionAction>[2];
+const session = (id: string, parentID?: string, archived?: number): Session => (
+  // SAFETY: the lineage reads only id, parentID, and time.archived.
+  { id, parentID, time: { created: 1, updated: 1, archived } } as Session
+);
+const lineage = createSessionLineage([
+  session('parent'),
+  session('child', 'parent'),
+  session('archived-child', 'parent', 5),
+  session('single'),
+]);
 const running = (...ids: string[]) => (id: string) => ids.includes(id);
 
 describe('planBulkSessionAction', () => {

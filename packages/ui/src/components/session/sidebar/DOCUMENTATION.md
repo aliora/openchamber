@@ -270,8 +270,8 @@ and held Enter does not submit repeatedly.
 ## Header, footer and the New session button
 
 The desktop and web header is one row: the status filter at the start, the
-search toggle and the display menu at the end. The display menu opens with Add
-project, then Select sessions, the view and the rest described under Timeline
+selection toggle, the search toggle and the display menu at the end. The display
+menu opens with Add project, then the view and the rest described under Timeline
 view. The search field opens under the row and closes with its toggle. VS Code
 keeps its compact header, an always-visible search field and nothing else, so
 it has no status filter and its list is never filtered.
@@ -672,7 +672,7 @@ The desktop and web sidebar has one view. `sidebarGrouping`
 in one list by time; until the user picks one it follows the Tree / List pair
 it replaced (`resolveSidebarGrouping`: List sorted by time keeps the list by
 time, everything else groups by project); the phone follows the same
-setting, and VS Code always groups by project. The display menu opens with Select sessions, then Grouping, then
+setting, and VS Code always groups by project. The display menu opens with Grouping, then
 (grouped by project) the project sort and project display,
 then the section toggles (Chats, Pinned, In work), "Also show in work under
 projects" (`keepWorkInPlace`, `sidebarKeepWorkInPlace`, off by default, shown
@@ -1125,6 +1125,16 @@ matching and ordering. Search does not fetch sessions or broaden list membership
   snapshot; changed targets or archive authority require confirmation again.
   The current session map comes from unfiltered project sections, so collapsing
   a project or entering search cannot hide authority for an existing selection.
+- The selection toggle in the header starts selecting on desktop and phone; on
+  the phone a long press on a row starts it with that row. While selecting, a
+  tap toggles the row, swipe actions are off, and the bar sits below the list.
+  Select all takes the rows the list currently draws, across projects, plus
+  their hidden descendants; filtered rows and collapsed projects stay out.
+- `folders/bulkSessionPlan.ts` decides what a bulk archive or delete touches.
+  A session is skipped with its whole subtree while any member of it runs. The
+  dialog states the subtasks that go along and the running sessions left out,
+  and the plan is made again on confirm. Skipped and failed sessions stay
+  selected, and the failure toast names them.
 - Rename drafts stay parent-owned, while editing and menu lifecycles are keyed
   by row occurrence. Duplicate In work, project, and folder rows never open a
   second rename input, and the owning occurrence remains mounted through menu

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { I18nProvider } from '@/lib/i18n';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { SidebarHeader } from './SidebarHeader';
 
 const baseProps = {
@@ -170,5 +171,22 @@ describe('SidebarHeader', () => {
     expect(button().getAttribute('aria-expanded')).toBe('true');
     await act(async () => button().click());
     expect([opened, closed]).toEqual([1, 1]);
+  });
+
+  test('the selection button starts and ends selecting', async () => {
+    await act(async () => root.render(
+      <I18nProvider>
+        <TooltipProvider>
+          <SidebarHeader {...baseProps} />
+        </TooltipProvider>
+      </I18nProvider>,
+    ));
+    const button = () => document.querySelector<HTMLButtonElement>('[aria-label="Select sessions"]')!;
+    expect(button().getAttribute('aria-pressed')).toBe('false');
+    await act(async () => button().click());
+    expect(useSessionMultiSelectStore.getState().enabled).toBe(true);
+    expect(button().getAttribute('aria-pressed')).toBe('true');
+    await act(async () => button().click());
+    expect(useSessionMultiSelectStore.getState().enabled).toBe(false);
   });
 });

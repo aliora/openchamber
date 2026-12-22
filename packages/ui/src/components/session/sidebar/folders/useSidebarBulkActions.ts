@@ -92,7 +92,7 @@ export const useSidebarBulkActions = (args: Args) => {
     const { entityById } = useGlobalSessionsStore.getState();
     return ids.map((id) => entityById.get(id)?.title?.trim() || t('sessions.sidebar.session.untitled')).join(', ');
   }, [t]);
-  const failureDescription = React.useCallback((ids: readonly string[]): { description: string } => {
+  const failureDescription = React.useCallback((ids: readonly string[]) => {
     const error = takeSessionActionFailure(ids);
     const titles = sessionTitles(ids);
     return { description: error ? `${titles}: ${describeSessionActionError(error, t)}` : titles };
