@@ -1,0 +1,273 @@
+import AVFoundation
+import Foundation
+import Observation
+
+enum AvatarState {
+    case asleep, listening, thinking, speaking
+}
+
+/// The one conversation with Vega, typed or spoken: what the screen shows and what the user can do.
+@MainActor @Observable
+final class Conversation {
+    private static let noticeTime = Duration.seconds(4)
+    private static let recentVoice: Float = 0.02
+    /// A noisy place must not make Vega ask over and over.
+    private static let askToRepeatPause: TimeInterval = 15
+    private static let askToRepeatRecording = Bundle.main.url(forResource: "ask-to-repeat", withExtension: "pcm").flatMap { try? Data(contentsOf: $0) }
+
+    private(set) var chat = Chat()
+    private(set) var isInCall = false
+    private(set) var voice = VoiceState.asleep
+    private(set) var isMuted = false
+    private(set) var isSpeakerOff = false
+    private(set) var isMicrophoneDenied = false
+    private(set) var micLevel: Float = 0
+    private(set) var voiceLevel: Float = 0
+    private(set) var question: PendingItem?
+    private(set) var notice: String?
+    /// Why Vega cannot speak, in the host's words.
+    private(set) var voiceProblem: String?
+    let approval: Approval
+    let connection: Connection
+    let dictation = DictationModel()
+
+    @ObservationIgnored private let listener = Listener()
+    @ObservationIgnored private let audio = CallAudio()
+    @ObservationIgnored private var spoken = SpokenTurns()
+    @ObservationIgnored private var lastAskedToRepeat = Date.distantPast
+    @ObservationIgnored private var noticeTimer: Task<Void, Never>?
+    @ObservationIgnored private var isInForeground = true
+    /// The host answers a wake with a state other than asleep; until then asleep does not mean that it hung up.
+    @ObservationIgnored private var isAwake = false
+    /// The history comes before the first state and tells which sentences had arrived.
+    @ObservationIgnored private var mustResend = false
+
+    init(host: PairedHost, approval: Approval? = nil) {
+        connection = Connection(host: host)
+        self.approval = approval ?? Approval()
+        chat.restore(ChatStore.load())
+        self.approval.send = { [weak self] in self?.send($0) ?? false }
+        connection.onOpen = { [weak self] in self?.opened() }
+        connection.onFrame = { [weak self] in self?.receive($0) }
+        audio.onChunk = { [weak self] in self?.hear($0) }
+        audio.player.onLevel = { [weak self] in self?.voiceLevel = $0 }
+        listener.onEvent = { [weak self] in self?.heard($0) }
+    }
+
+    var avatar: AvatarState {
+        guard isInCall, connection.status == .online else { return .asleep }
+        if audio.player.isAudible { return .speaking }
+        return switch voice {
+        case .asleep, .connecting: .asleep
+        case .thinking: .thinking
+        case .speaking: .speaking
+        case .listening: chat.jobs.contains { $0.status == "running" } && micLevel < Self.recentVoice ? .thinking : .listening
+        }
+    }
+
+    // MARK: - The app comes and goes
+
+    func enteredForeground() {
+        isInForeground = true
+        connection.start()
+        audio.recover()
+        dictation.prepare()
+    }
+
+    /// A call goes on behind the lock screen; without one there is nothing to keep the line for.
+    func enteredBackground() {
+        isInForeground = false
+        ChatStore.save(chat.lines)
+        if !isInCall { connection.stop() }
+    }
+
+    func leave() {
+        endCall()
+        connection.stop()
+        ChatStore.forget()
+    }
+
+    // MARK: - Typing
+
+    /// False when the text did not go out and belongs back in the field.
+    func write(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return true }
+        return send(.text(text))
+    }
+
+    func answer(_ item: PendingItem, text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+        return send(.answer(item, text: text))
+    }
+
+    // MARK: - The call
+
+    func startCall() async {
+        guard !isInCall else { return }
+        dictation.prepare()
+        guard dictation.status == .ready else { return tell("Türkçe dikte henüz hazır değil. Yazarak devam edebilirsin.") }
+        isMicrophoneDenied = await !AVAudioApplication.requestRecordPermission()
+        guard !isMicrophoneDenied, !isInCall else { return }
+        do {
+            try audio.start()
+        } catch {
+            audio.stop()
+            return tell("Ses başlatılamadı. Başka bir görüşme açıksa kapatıp tekrar dene.")
+        }
+        (isInCall, isAwake, isMuted) = (true, false, false)
+        listener.start()
+        connection.send(.wake(rejoin: false))
+    }
+
+    func endCall() {
+        guard isInCall else { return }
+        stopCall()
+        connection.send(.sleep)
+    }
+
+    func toggleMute() {
+        isMuted.toggle()
+        micLevel = 0
+        if isMuted { listener.stop() } else { listener.start() }
+        connection.send(.mic(on: !isMuted))
+    }
+
+    func toggleSpeaker() {
+        isSpeakerOff.toggle()
+        audio.player.muted = isSpeakerOff
+    }
+
+    func interrupt() {
+        guard audio.player.isAudible || voice == .speaking else { return }
+        audio.player.flush()
+        connection.send(.interrupt)
+    }
+
+    private func stopCall() {
+        listener.stop()
+        audio.stop()
+        isInCall = false
+        (micLevel, voiceLevel) = (0, 0)
+        if !isInForeground { connection.stop() }
+    }
+
+    // MARK: - Hearing
+
+    private func hear(_ chunk: AudioChunk) {
+        guard isInCall, !isMuted else { return }
+        micLevel = chunk.level
+        listener.feed(chunk, vegaAudible: audio.player.isAudible)
+    }
+
+    private func heard(_ event: Listener.Event) {
+        let message: ClientMessage?
+        switch event {
+        case .began(let id, let startedAt):
+            audio.player.pause()
+            message = spoken.began(id: id, at: startedAt)
+        case .words(let id, let text):
+            audio.player.flush()
+            message = spoken.heard(text, id: id)
+        case .noise(let id):
+            audio.player.resume()
+            message = spoken.silent(id: id)
+        case .ended(let id, let text):
+            if text.isEmpty { audio.player.resume() } else { audio.player.flush() }
+            message = spoken.ended(text, id: id)
+        case .missed:
+            askToRepeat()
+            message = nil
+        }
+        if let message { connection.send(message) }
+    }
+
+    /// The phone alone knows that it could not read the sentence, so it asks with a recording of Vega's voice.
+    private func askToRepeat() {
+        guard Date().timeIntervalSince(lastAskedToRepeat) > Self.askToRepeatPause else { return }
+        lastAskedToRepeat = Date()
+        tell("Seni duyamadım, tekrar söyler misin?")
+        if let recording = Self.askToRepeatRecording { audio.player.enqueue(recording) }
+    }
+
+    // MARK: - The host
+
+    private func opened() {
+        if isInCall {
+            connection.send(.wake(rejoin: isAwake))
+            isAwake = false
+            if isMuted { connection.send(.mic(on: false)) }
+        }
+        chat.dropUnfinished()
+        mustResend = true
+    }
+
+    private func receive(_ frame: SocketFrame) {
+        switch frame {
+        case .binary(let sound):
+            if isInCall { audio.player.enqueue(sound) }
+        case .text(let text):
+            if let message = ServerMessage(text) { receive(message) }
+        }
+    }
+
+    private func receive(_ message: ServerMessage) {
+        switch message {
+        case .state(let state):
+            stateChanged(state)
+        case .transcript(let line):
+            spoken.received(line)
+            chat.receive(line)
+        case .history(let lines):
+            lines.forEach { spoken.received($0) }
+            chat.restore(lines)
+        case .jobs(let jobs):
+            chat.jobs = jobs
+        case .jobStep(let jobId, let step):
+            chat.setStep(step, of: jobId)
+        case .pending(let item):
+            question = item.flatMap { $0.isPermission ? nil : $0 }
+            approval.pendingChanged(item)
+        case .error(let text, let itemId):
+            tell(text)
+            if let itemId { approval.answerFailed(itemId) }
+        case .names(let names):
+            listener.names = names
+        case .audioFlush:
+            audio.player.flush()
+        }
+    }
+
+    private func stateChanged(_ state: StateMessage) {
+        voice = state.state
+        voiceProblem = state.voiceAvailable ? nil : state.reason ?? "Ses şu an kapalı."
+        if mustResend {
+            mustResend = false
+            for utterance in spoken.undelivered { connection.send(.utterance(utterance, final: true)) }
+        }
+        guard isInCall else { return }
+        if state.state != .asleep {
+            isAwake = true
+        } else if isAwake {
+            stopCall()
+        }
+    }
+
+    private func send(_ message: ClientMessage) -> Bool {
+        guard connection.send(message) else {
+            tell("Bağlantı yok, gönderilemedi.")
+            return false
+        }
+        return true
+    }
+
+    private func tell(_ text: String) {
+        notice = text
+        noticeTimer?.cancel()
+        noticeTimer = Task {
+            try? await Task.sleep(for: Self.noticeTime)
+            if !Task.isCancelled { notice = nil }
+        }
+    }
+}
