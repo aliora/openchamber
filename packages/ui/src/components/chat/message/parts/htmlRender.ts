@@ -55,6 +55,8 @@ export const HTML_RENDER_CONTENT_SECURITY_POLICY = [
     'media-src https: data: blob:',
     'font-src https: data:',
     'worker-src blob:',
+    // `default-src` does not cover forms: one would post to any address, this server included.
+    "form-action 'none'",
 ].join('; ');
 
 export type HtmlRenderKind = 'svg' | 'html';

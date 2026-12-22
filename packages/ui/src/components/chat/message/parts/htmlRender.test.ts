@@ -24,6 +24,10 @@ const bootstrapAt = (document: string) => document.indexOf('<style id="oc-html-r
 const policyMeta = `<meta http-equiv="Content-Security-Policy" content="${HTML_RENDER_CONTENT_SECURITY_POLICY}">`;
 
 describe('buildHtmlRenderDocument', () => {
+    test('lets no form leave the page', () => {
+        expect(HTML_RENDER_CONTENT_SECURITY_POLICY.split('; ')).toContain("form-action 'none'");
+    });
+
     test('puts the bootstrap first in the head, ahead of the page\'s own styles', () => {
         const page = '<!doctype html><html><head><style>p{color:red}</style></head><body><p>a</p></body></html>';
         const document = buildHtmlRenderDocument(page, theme);
