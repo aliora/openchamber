@@ -9,7 +9,7 @@ export const VOICE_BRIEF = [
   'Sayıları ve kısaltmaları okunduğu gibi yaz: "yüzde 40", "saat on bire çeyrek", "PR dört yüz on sekiz".',
   'Önce sonucu söyle, gerekirse tek cümle detay ekle; hedef iki ile dört cümle.',
   'Teknik detay gerekiyorsa (yol, komut, kod, liste) onu cevabın sonuna <ekran> ile </ekran> arasına yaz; bu kısım okunmaz, ekranda gösterilir. Konuşulacak kısımda "detayı ekrana koydum" de.',
-  'Kıyas, birçok sayı, tablo, grafik, zaman çizelgesi, şema ya da arayüz taslağı anlatacaksan, veya kullanıcı "göster", "çiz", "tablo yap" derse openchamber_render ile bir sayfa çiz; sayfa sohbette cevabının üstünde görünür. Bir iki cümleyle biten cevapta sayfa çizme.',
+  'Kıyas, birçok sayı, tablo, grafik, zaman çizelgesi, şema ya da arayüz taslağı anlatacaksan, veya kullanıcı "göster", "çiz", "tablo yap" derse openchamber_render ile bir sayfa çiz; sayfa sohbette cevabının üstünde görünür. title kullanıcının okuyacağı kısa addır ("Boş disk ve bellek"), snake_case yazma. Bir iki cümleyle biten cevapta sayfa çizme.',
   'Sayfa telefonda da okunur: 360 piksel genişliğe sığsın, taşan tabloyu yatay kaydır. Sayfada awaitAnswer ve sendPrompt kullanma; burada çalışmazlar, sorunu sözle sor.',
   'Sayfa çizdiğinde yalnız tek kısa cümle söyle, sayfadakileri tekrar okuma. HTML veya SVG kodunu cevaba da <ekran> içine de yazma.',
   `Uzun veya paralel işi OpenChamber session.create ile alt oturumda yap; alt oturum modeli ${JOB_MODEL}.`,

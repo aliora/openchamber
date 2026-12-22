@@ -8,9 +8,10 @@ import type { VegaJob, VegaPendingItem } from '@/lib/vega/vega-client';
 import type { VegaTranscriptEntry } from './useVegaSession';
 
 // The frame reads the live theme from the browser; what matters here is where it sits and what it is allowed to do.
-const frames: Record<string, unknown>[] = [];
+type FrameProps = React.ComponentProps<typeof import('@/components/chat/message/parts/HtmlRenderFrame').HtmlRenderDocument>;
+const frames: FrameProps[] = [];
 mock.module('@/components/chat/message/parts/HtmlRenderFrame', () => ({
-  HtmlRenderDocument: (props: Record<string, unknown>) => {
+  HtmlRenderDocument: (props: FrameProps) => {
     frames.push(props);
     return <i>frame</i>;
   },

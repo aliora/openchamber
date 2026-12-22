@@ -46,9 +46,12 @@ export const pageProblem = ({ html }) => {
   return null;
 };
 
+// The tool asks for a snake_case name; here the title is read by people.
+const readable = (title) => title.replace(/_+/g, ' ').trim().replace(/^\p{Ll}/u, (letter) => letter.toLocaleUpperCase('tr'));
+
 export const maskPage = ({ html, title }) => ({
   html: pageDocument(maskKnownKeys(html)),
-  title: maskSecrets((title || renderPageTitleFromHtml(html) || UNTITLED_PAGE).slice(0, RENDER_PAGE_MAX_TITLE_LENGTH)),
+  title: maskSecrets((readable(title) || renderPageTitleFromHtml(html) || UNTITLED_PAGE).slice(0, RENDER_PAGE_MAX_TITLE_LENGTH)),
 });
 
 /** Fills the page lines of a history with their HTML, newest first while they fit in one message. */

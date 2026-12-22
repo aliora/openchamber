@@ -43,6 +43,11 @@ describe('Vega pages', () => {
     expect(page).toEqual({ html: `<h1>Rapor</h1>${script}<p>***</p>`, title: 'Rapor' });
   });
 
+  it('gives a snake_case title the spaces and capital people read', () => {
+    expect(maskPage({ html: TABLE, title: 'istek_sayıları' }).title).toBe('İstek sayıları');
+    expect(maskPage({ html: TABLE, title: 'Boş disk' }).title).toBe('Boş disk');
+  });
+
   it('keeps a history message under the 1 MB an iPhone accepts, dropping the oldest pages', () => {
     const lines = Array.from({ length: 10 }, (_, i) => ({ id: `l${i}`, text: `Sayfa ${i}`, page: { id: String(i) } }));
     const filled = withPages([{ id: 'x', text: 'selam' }, ...lines], () => 'ş'.repeat(100_000));
