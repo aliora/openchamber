@@ -2,7 +2,7 @@ import React from 'react';
 
 import type { PairingConnectionPayload } from '@/lib/connectionPayload';
 import { isCapacitorApp } from '@/lib/platform';
-import { subscribeToNativeShortcutRequests } from '@/lib/nativeShortcutRequests';
+import { subscribeToNativeShortcutRequests, type NativeShortcutRequest } from '@/lib/nativeShortcutRequests';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -35,6 +35,8 @@ interface DeepLinkHandlers {
   openChanges?: (options?: { path?: string; staged?: boolean }) => void;
   /** Open Settings, optionally at a specific section. */
   openSettings?: (section?: string) => void;
+  /** Open Vega in call mode (the iOS "Call Vega" shortcut). */
+  openVegaCall?: () => void;
 }
 
 /**
@@ -44,9 +46,11 @@ interface DeepLinkHandlers {
  */
 type ShortcutNewSessionIntent = { type: 'shortcut-new-session'; projectId?: string; text?: string };
 
+type ShortcutVegaCallIntent = { type: 'vega-call' };
+
 type PushSessionIntent = { type: 'push-session'; sessionId: string; connectionId: string };
 
-type NavigationIntent = DeepLinkIntent | ShortcutNewSessionIntent | PushSessionIntent;
+type NavigationIntent = DeepLinkIntent | ShortcutNewSessionIntent | ShortcutVegaCallIntent | PushSessionIntent;
 
 type PairingHandler = (payload: PairingConnectionPayload) => void;
 
@@ -81,6 +85,11 @@ const execute = (intent: NavigationIntent): boolean => {
   switch (intent.type) {
     case 'shortcut-new-session':
       openShortcutSession(intent);
+      return true;
+
+    case 'vega-call':
+      if (!handlers.openVegaCall) return false;
+      handlers.openVegaCall();
       return true;
 
     case 'session':
@@ -200,6 +209,12 @@ export const pushSessionIntent = (data: Record<string, unknown> | undefined): Na
   return connectionId ? { type: 'push-session', sessionId, connectionId } : { type: 'session', sessionId };
 };
 
+export const shortcutRequestIntent = (request: NativeShortcutRequest): NavigationIntent => (
+  request.action === 'vegaCall'
+    ? { type: 'vega-call' }
+    : { type: 'shortcut-new-session', projectId: request.projectId, text: request.text }
+);
+
 export const createLaunchUrlGate = () => {
   const openedBeforeLaunchUrl = new Set<string>();
   let launchUrl: string | null | undefined;
@@ -286,7 +301,7 @@ export const useDeepLinkSource = (options: { ready: boolean }): void => {
       .catch(() => undefined);
 
     cleanup.push(subscribeToNativeShortcutRequests((request) => {
-      applyDeepLinkIntent({ type: 'shortcut-new-session', projectId: request.projectId, text: request.text });
+      applyDeepLinkIntent(shortcutRequestIntent(request));
     }));
 
     void import('@capacitor/push-notifications')

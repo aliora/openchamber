@@ -1,0 +1,515 @@
+# Vega module
+
+Vega is a voice assistant that runs inside the OpenChamber server. A client
+(desktop, web, iOS) streams its microphone over `/api/vega/ws`; the server
+bridges it to Gemini Live for speech (or to the local fallback engine when
+Gemini is out of reach), asks a long-lived Claude session (the manager) what to do, starts agent sessions on this or another OpenChamber host,
+and speaks their progress and results back. The client only plays audio and
+shows the conversation, the jobs and anything waiting for an answer.
+
+## Ownership
+
+- `runtime.js` owns the WebSocket endpoint and the broker's lifetime. The gate
+  is the dictation socket's: opaque origins refused, origin check, UI session
+  token or `oc_url_token` when UI auth is on. The path is in both relay
+  allowlists (`relay/tunnel-host.js`, `ui-auth/ui-auth.js`).
+- `broker.js` owns the conversation: state machine, the single active voice
+  client, Gemini tool calls, job events, approvals, sleep and wake. It is the
+  only place that decides what is spoken (`injectText`).
+- `gemini-live.js` is the raw Gemini Live `BidiGenerateContent` client for
+  both endpoints, AI Studio and Vertex AI (`vegaGeminiEndpoint`);
+  `fake-gemini-server.js` is a protocol-compatible stand-in used by every test
+  and by `scripts/vega-live-probe.mjs` when pointed at it. With
+  `script.vertex` it refuses setup the way Vertex does.
+- `fallback-voice.js` is the zero-cost engine: end-of-speech detection,
+  the turn decision (`{say, tool}` JSON), paced playback and barge-in.
+  `fallback-brain.js` owns the long-lived `anthropic/haiku` session that makes
+  the turn decision. `fallback-speech.js` holds the local parts: Turkish
+  Whisper sessions from the dictation service, and macOS `say` or Piper
+  synthesis to 24 kHz in the voice of the line's language. `runtime.js` wires
+  them to the dictation service the server already runs
+  (`dictationRuntime.service`).
+- `narrator.js` and `narrator-phrases.js` turn agent events into short Turkish
+  lines on fixed thresholds. No model is involved.
+- `manager.js`, `manager-prompt.js` and `memory.js` own the manager session,
+  its prompts, decision parsing and validation, and the companion-memory read
+  and write.
+- `hosts.js` reaches OpenChamber hosts, `jobs.js` persists followed jobs,
+  `activity.js` turns a job's tool call into a screen line, `media.js` finds
+  picture and clip paths and resolves them inside the allowed directories,
+  `critical.js` sorts permission requests into `voice`, `conversation` and
+  `irreversible` (`classifyPermission`), `approval-audit.js` writes the
+  permission audit log,
+  `settings.js` reads the `vega*` settings with defaults. `grounding.js` decides
+  whether a user turn asks about the user's own systems, `read-drift.js`
+  compares a line Gemini was asked to read with what it said, and
+  `conversation-log.js` writes `$OPENCHAMBER_DATA_DIR/vega/conversations/`.
+  `read-tools.js` owns the read-only tools Gemini calls itself (`list_dir`,
+  `read_file`, `search_files`, `git_status`, `service_status`, `open_file`)
+  and their path boundary. `openchamber-tools.js` owns the OpenChamber tools
+  (sessions, pending questions and permissions, scheduled tasks, settings):
+  reads answered at once, writes prepared as actions for the broker's gate.
+  `turkish-words.js` folds Turkish text into words for matching. `accounts.js`
+  reads Claude, Codex and Antigravity accounts with their 5-hour and weekly
+  quota on every host (`/api/engines/:engine/accounts`, `/api/quota/:engine`),
+  keeps which Claude account Vega's own sessions use per host
+  (`$OPENCHAMBER_DATA_DIR/vega/accounts.json`) and prepares the gated switch
+  (`POST /api/session/:id/account` for each of Vega's sessions). `vega-home.js`
+  keeps one empty "Vega" session per host and project
+  (`$OPENCHAMBER_DATA_DIR/vega/homes.json`); every session Vega opens is
+  created under it with `parentID`, and an older manager, brain or reader
+  session is moved under it once with a `PATCH`. `errors.js`
+  turns a failure (quota with its reset time, sign-in, unreachable host,
+  timeout, stopped engine, refused permission) into one Turkish sentence and
+  reads whether the turn a Vega session just ran failed. Writing and
+  sanitizing those settings belongs to the settings registry in
+  `packages/ui/src/lib/settings/registry.ts` and `opencode/settings-helpers.js`.
+
+## Client protocol
+
+Text frames are JSON, binary frames are audio: client to server PCM16 LE
+16 kHz mono, server to client PCM16 LE 24 kHz.
+
+Client to server: `hello {clientId, platform}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
+`text {text}`, `interrupt`,
+`approve {jobId, itemId, decision, scope?: 'conversation', conversationId?, method?}`,
+`answer {jobId, itemId, answer}`, `grant {conversationId, method}`, `revoke`.
+
+Server to client: `state {state, voiceAvailable, voiceEngine, reason?,
+grantAvailable, autoApprove, conversationId?, autoApproveBy?,
+autoApproveExpiresInMs?}`, `transcript {role, text, final, id, at, source?, flags?}`,
+`history {lines}` (each line `{id, role, text, final, source?, flags, spoken, at?}`),
+`jobs {jobs}`, `pending {item}`, `show {jobId, sessionId, hostId}`,
+`error {message}`, `audio.flush`,
+`activity {id, jobId, hostLabel, kind, label, at}` (kind: read, write,
+command, search, web, agent, other, approval; label at most 80 characters),
+`media {id, jobId, kind: 'image'|'video', url, caption}`. A pending permission carries `critical`
+(not voice-approvable) and `irreversible` (delete, push to master/main,
+deploy, payment: never approved for the conversation). `conversationId` goes
+only to the client that holds the voice. `voiceEngine` is `gemini` or
+`fallback`; a client older than the field ignores it. A Vega or narrator
+transcript carries `source` (`gemini`, `manager`, `narrator`, `system`) and
+`flags` (`ungrounded`, `ungrounded_weak`, `drift`); both are optional for older servers.
+`mic {on: false}` mutes the microphone of the client that holds the voice and
+nothing else: the server ends the cut sentence with a second of silence and does
+not go to sleep on silence until `mic {on: true}` or the next `wake`.
+A client coming back after a drop sends `wake {rejoin: true}`, which never
+takes the call from another device.
+A `transcript` with `final: false` carries the whole text so far under its `id`,
+also for the user while they are still speaking. A `user` line that ends with
+`final: true` and an empty text is withdrawn: the client removes it.
+The local voice line makes these live words by transcribing the unfinished
+sentence again every 400 ms of speech, up to three requests at a time, and shows
+only the words two successive transcripts agree on, so the text grows without
+jumping back. Gemini Live sends its input transcription after the speech ends, so
+with that engine the user's line appears in one piece.
+`at` is the server's clock in milliseconds: when a line was first sent, or
+written for a history line. Clients place job cards between lines by it, so
+lines and jobs (`startedAt`) are ordered on one clock.
+
+## Invariants
+
+- What a client sends before the broker is attached (its `hello` comes the
+  moment the socket opens, while settings are still read) is held and handed
+  to the broker in order. A socket that closed meanwhile never reaches it.
+- A spoken line reaches the user only through `injectText`. While voice is live
+  it is queued and sent as one Gemini turn when the model is silent and the user
+  has not spoken for 1.5 s; otherwise it goes to the transcript. The start line
+  of a delegated job skips the 1.5 s wait, because Gemini calls `delegate` only
+  after the user's turn ended; speech heard after the call brings the wait
+  back. While asleep,
+  only an outcome, a question or a permission wakes Gemini; a progress,
+  milestone or "this will take a while" line goes to the transcript.
+- The honesty log counts only claims the model makes on its own. A line the
+  broker injected (a manager summary, a narrator line) is a real result and is
+  never counted.
+- Gemini never answers a question about the user's own machines, projects,
+  sessions, files or past work from its own knowledge. `systemQuestionLevel`
+  rates a turn `strong` (a host, project, job or the user's past work is
+  named, or a system word comes with a sign of ownership or state) or `weak`
+  (softer signals only). When a `strong` turn starts to be answered without a
+  tool from `GROUNDED_TOOLS`, the broker drops the audio from the first chunk
+  on, sends `audio.flush`, marks the line `ungrounded` and, once the turn ends,
+  sends a `[SİSTEM]` correction with the question again. A `weak` turn is never
+  cut off; it is only marked and logged `ungrounded_weak`. One check per user
+  turn; a grounded tool call in the same turn cancels the correction. The read
+  tools, `explain_file` and `show_media` are in `GROUNDED_TOOLS`, and the
+  correction points a read question at the read tools before `delegate`.
+- Every injected line Gemini reads is compared with its transcript; more than
+  a quarter of the words added or left out, or a changed number or name, marks
+  it `drift`, and the log keeps both texts. A `turnComplete` that arrives before
+  any output of an injected line closes Gemini's earlier tool-call turn, not the
+  line, and is skipped once.
+- The conversation log is one owner-only JSONL file a day, kept 14 days and
+  50 MB in all. Before writing, every string in the event, nested tool
+  arguments included, is masked: keys known by their shape (Google, OpenAI,
+  GitHub, Slack, JWT, AWS), values after secret-sounding names in `k=v`,
+  `k: v` and JSON form, `Authorization`/`Bearer`, `--password`/`--token`, a
+  glued `-p<password>` and the password in a URL (`postgres://u:p@host`). A
+  field named like a secret is hidden whole. The same `maskSecrets`
+  (`secret-mask.js`) masks read tool results.
+- Once a job asks a question or a permission, the narrator drops its pending
+  progress and long-job lines for it: the job is waiting, and those lines
+  would talk over the user's answer.
+- "The user is speaking" comes from Gemini's input transcription, never from raw
+  microphone frames: clients stream silence continuously, so frames would block
+  every injection and every sleep.
+- `delegate` gets its tool response at once (`{started, request_id}`). A result
+  never waits on a pending tool call, because a call id dies with the Gemini
+  connection on sleep or reconnect.
+- Voice approval is an allow-list (`isVoiceApprovable`). It also needs the item
+  to be the one read last, still pending, and a user speech turn after the read.
+  A voice approval is always `once`. Anything else answers
+  `ekrandan onay gerekiyor` and waits for the screen button.
+- The conversation grant (G3): a `conversationId` is made when a wake leaves
+  `asleep` and survives Gemini reconnects, goAway and the fallback switch.
+  Sleep, the voice turning off for good, the speaking client taking over or
+  leaving end it through `endConversation`; the grant also drops the moment
+  the speaking client's socket closes, on the `sleep` tool, on `revoke` from
+  any client, and after 60 min or 200 approvals. `grant` (or `approve` with
+  `scope: 'conversation'`) is taken only from the speaking client, for the
+  current conversation, while voice is on, and never on a LAN-exposed server
+  without UI auth. The server cannot check Face ID; it trusts the
+  authenticated socket as it does for a screen approval. While the grant
+  holds, a request that is not `irreversible` is answered `once`; only after
+  the host took the reply is it said (one line, later ones within 10 s in one
+  line per host, without waking or keeping Gemini awake) and logged. Cards
+  already waiting are not approved. A failed reply leaves the card.
+- Activity rows (G4) are screen-only: one per `session.tool.called` of a
+  followed job and one per automatic approval. They never reach `injectText`.
+- Media (G5) opens from `show_media`, from a picture or clip a job's write
+  tool produced (sent after `session.tool.success`), and from paths in a
+  tool's output or a finished job's last message. Only this server's files
+  open: the path and every allowed directory (the job's directory, this
+  server's projects; for `show_media` also the local jobs' directories) are
+  resolved through symlinks before the containment check, and the file must
+  be a picture or clip by its resolved name. `url` is `/api/fs/raw` with that
+  directory; the client adds its URL token. A file on another host is refused
+  in v1. A job's file opens once. `show_media` gets `scheduling: 'SILENT'`
+  when it opened and the broker says only `Ekranda açtım.`.
+- OpenChamber tools (G11) see every session on every host, not only Vega's
+  jobs: `/api/sessions/summary` for the list and live state, `/api/form` and
+  `/api/permission/request` scoped to the session's directory for what it
+  waits on, `session.messages` for its last answer, `projects.list` and
+  `schedule.list` for scheduled tasks, `/api/config/settings` for settings.
+  Reads are masked and need no approval. A write (`answer_question`,
+  `reply_permission`, `send_to_session`, `run_scheduled`, `toggle_scheduled`,
+  `change_setting`) runs only through the broker's `authorizeWrite`: with the
+  conversation grant at once, counted on the grant and said in one line,
+  otherwise as an action card (`pending` with `jobId: 'vega'`) that only the
+  owner's `approve` for its id and conversation runs, once. No voice tool
+  approves it. Approving an irreversible permission of another session asks
+  every time and never opens the grant, and so does a message or answer that
+  asks a session to delete, push, deploy or pay, or one to a session whose
+  permission mode runs tools without asking or cannot be read. Deleting or
+  archiving sessions and tasks and creating or editing tasks have no tool;
+  `change_setting` takes only appearance, notification and voice keys. A spoken answer is matched to an option by number,
+  by label, or by a phrase only one label holds; a field that takes free text
+  gets the words otherwise, and nothing is sent until every required field is
+  answered.
+- Plain reads (G10) never reach the manager: Gemini calls a read tool and says
+  its result, about 1.3 s after the user stops. Every host, this one included,
+  is read through its own API (`/api/fs/list`, `/api/fs/raw` with a byte
+  range, `/api/fs/find-in-files`, `/api/git/status`, `file.open`). A path is
+  a full path or starts with a root's name, and must sit inside one of the
+  host's roots: its projects, Vega's job directories on it, `vegaVaultDir` on
+  this host and `readRoots` from `vega-hosts.json`. Any path segment that
+  names a key store or secret file (`.ssh`, `.gnupg`, `.aws`, `gcloud`,
+  `Secrets`, `.env*`, `*.env`, `.envrc`, `*.pem`, `id_rsa`, `secrets.*`,
+  `voice-keys.json`, `vega-hosts.json`, OpenChamber's key files and its own
+  `settings.json`, and the like) is refused, and such entries are left out of
+  listings and search results. The roots and the path are checked with their
+  symlinks resolved: by this host, or by a remote host's `/api/fs/realpath`;
+  a remote server without that route is refused, and the resolved path is the
+  one read. A Windows host's roots take `\` or `/` after the root name. A read is at most 6 KB and 40
+  lines, the line a byte window cut is dropped, binary files are refused and
+  secrets in the text are masked before Gemini sees it. Listings stop at 60
+  entries, searches at 30 files, and every list answer carries `count` and
+  `truncated`, so the number is never the model's own count.
+  `service_status` runs only on this host (`launchctl list` on macOS,
+  `systemctl show`/`is-active`/`status` on Linux, system then user, `sc.exe
+  query` on Windows); a name that matches nothing answers `known`, the host's
+  service names, for one retry. Every result
+  goes to the conversation log as `tool_result`, masked. File contents go to
+  Gemini; that is the user's choice for the free tier.
+- `explain_file` is for a read that needs judgement ("bu log ne diyor"). It
+  answers at once and silently like `delegate`; the narrator says a start
+  line, the broker reads the file with `read_file` (tail by default) and asks
+  the reader, a separate long-lived `anthropic/haiku` session without tools
+  (`Vega Okuyucu`, replaced after 10 turns), and injects its answer.
+- `$DATA/vega/auto-approvals.jsonl` (0600, rotated at 5 MB, one old file) logs
+  `grant`, `revoke`, `expired`, `auto_approved` and `irreversible_blocked`
+  with the command or path, secrets masked, never file contents.
+- Sessions Vega opens, the manager's included, are created without a prompt,
+  switched to an asking permission mode (Claude `manual`, never `dontAsk`) and
+  read back before the first prompt is sent. A failed switch sends nothing.
+  The same patch marks them `lean`: Claude starts with `--strict-mcp-config`,
+  `--setting-sources project`, `--disable-slash-commands` and
+  `ENABLE_CLAUDEAI_MCP_SERVERS=false`, so only OpenChamber's tool server and
+  the project's own settings load. The user's hooks, skills, plugins, MCP
+  servers and permission rules do not apply to these sessions. A manager,
+  brain or reader session stored from before lean sessions is replaced once.
+- The manager's summary is cut to 400 characters at the last sentence end in
+  its second half, otherwise at the last word with `…`.
+- The manager runs without tools. The broker refuses any permission request
+  from the manager session, gives it companion memory as text, and writes
+  memory itself through `beyin.py note-edit` with fixed arguments and no shell.
+- Job output reaches the manager inside a `<<<VERI … VERI>>>` block marked as
+  data. Its decisions are validated before anything runs: known host, a
+  directory inside that host's configured projects, sends only to followed jobs.
+- Jobs are written to `$DATA/vega/jobs.json` on every change. After a restart
+  or a host stream reconnect the broker reads each running job's status again;
+  missed events are not replayed.
+- Gemini is connected only while a conversation is live. After
+  `vegaSilenceTimeoutSec` without speech it closes, keeps the resumption
+  handle and asks the manager to write the conversation to memory.
+- The Gemini key never leaves the server and never appears in a message:
+  `gemini-live.js` strips it from every error and close reason.
+- In enterprise mode voice stays off; typed requests still work.
+- `vegaGeminiEndpoint` decides where the live socket goes. `vertex`, the
+  default, dials `wss://{vegaVertexRegion}-aiplatform.googleapis.com/...`,
+  names the model `projects/{vegaVertexProject}/locations/{region}/publishers/google/models/{model}`
+  and sends no `thinkingConfig`. `aistudio` dials `generativelanguage` with
+  `models/{model}` and `thinkingLevel: MINIMAL`. Both put the key in `?key=`.
+  `vegaVertexProject` has no default: while it is empty on `vertex`, Gemini is
+  not dialed and the state's `reason` says so (`auto` talks on the fallback).
+  The key is the stored `gemini` voice key, else `GEMINI_VERTEX_API_KEY` on
+  Vertex or `GEMINI_API_KEY` on AI Studio.
+- The live voice is `vegaVoice` (default `Sulafat`). A TTS catalog name
+  (`xx-xx-name`, such as `en-us-enya`) goes out as `Sulafat`, because live
+  models close setup on those names. Setup carries no `languageCode`: the
+  model follows the user's language and the system text makes Turkish the
+  default.
+- `vegaEndOfSpeechMs` (300, 500 or 700, default 500) goes out as
+  `realtimeInputConfig.automaticActivityDetection` with
+  `END_SENSITIVITY_HIGH` on both endpoints.
+- The `delegate` tool response carries `scheduling: 'SILENT'`: the narrator
+  and the manager speak for a delegated job, and a model reply of its own
+  would be cut off by their next line. Other tool responses are spoken.
+- The narrator skips its generic "still working" filler while the manager is
+  still deciding and once the manager spoke a line for the job; observed
+  progress (logs, files) is still narrated.
+- `vegaVoiceEngine` picks the engine: `gemini` never uses the fallback
+  (failures end in text mode as before), `fallback` never connects to
+  Gemini, `auto` starts on Gemini when there is a key and moves to the
+  fallback on no key, a rate limit (429, `RESOURCE_EXHAUSTED`, quota), a
+  credit or permission error, a setup rejection (close 1007 or 1008: unknown
+  model or voice, unsupported field, key refused), a failed connect, or
+  reconnects running out. A 1007 or 1008 close never triggers a reconnect.
+  The move keeps the conversation: buffered microphone audio, queued lines
+  and the words of a user turn Gemini never answered go to the fallback.
+- The user hears `FALLBACK_SWITCH_LINE` once per broker, before anything
+  else the fallback says. Going back to Gemini is silent: after a rate limit
+  no sooner than 10 minutes later, otherwise on the next wake.
+- Both engines go through the same broker paths: `injectText`, the honesty
+  log, tool calls, approvals and sleep. A voice approval on the fallback
+  needs a heard user turn the same way, because the fallback reports what
+  Whisper heard as `inputTranscript`.
+- With a brain (`brain.js`, G23) the local voice no longer decides tools.
+  Each heard sentence goes to a Claude brain session as a prompt; the reply
+  is read from `session.messages`, sanitised and spoken with Gemini TTS, and
+  an `<ekran>` block goes to the screen only. A cached acknowledgement
+  covers the wait: said when speech of 600 ms or more ends, otherwise when
+  the words are heard. Queued lines wait until the words of a finished
+  utterance are heard, so none of them takes the user's turn; an utterance
+  with no words gets `NOT_HEARD_LINE` if it was acknowledged. A clear yes or
+  no (`SPOKEN_DECISIONS`) to a permission read aloud is answered through the
+  `approve_pending` rules (heard turn, never a critical one); every other
+  sentence goes to the brain. A `session.send` from the brain is redirected
+  to the main session of its target (`main-session.js`), except for the
+  brain's own sub-sessions. Sleep closes the brain; a reply read after it is
+  dropped. The older fallback brain below is removed in G23c.
+- The fallback runs `say` with an argument list and the text on stdin, never
+  through a shell. Speech never leaves the machine; only the transcribed
+  turn goes to the brain session, and the last 10 lines go with it when the
+  session is new.
+- The brain session is local, runs without tools in an asking permission mode,
+  and the broker refuses every permission request it raises, as for the
+  manager. It is warmed with one empty turn on the first wake of a server
+  process, survives sleep, and is replaced after 20 turns. Its id lives in
+  `brain.json`.
+- The fallback answers in the user's language and speaks Turkish by default.
+  A line with no word that names a language is Turkish and gets
+  `vegaFallbackVoice`; an English line gets an installed English `say`
+  voice (Samantha, then Daniel, then the first of the locale), or the
+  dictation catalog's English model where there is no `say`.
+
+## Decisions
+
+### Why the grounding check is rules and not a model
+
+It runs on the first audio chunk of every answer, so it must take
+microseconds and never call out. The rules were tuned on seven labelled sets
+written by separate workers (`grounding-corpus.json`, 760 sentences); each new
+set was measured before any rule changed for it. Since a wrong cut-off costs a
+general answer and a 15–40 s detour, only `strong` interrupts; the last unseen
+set called 4% of small talk strong before its own fixes, and missed 2% of
+system questions at either level.
+
+### Why the local host is reached over loopback HTTP and not in-process
+
+Opening a restricted session needs the engine's `PATCH /api/session/:id`, and
+answers go through the engine's form and permission routes. Calling the local
+server like a remote one, with the internal credential, gives one code path
+that the tests exercise over real HTTP, at the cost of a loopback round trip.
+
+### Why the manager answers through `session.send` with `wait` and not by polling
+
+The control service already waits for idle and returns the last assistant
+message. Reusing it keeps one definition of "the turn finished"; the broker adds
+only its own 90 s timeout.
+
+### Why Vega's sessions sit under one "Vega" session per project
+
+Vega's sessions should stay out of the normal list. The sidebar nests a session
+under its `parentID`, collapsed, and shows the children's waiting requests on the
+collapsed parent, so a running job stays visible. It nests only inside one
+project, though, so one group per host would leave jobs in other projects at the
+top level; each project gets its own "Vega" session. Sessions are created over
+`POST /api/session` rather than the `session.create` control action, because
+only the route takes a parent, and a parent given at creation reaches open
+windows in the `session.created` event; a later `PATCH` shows only after the
+list reloads, so it is used only to move older sessions. Session folders were
+the other option, but a folder is scoped by a normalized project root the server
+does not hand out, and Vega's own sessions live outside any project. A host that
+cannot make the group still runs the session, at the top level. `list_sessions`
+returns these sessions as `vega_jobs`, apart from the others, and hides the
+group sessions themselves.
+
+### Why switching accounts moves only Vega's sessions
+
+Changing the host's default account would move every session on the machine,
+the user's included. Only Vega's sessions move: the manager, brain,
+reader and Vega's jobs are bound to the chosen account, and the sessions Vega
+opens afterwards start on it. A session still answering cannot change account,
+so it finishes on the old one and Vega says how many stayed behind. The switch
+is a conversation write: it waits for the grant or a card.
+
+### Why a failed turn is read from the session's outcome record
+
+`session.send` with `wait` returns the newest assistant message that has text.
+A turn that fails on quota leaves an empty message, so the call handed back the
+previous answer (an old decision) or nothing ("did not understand"). The
+newest `idle` record of `GET /api/session/:id/message` carries the outcome and
+the provider's error (`You've hit your 5-hour limit · resets 12am`), so the
+manager, the brain and the reader read it after every turn and throw that error
+instead. A record that cannot be read keeps the answer, so a missing route only
+loses the detail.
+
+### Why the narrator is deterministic and not a model
+
+A model writing progress lines adds latency and invents causes. Fixed phrase
+pools tied to real events can be tested for honesty (`BANNED_PATTERNS`) and for
+repetition. There is no "found it" cluster: v1 cannot tell whether the job found
+what was asked, so it never claims to.
+
+### Why injection uses `clientContent` with a `realtimeInput.text` fallback
+
+Gemini Live has no "say this" primitive. A quoted line in a complete user turn is
+the documented way to make it speak; `VEGA_INJECT_MODE=realtimeText` switches
+to `realtimeInput.text` in case the live model handles that better. Both are
+covered against the fake server; which one the real model follows is still
+unmeasured because the API account has no credit.
+
+### Why Vertex AI is the default endpoint and not AI Studio
+
+A key from a Google Cloud project without billing gets `403 SERVICE_DISABLED`
+on AI Studio and works on Vertex AI for free, while the AI Studio key needs
+prepaid credit. Vertex is the endpoint that answers for a user with no credit;
+AI Studio stays one setting away and keeps its old setup unchanged.
+
+### Why setup on Vertex leaves out `thinkingConfig` and keeps everything else
+
+Measured against Vertex `gemini-3.8-live` on 2026-12-20: `thinkingConfig`
+closes setup with 1007 "not allowlisted to customize the thinking level".
+Tools with `behavior: NON_BLOCKING`, both transcriptions, `sessionResumption`
+(handles arrive as on AI Studio) and `contextWindowCompression` are accepted,
+and tool calls have the AI Studio shape. `goAway` has not been seen on Vertex
+yet; the client treats it the same on both. Vertex also sends
+`generationComplete` before `turnComplete`, which the client ignores.
+
+### Why end of speech waits 500 ms and not the model default
+
+Measured on Vertex with spoken Turkish on 2026-12-20: the default answered
+1.8-2.1 s after the user stopped. High sensitivity with 300, 500 and 700 ms
+answered in 1.0-1.6 s, the three within noise of each other, and none ended a
+turn inside the 0.46-0.64 s pauses of a sentence. 500 ms was the fastest
+measured and leaves more room for a thinking pause than 300.
+
+### Why the fallback copies the Gemini session's events and not a second broker path
+
+`createFallbackVoiceSession` emits `inputTranscript`, `outputTranscript`,
+`audio`, `turnComplete`, `interrupted` and `toolCall` like `gemini-live.js`.
+The broker swaps the session and keeps one implementation of the narrator
+queue, approvals, honesty and sleep. A separate path would have to repeat
+every one of those rules and drift from them.
+
+### Why the fallback finds the end of speech itself and not with the dictation stream manager
+
+The stream manager cuts long dictations inside pauses after 15 s; a spoken turn
+needs its end after about 600 ms of silence. The fallback scores each 100 ms
+microphone frame by peak, keeps 300 ms of pre-roll, and sends the whole
+utterance to Whisper as one segment, which is how the local sessions decode
+best.
+
+### Why the fallback decides with its own haiku session and not the manager
+
+A turn is "short answer or which tool", the same decision Gemini makes. The
+manager is a long-lived Opus session: seconds and quota per turn, and its
+history would fill with small talk. `delegate` still goes to the manager.
+
+### Why the brain is a persistent session and not `claude -p` per turn
+
+`generateSmallModelText` starts the CLI for every call. Measured on the
+isolated server, a one-shot turn took a median of 2633 ms and a warm session
+turn 1088 ms. A warm session still spikes to 6 to 9 seconds about once in
+seven turns, which the 15 second timeout covers.
+
+### Why Whisper keeps its default tail padding
+
+`tailPaddings` 600 made turbo about 0.7 s faster on short clips, but it heard
+"Evet onaylıyorum" as "Emet onaylıyorum", and a voice approval depends on that
+word. The setting is shared with dictation, so it stays at the default.
+
+### Why plain reads go to Gemini and not to an agent
+
+Measured on 2026-12-20 with the real Vertex model (15 runs a path): a read
+tool Gemini calls itself answered in a median of 1.3 s; a warm haiku session
+with read tools 3.3 s; Opus directly 6 s; manager, new agent and summary 15 to
+40 s, with the agent wandering a folder for a plain `ls`. A model counting a
+list got it wrong two times in fifteen, so the tools return `count`.
+
+### Why Vega's own jobs skip the write gate
+
+A job Vega opens runs in a mode that asks before every tool, and each of those
+requests already passes the permission gate. Another session may run in a mode
+that asks nothing, so a message or an answer sent there acts at once: those
+writes wait for the grant or a card. The user can switch a job's session to
+such a mode on the screen, so a follow-up message checks the mode again and is
+refused once it no longer asks; a spoken answer to a job's question needs the
+user to have spoken this turn, as a spoken approval does.
+
+### Why voice changes only appearance, notification and voice settings
+
+Other keys run a program (`terminalShell`, `opencodeBinary`), steer every
+session (`responseStyleCustomInstructions`), loosen a guard
+(`showDeletionDialog`, approval patterns) or hold a credential. Changing them
+by voice would lower the gate the voice is held behind, and the server cannot
+check Face ID, so even a card rests on the client. An allowlist keeps a key
+added later out of reach until someone decides it is safe.
+
+### Why Vega's Claude sessions are lean
+
+With the user's default setup a tool turn loaded 170k to 1.7M tokens of
+settings, skills, hooks and claude.ai connectors: one `ls` took 41 s and
+$1.74. Lean, the same turn took 2.2 s. Project settings stay, because a job's
+agent works in the project and needs its rules.
+
+### Why the companion vault has no default path and not the author's vault
+
+The design assumed one person's Obsidian vault as the default. That path is
+personal and would make every other install read or write a folder it does not
+own, so `vegaVaultDir` defaults to empty. Empty means the manager starts
+without memory and nothing is written. Memory is read once the setting names a
+folder with `🔮 850-Companion/`, and written only when that folder also holds
+`beyin.py`. Tests point it at a temporary folder and never at a real vault.

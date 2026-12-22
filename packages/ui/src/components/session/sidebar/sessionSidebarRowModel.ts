@@ -64,14 +64,14 @@ export type SessionSidebarWorkEntry =
  * OpenChamber host above its zones and projects) is a row kind of its own, so
  * zones stay keyed the same under it.
  */
-export type SessionSidebarActivityKey = 'attention' | 'running' | 'pinned' | 'work' | 'chats' | 'scheduled' | 'timeline';
+export type SessionSidebarActivityKey = 'attention' | 'running' | 'pinned' | 'work' | 'chats' | 'vega' | 'scheduled' | 'timeline';
 
 /**
  * Activity sections; the display menu's Collapse all / Expand all drive them
  * with the projects. "Needs you" is left out: it lists what is waiting on the
  * user, so tidying the list must not hide it.
  */
-export const SIDEBAR_ACTIVITY_KEYS: readonly SessionSidebarActivityKey[] = ['chats', 'pinned', 'work', 'scheduled', 'timeline'];
+export const SIDEBAR_ACTIVITY_KEYS: readonly SessionSidebarActivityKey[] = ['chats', 'vega', 'pinned', 'work', 'scheduled', 'timeline'];
 
 /**
  * What the header's status filter shows: everything, only the "Needs you"
@@ -213,6 +213,8 @@ export type SessionSidebarRowModelArgs = {
   sections: readonly ProjectSection[];
   authoritativeSections: readonly ProjectSection[];
   chatGroup: SessionGroup | null;
+  /** Vega's own sessions (manager, fallback brain, reader), kept apart from the projects. */
+  vegaGroup?: SessionGroup | null;
   /** Pinned sessions, already ordered and search-filtered; they stay under their project too. */
   pinnedItems?: readonly SessionSidebarActivityItem[];
   /** Pinned worktree works, listed after the pinned sessions, the latest pin first; they leave their project. */
@@ -595,6 +597,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   const authoritativeRoots = [
     ...args.authoritativeSections.flatMap((section) => section.groups.flatMap((group) => group.sessions)),
     ...(args.chatGroup?.sessions ?? []),
+    ...(args.vegaGroup?.sessions ?? []),
   ];
   const authorityStack = [...authoritativeRoots];
   while (authorityStack.length > 0) {
@@ -1453,6 +1456,14 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     !search || entry.kind === 'session' || (entry.kind === 'group' && groupSearchMatches(entry.group) > 0)
   );
 
+  // Vega's own sessions sit in a block of their own, apart from the projects and the hosts.
+  const appendVegaZone = (): void => {
+    const group = args.vegaGroup;
+    if (!group || (search && groupSearchMatches(group) === 0)) return;
+    if (appendActivityHeader('vega')) return;
+    appendGroup(group, 'activity:vega', null, true, { initial: CHATS_INITIAL_LIMIT, renderContext: 'tree-chat' });
+  };
+
   if (hosts) {
     // Every session is listed once: a pinned one in the Pinned zone, which
     // mixes the hosts in the user's order, the rest under their host, where
@@ -1476,6 +1487,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     if (worktreeWorks.length > 0 && !appendActivityHeader('work')) {
       appendWorkEntries(worktreeWorks, 'activity:work');
     }
+    appendVegaZone();
     appendHostLists(hosts);
     appendScheduledZone(groupScheduled ? selectRemoteScheduled(hosts.monitored).filter(matchesQuery) : []);
     if (rows.length === 0) push({ kind: 'empty', key: 'sidebar:search-empty', estimateSize: 72, emptyKind: 'search' });
@@ -1510,6 +1522,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       }
     }
   }
+  appendVegaZone();
 
   // Pinned and then In work sit under Chats and above the projects. A tree
   // is listed for its matching subsession too; the ancestors around it are

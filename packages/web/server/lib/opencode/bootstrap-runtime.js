@@ -8,6 +8,8 @@ export const createBootstrapRuntime = (dependencies) => {
     registerCommonRequestMiddleware,
     registerAuthAndAccessRoutes,
     registerTtsRoutes,
+    registerVegaHistoryRoutes = () => {},
+    registerVegaConfigRoutes = () => {},
     registerNotificationRoutes,
     registerOpenChamberRoutes,
     registerAgentToolRoutes = () => {},
@@ -64,6 +66,8 @@ export const createBootstrapRuntime = (dependencies) => {
       limitFailoverRuntime,
       pluginNotificationEmitter,
       skipBodyParsing,
+      dataDir,
+      getVegaRuntime,
     } = options;
 
     registerHttpResponseDiagnostics(app);
@@ -123,7 +127,10 @@ export const createBootstrapRuntime = (dependencies) => {
 
     notificationEmitRoutes.registerApiRoute();
 
-    registerTtsRoutes(app, { sayTTSCapability });
+    registerTtsRoutes(app, { sayTTSCapability, tunnelAuthController, uiAuthController });
+
+    registerVegaHistoryRoutes(app, { tunnelAuthController, getVegaRuntime });
+    registerVegaConfigRoutes(app, { express, dataDir, readSettingsFromDiskMigrated, tunnelAuthController, uiAuthController, getVegaRuntime });
 
     registerNotificationRoutes(app, {
       uiAuthController,

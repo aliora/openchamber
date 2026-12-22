@@ -16,7 +16,7 @@ import { toast } from '@/components/ui';
 import { dictationClient, type DictationStartOptions } from '@/lib/dictation/dictation-client';
 import { DictationStreamSender } from '@/lib/dictation/dictation-stream-sender';
 import { resolveSttLocalModel } from '@/lib/dictation/stt-preferences';
-import { useDictationAudioSource, type DictationLevelListener } from '@/lib/dictation/use-dictation-audio-source';
+import { int16ToBase64, useDictationAudioSource, type DictationLevelListener } from '@/lib/dictation/use-dictation-audio-source';
 import { useI18n, useI18nStore } from '@/lib/i18n';
 import { useConfigStore } from '@/stores/useConfigStore';
 
@@ -194,8 +194,8 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
     }, [reportError]);
 
     const audio = useDictationAudioSource({
-        onPcmSegment: (audioData) => {
-            senderRef.current?.enqueueSegment(audioData);
+        onPcmSegment: (pcm) => {
+            senderRef.current?.enqueueSegment(int16ToBase64(pcm));
         },
         onError: (err) => {
             onErrorRef.current?.(err);

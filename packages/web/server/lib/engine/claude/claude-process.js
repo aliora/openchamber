@@ -7,6 +7,7 @@ import { toolServerEnvironment } from '../tool-server.js';
 import { appendAttachmentPaths } from '../attachment-delivery.js';
 import { writeClaudeMcpConfig } from './mcp-config.js';
 import { spawnClaudeProcess, terminateClaudeProcess } from './platform.js';
+import { claudeModelEnvironment, toClaudeCliModel } from './model-catalog.js';
 
 const MAX_INLINE_IMAGE_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4);
 
@@ -127,14 +128,23 @@ export const buildClaudeCliArgs = (options = {}) => {
   // every tool that is not allowed, `auto` leaves each call to the
   // classifier, and `manual` asks for every browser click. A deny rule in the
   // user's own settings still wins over this allow.
-  if (options.toolServer && options.mcpConfigPath) {
+  if (options.toolServer && options.mcpConfigPath && !options.lean) {
     args.push('--mcp-config', options.mcpConfigPath);
     args.push('--allowedTools', `mcp__${options.toolServer.name}__*`);
     if (options.toolInstructions) args.push('--append-system-prompt', options.toolInstructions);
   }
 
+  // A lean session keeps the built-in tools, which still ask under its
+  // permission mode, but no MCP server and no settings source (user or
+  // project) that could allow a tool or run a hook. A tool-less one answers
+  // in text only.
+  if (options.lean) {
+    if (options.noTools) args.push('--tools', '');
+    args.push('--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands');
+  }
+
   if (options.model) {
-    args.push('--model', options.model);
+    args.push('--model', toClaudeCliModel(options.model));
   }
 
   if (options.effort) {
@@ -165,6 +175,8 @@ export class ClaudeProcess extends EventEmitter {
     // `{ name, url, token }` from the engine runtime, or null for no tools.
     this.toolServer = options.toolServer ?? null;
     this.toolInstructions = options.toolInstructions ?? null;
+    this.lean = Boolean(options.lean);
+    this.noTools = Boolean(options.noTools);
     this.mcpConfigDirectory = options.mcpConfigDirectory;
     this.spawn = options.spawn ?? spawnClaudeProcess;
     this.controlRequestTimeoutMs = options.controlRequestTimeoutMs ?? CONTROL_REQUEST_TIMEOUT_MS;
@@ -203,12 +215,15 @@ export class ClaudeProcess extends EventEmitter {
       toolServer: this.toolServer,
       toolInstructions: this.toolInstructions,
       mcpConfigPath: this.mcpConfig?.path,
+      lean: this.lean,
+      noTools: this.noTools,
     });
 
+    const env = this.lean ? { ...this.env, ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } : this.env;
     try {
       this.child = this.spawn(args, {
         cwd: this.cwd,
-        env: this.toolServer ? toolServerEnvironment(this.toolServer.url, this.env) : this.env,
+        env: claudeModelEnvironment(this.model, this.toolServer ? toolServerEnvironment(this.toolServer.url, env) : env),
       });
     } catch (error) {
       this.removeMcpConfig();

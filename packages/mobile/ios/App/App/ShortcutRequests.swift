@@ -17,6 +17,14 @@ enum ShortcutRequestInbox {
         var request: [String: Any] = [:]
         if let projectId, !projectId.isEmpty { request["projectId"] = projectId }
         if let text, !text.isEmpty { request["text"] = text }
+        publish(request)
+    }
+
+    static func deliverVegaCall() {
+        publish(["action": "vegaCall"])
+    }
+
+    private static func publish(_ request: [String: Any]) {
         pending = request
         NotificationCenter.default.post(name: pendingNotification, object: nil)
     }

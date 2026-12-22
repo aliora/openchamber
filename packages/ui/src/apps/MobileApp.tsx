@@ -71,6 +71,7 @@ import { UsageStatsView } from '@/components/views/usage/UsageStatsView';
 import { ArchiveSessionsView } from '@/components/views/ArchiveView';
 import { MobileSourceBoard } from '@/components/sourceBoard/SourceBoardView';
 import { OverviewPage } from '@/components/overview/OverviewView';
+import { VegaView } from '@/components/vega/VegaView';
 import { ScheduledTasksView, type ScheduledTasksLeaveReason } from '@/components/session/ScheduledTasksDialog';
 import { MobileWorkspaceDrawer } from './MobileWorkspaceDrawer';
 import { shownMobileWorkspaceTabs, type MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
@@ -136,7 +137,7 @@ const NATIVE_RESUME_SYNC_EVENT_THROTTLE_MS = 1_000;
     footer. Exactly one can be open at a time — opening another replaces it,
     closing returns to the chat. The sessions drawer and the workspace drawer
     (Status / Changes / Files / Terminal / Notes) are separate layers. */
-type MobileSurface = 'archive' | 'board' | 'overview' | 'instances' | 'scheduled' | 'settings' | 'usage';
+type MobileSurface = 'archive' | 'board' | 'overview' | 'instances' | 'scheduled' | 'settings' | 'vega' | 'usage';
 
 const loadCommandPalette = () => import('@/components/ui/CommandPalette').then((m) => m.CommandPalette);
 
@@ -165,6 +166,8 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
     if (runOverviewOpen) setSessionsSheetOpen(false);
   }, [runOverviewOpen]);
   const [activeSurface, setActiveSurface] = React.useState<MobileSurface | null>(null);
+  const [vegaCallRequested, setVegaCallRequested] = React.useState(false);
+  const clearVegaCallRequest = React.useCallback(() => setVegaCallRequested(false), []);
   // Phone right drawer with the workspace tabs; the tab persists across
   // open/close so the right-edge swipe reopens where the user left off.
   const [workspaceOpen, setWorkspaceOpen] = React.useState(false);
@@ -395,6 +398,11 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
         if (section) setSettingsPage(section as Parameters<typeof setSettingsPage>[0]);
         openSettingsSurface(section ? 'page-content' : 'nav');
       },
+      openVegaCall: () => {
+        if (!useUIStore.getState().vegaEnabled) return;
+        openSurface('vega');
+        setVegaCallRequested(true);
+      },
     }),
     [isTabletLayout, openChangesSurface, openFilesSurface, openSettingsSurface, openSurface, setSettingsPage],
   );
@@ -479,6 +487,7 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
       onOpenScheduled: () => openSurface('scheduled'),
       onOpenArchive: () => openSurface('archive'),
       onOpenOverview: overviewAvailable ? () => openSurface('overview') : undefined,
+      onOpenVega: () => openSurface('vega'),
     }),
     [openSettingsSurface, openSurface, overviewAvailable, showCapacitorOnlyFeatures],
   );
@@ -784,6 +793,21 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
           >
             <ErrorBoundary>
               <OverviewPage layout="mobile" onLeave={leaveOverview} />
+            </ErrorBoundary>
+          </MobileFullscreenSurface>
+        ) : null}
+
+        {activeSurface === 'vega' ? (
+          <MobileFullscreenSurface
+            open
+            variant={surfaceVariant}
+            dialogAlign="app"
+            onClose={closeSurface}
+            ariaLabel="Vega"
+            headerless
+          >
+            <ErrorBoundary>
+              <VegaView onClose={closeSurface} onLeave={leaveOverview} callRequested={vegaCallRequested} onCallRequestHandled={clearVegaCallRequest} />
             </ErrorBoundary>
           </MobileFullscreenSurface>
         ) : null}

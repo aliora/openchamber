@@ -112,6 +112,16 @@ let pushSealKey: String = {
 class BridgeViewController: CAPBridgeViewController {
     private var keyboardObservers: [NSObjectProtocol] = []
 
+    override func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
+        let configuration = super.webViewConfiguration(for: instanceConfiguration)
+        // The native Vega call relies on the page while it covers it: renewing the broker endpoint and, in
+        // relay mode, carrying the audio through the sealed tunnel.
+        if #available(iOS 17.0, *) {
+            configuration.preferences.inactiveSchedulingPolicy = .none
+        }
+        return configuration
+    }
+
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
         // GCKeyboard is the only authoritative answer to "is a hardware keyboard
@@ -135,6 +145,8 @@ class BridgeViewController: CAPBridgeViewController {
         observeHardwareKeyboard()
         // App-local plugin: iOS Shortcuts / Siri new-session requests (ShortcutRequests.swift).
         bridge?.registerPluginInstance(ShortcutRequestsPlugin())
+        bridge?.registerPluginInstance(VegaPlugin())
+        bridge?.registerPluginInstance(VegaNativePlugin())
     }
 
     override func viewDidAppear(_ animated: Bool) {

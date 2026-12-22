@@ -203,6 +203,27 @@ export class LocalSessionStore {
     return stored;
   }
 
+  /**
+   * Gives stored prompts a new creation time, their context included, and
+   * moves them behind the messages stored so far. `stamps` maps a message id
+   * to its time, in transcript order.
+   */
+  async restampPrompts(sessionId, stamps) {
+    this.refresh();
+    const messages = this.data.messages?.[sessionId] ?? [];
+    const byId = new Map(messages.map((message) => [message.id, message]));
+    const moved = [...stamps].flatMap(([id, createdAt]) => {
+      const message = byId.get(id);
+      if (!message) return [];
+      if (!message.context) return [{ ...message, createdAt }];
+      return [{ ...message, createdAt, context: message.context.map((item) => ({ ...item, createdAt })) }];
+    });
+    if (moved.length === 0) return;
+
+    this.data.messages[sessionId] = [...messages.filter((message) => !stamps.has(message.id)), ...moved];
+    this.saveSync();
+  }
+
   async appendPart(sessionId, messageId, part) {
     this.refresh();
     const messages = this.data.messages?.[sessionId];

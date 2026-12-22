@@ -6,11 +6,11 @@ import { z } from 'zod';
 /**
  * API keys for voice services the user typed in Settings: OpenAI read-aloud,
  * a custom OpenAI-compatible speech server, a custom transcription server,
- * and ElevenLabs transcription. They live here, mode 0600, like every other credential the server
+ * ElevenLabs transcription, and Gemini Live for Vega. They live here, mode 0600, like every other credential the server
  * keeps; browsers hold only whether each one is set. Routes fill a request's
  * key from here, so a key never travels with a request from the UI.
  */
-const VOICE_KEY_KINDS = ['openai', 'openaiCompatible', 'stt', 'elevenlabs'];
+const VOICE_KEY_KINDS = ['openai', 'openaiCompatible', 'stt', 'elevenlabs', 'gemini'];
 
 const storedKey = z.string().trim().min(1).max(1024);
 const storedKeysSchema = z.object({
@@ -18,15 +18,22 @@ const storedKeysSchema = z.object({
   openaiCompatible: storedKey.optional().catch(undefined),
   stt: storedKey.optional().catch(undefined),
   elevenlabs: storedKey.optional().catch(undefined),
+  gemini: storedKey.optional().catch(undefined),
 });
-// A string sets the key, null or '' removes it, an absent kind stays as is.
-const patchValue = z.union([z.literal(''), z.null(), storedKey]);
-const patchSchema = z.object({
-  openai: patchValue.optional(),
-  openaiCompatible: patchValue.optional(),
-  stt: patchValue.optional(),
-  elevenlabs: patchValue.optional(),
-}).strict();
+const PATCH_KINDS = ['openai', 'openaiCompatible', 'stt', 'elevenlabs'];
+// A string sets the key, a kind named in `clear` removes it, an absent kind stays as is. An empty value is refused:
+// it once removed a key nobody meant to remove.
+// Vega's Gemini key is changed only through `PUT /api/vega/config`, which refuses Vega's own requests.
+const patchSchema = z
+  .object({
+    openai: storedKey.optional(),
+    openaiCompatible: storedKey.optional(),
+    stt: storedKey.optional(),
+    elevenlabs: storedKey.optional(),
+    clear: z.array(z.enum(PATCH_KINDS)).optional(),
+  })
+  .strict()
+  .refine(({ clear = [], ...set }) => clear.every((kind) => set[kind] === undefined), 'a key cannot be set and cleared at once');
 
 const resolveDataDir = () => (process.env.OPENCHAMBER_DATA_DIR
   ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
@@ -61,16 +68,9 @@ export const describeVoiceKeys = () => {
   return Object.fromEntries(VOICE_KEY_KINDS.map((kind) => [kind, Boolean(keys[kind])]));
 };
 
-/**
- * Apply a patch from `/api/voice/keys` and answer the new state. Throws on a
- * malformed patch before anything is written.
- */
-export const updateVoiceKeys = (body) => {
-  const patch = patchSchema.parse(body);
+const writeStoredKeys = (patch) => {
   const next = { ...readStoredKeys() };
-  for (const kind of VOICE_KEY_KINDS) {
-    if (!(kind in patch)) continue;
-    const value = patch[kind];
+  for (const [kind, value] of Object.entries(patch)) {
     if (value) next[kind] = value;
     else delete next[kind];
   }
@@ -81,3 +81,25 @@ export const updateVoiceKeys = (body) => {
   fs.renameSync(temporaryPath, filePath);
   return describeVoiceKeys();
 };
+
+/** The kinds a patch sets and clears, for the log line each change leaves. */
+export const keyChanges = (set, clear) => [
+  ...set.map((kind) => ({ kind, action: 'set' })),
+  ...clear.map((kind) => ({ kind, action: 'clear' })),
+];
+
+/**
+ * Apply a patch from `/api/voice/keys`: answers the new state and what changed.
+ * Throws on a malformed patch before anything is written.
+ */
+export const updateVoiceKeys = (body) => {
+  const { clear = [], ...set } = patchSchema.parse(body);
+  const state = writeStoredKeys({ ...set, ...Object.fromEntries(clear.map((kind) => [kind, null])) });
+  return { state, changes: keyChanges(Object.keys(set), clear) };
+};
+
+/** Store Vega's Gemini key; an empty value throws. */
+export const writeGeminiKey = (value) => writeStoredKeys({ gemini: storedKey.parse(value) });
+
+/** Remove Vega's Gemini key. */
+export const clearGeminiKey = () => writeStoredKeys({ gemini: null });

@@ -265,6 +265,63 @@
     "sttVocabulary": {
       "scope": "profile"
     },
+    "vegaEnabled": {
+      "scope": "instance"
+    },
+    "vegaDefaultHostId": {
+      "scope": "instance"
+    },
+    "vegaVoice": {
+      "scope": "instance"
+    },
+    "vegaModel": {
+      "scope": "instance"
+    },
+    "vegaSilenceTimeoutSec": {
+      "scope": "instance"
+    },
+    "vegaCriticalPatterns": {
+      "scope": "instance"
+    },
+    "vegaVoiceApprovable": {
+      "scope": "instance"
+    },
+    "vegaVaultDir": {
+      "scope": "instance"
+    },
+    "vegaVoiceEngine": {
+      "scope": "instance"
+    },
+    "vegaBrainModel": {
+      "scope": "instance"
+    },
+    "vegaSttPrimary": {
+      "scope": "instance"
+    },
+    "vegaSttFallback": {
+      "scope": "instance"
+    },
+    "vegaSttHints": {
+      "scope": "instance"
+    },
+    "vegaFallbackVoice": {
+      "scope": "instance"
+    },
+    "vegaGeminiEndpoint": {
+      "scope": "instance"
+    },
+    "vegaVertexProject": {
+      "scope": "instance"
+    },
+    "vegaVertexRegion": {
+      "scope": "instance"
+    },
+    "vegaEndOfSpeechMs": {
+      "scope": "instance"
+    },
+    "limitFallback": {
+      "scope": "instance"
+    },
     "tunnelProvider": {
       "scope": "instance"
     },

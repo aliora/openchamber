@@ -7,7 +7,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { ClaudeProcess } from './claude-process.js';
 import { ClaudeInstaller } from './installer.js';
-import { CLAUDE_FALLBACK_CATALOG, readClaudeModels } from './model-catalog.js';
+import { CLAUDE_FALLBACK_CATALOG, claudeModelLimit, readClaudeModels } from './model-catalog.js';
 import { createModelCatalog, installedCliIdentity, modelCatalogMethods } from '../model-catalog.js';
 import { isString } from '../../shared/guards.js';
 import { describeActivity, toCardTool } from './tool-cards.js';
@@ -278,10 +278,10 @@ export const createClaudeEngine = ({
     fallback: CLAUDE_FALLBACK_CATALOG,
     store: modelStore,
   })),
-  // Claude Code 2.1.301 resolves the aliases to claude-sonnet-5-5,
-  // claude-opus-5-5 and claude-haiku-5-5, and its own model table gives each a
-  // native 1M context window and 128K output tokens.
-  limit: { context: 1_000_000, output: 128_000 },
+  // The standard window; the 5.x models on their long window have 1M
+  // (model-catalog.js), and answer with up to 128K output tokens.
+  limit: { context: 200_000, output: 128_000 },
+  modelLimit: claudeModelLimit,
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   defaultEffort: 'medium',
   permissionModes: ['manual', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions'],

@@ -1096,3 +1096,26 @@ html[data-glass-redraw-guard] body::before {
     display: none;
   }
 }
+
+/* Inline letters can not take a transform, so the slide uses relative offset. */
+.oc-vega-letter {
+  position: relative;
+  animation: oc-vega-letter-in 220ms ease-out both;
+}
+
+@keyframes oc-vega-letter-in {
+  from {
+    opacity: 0;
+    left: 0.25em;
+  }
+  to {
+    opacity: 1;
+    left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oc-vega-letter {
+    animation: none;
+  }
+}

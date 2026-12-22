@@ -103,13 +103,14 @@ const pickByMarkers = (text, markers) => {
 
 /**
  * @param {string} text
+ * @param {string} [fallback] Language of a Latin text with no letter or function word that names one.
  * @returns {{ language: string, script: string }} BCP-47 primary language subtag and the dominant script.
  */
-export function detectTextLanguage(text) {
+export function detectTextLanguage(text, fallback = 'en') {
   const source = typeof text === 'string' ? text : '';
   const counts = SCRIPT_RANGES.map(([script, pattern]) => [script, countMatches(source, pattern)]);
   const letters = counts.reduce((sum, [, count]) => sum + count, 0);
-  if (letters === 0) return { language: 'en', script: 'latin' };
+  if (letters === 0) return { language: fallback, script: 'latin' };
 
   // Kana settles Japanese even when Han dominates the character count.
   const kana = counts.find(([script]) => script === 'kana')?.[1] ?? 0;
@@ -143,7 +144,7 @@ export function detectTextLanguage(text) {
   if (marked && scores[marked] * 2 >= scores[bestOf(scores, marked)]) {
     return { language: marked, script };
   }
-  return { language: bestOf(scores, 'en'), script };
+  return { language: bestOf(scores, fallback), script };
 }
 
 /**

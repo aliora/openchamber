@@ -95,7 +95,9 @@ the session's own directory while taking display ownership (project id,
 labels) from the index.
 
 Web and desktop show "Needs you" when something waits, then managed Chats,
-Pinned and In work, then the projects or the list by time (see One view). A
+Vega (the sessions Vega runs in its own root, `vegaRoot` from `/api/fs/home`:
+its manager, fallback brain and reader, without the "Vega" session holding
+them; with several hosts the zone sits above the host headers), Pinned and In work, then the projects or the list by time (see One view). A
 window that runs several hosts (the desktop app's own page, the phone) shows
 one "Needs you" and one In work zone for every host instead, then a host
 header per host over its sessions, in the user's host order (see "Other

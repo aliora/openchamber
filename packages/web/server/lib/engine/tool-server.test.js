@@ -130,6 +130,17 @@ describe('engine runtime with a tool server', () => {
     expect(toolServer.grants.map((grant) => grant.revoked)).toEqual([1, 0]);
   });
 
+  it('grants no tool server to a lean session', async () => {
+    const id = await createSession();
+    await fetch(`${baseUrl}/api/session/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lean: true }) });
+    await post(`/api/session/${id}/prompt`, { text: 'hello' });
+    await settle();
+
+    expect(toolServer.grants).toEqual([]);
+    expect(fake.processes[0].options.toolServer).toBeUndefined();
+    expect(fake.processes[0].options.lean).toBe(true);
+  });
+
   it('runs the session without tools when the tool server cannot grant one', async () => {
     server.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -206,14 +217,15 @@ describe('engine runtime with a tool server', () => {
     // Every prompt tells the tool server, which ends a wait if one runs.
     expect(toolServer.grants[0].userMessages).toBe(before + 1);
     expect(events.filter((event) => event.type === 'session.execution.succeeded')).toHaveLength(1);
+    // The ended call stays above the second prompt and the answer goes below it.
     const answers = await storedAssistants(id);
-    expect(answers).toHaveLength(1);
-    expect(answers[0].content).toBe('Read your message.');
+    expect(answers.map((message) => message.content)).toEqual(['', 'Read your message.']);
+    expect(answers.map((message) => message.outcome)).toEqual(['continued', 'succeeded']);
 
     // The next prompt gets its own turn and its own answer.
     await post(`/api/session/${id}/prompt`, { text: 'three' });
     await settle();
-    expect((await storedAssistants(id)).map((message) => message.content)).toEqual(['Read your message.', 'echo: three']);
+    expect((await storedAssistants(id)).map((message) => message.content)).toEqual(['', 'Read your message.', 'echo: three']);
   });
 });
 

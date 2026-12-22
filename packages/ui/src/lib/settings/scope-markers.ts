@@ -17,6 +17,7 @@ const PAGE_SCOPES: Partial<Record<SettingsPageSlug, SettingsScope>> = {
   git: 'instance',
   integrations: 'instance',
   extensions: 'instance',
+  vega: 'instance',
   tunnel: 'instance',
   'isolated-spaces': 'instance',
 };

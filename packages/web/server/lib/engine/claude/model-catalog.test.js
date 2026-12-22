@@ -4,13 +4,14 @@ import os from 'node:os';
 import { PassThrough, Writable } from 'node:stream';
 import { createFakeEngine } from '../test/fake-engine.js';
 import { createClaudeEngine } from './adapter.js';
-import { CLAUDE_FALLBACK_CATALOG, CLAUDE_MODEL_LIST_ARGS, readClaudeModels } from './model-catalog.js';
+import { CLAUDE_FALLBACK_CATALOG, CLAUDE_MODEL_LIST_ARGS, claudeModelEnvironment, claudeModelLimit, readClaudeModels, toClaudeCliModel } from './model-catalog.js';
 
 const LISTED = [
   { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', supportedEffortLevels: ['low', 'medium'] },
   { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { value: 'claude-haiku-4-5-20251001', resolvedModel: 'claude-haiku-4-5-20251001', displayName: 'Haiku 4.5' },
+  { value: 'claude-opus-5', resolvedModel: 'claude-opus-5', displayName: 'Opus 5', overflow: true },
   { value: 42 },
 ];
 
@@ -75,12 +76,16 @@ describe('readClaudeModels', () => {
 
     expect(catalog).toEqual({
       models: [
+        { id: 'opus[200k]', name: 'Opus 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
         { id: 'opus', name: 'Opus 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+        { id: 'sonnet[200k]', name: 'Sonnet 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
         { id: 'sonnet', name: 'Sonnet 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
         { id: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', efforts: [] },
+        { id: 'claude-opus-5', name: 'Opus 5', efforts: [] },
+        { id: 'haiku[200k]', name: 'Claude Haiku', family: 'claude-haiku' },
         { id: 'haiku', name: 'Claude Haiku', family: 'claude-haiku' },
       ],
-      defaultModel: 'sonnet',
+      defaultModel: 'sonnet[200k]',
     });
   });
 
@@ -117,7 +122,26 @@ describe('the Claude adapter catalog', () => {
 
     expect(claude.modelCatalog()).toBe(CLAUDE_FALLBACK_CATALOG);
     await claude.startModelCatalog();
-    expect(claude.modelCatalog().models.map((model) => model.id)).toEqual(['opus', 'sonnet', 'claude-haiku-4-5-20251001', 'haiku']);
-    expect(claude.modelCatalog().defaultModel).toBe('sonnet');
+    expect(claude.modelCatalog().models.map((model) => model.id)).toEqual(['opus[200k]', 'opus', 'sonnet[200k]', 'sonnet', 'claude-haiku-4-5-20251001', 'claude-opus-5', 'haiku[200k]', 'haiku']);
+    expect(claude.modelCatalog().defaultModel).toBe('sonnet[200k]');
+  });
+
+  it('gives the 5.x models on the long window 1M and every other model 200K', () => {
+    expect(createClaudeEngine({ installer: createFakeEngine().installer }).limit.context).toBe(200_000);
+    expect(claudeModelLimit('opus')).toEqual({ context: 1_000_000 });
+    expect(claudeModelLimit('claude-opus-5')).toEqual({ context: 1_000_000 });
+    expect(claudeModelLimit('opus[200k]')).toBeUndefined();
+    expect(claudeModelLimit('claude-haiku-4-5-20251001')).toBeUndefined();
+  });
+});
+
+describe('standard-window model ids', () => {
+  it('run the listed model with 1M context turned off', () => {
+    expect(toClaudeCliModel('sonnet[200k]')).toBe('sonnet');
+    expect(toClaudeCliModel('sonnet')).toBe('sonnet');
+    expect(toClaudeCliModel(undefined)).toBeUndefined();
+    const env = { PATH: '/bin' };
+    expect(claudeModelEnvironment('opus[200k]', env)).toEqual({ PATH: '/bin', CLAUDE_CODE_DISABLE_1M_CONTEXT: '1' });
+    expect(claudeModelEnvironment('opus', env)).toBe(env);
   });
 });

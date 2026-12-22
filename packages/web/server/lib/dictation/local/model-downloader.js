@@ -30,8 +30,8 @@ async function hasRequiredFiles(modelDir, requiredFiles) {
   return results.every(Boolean);
 }
 
-async function downloadToFile(url, outputPath, onProgress) {
-  const res = await fetch(url);
+export async function downloadToFile(url, outputPath, onProgress, fetchImpl = fetch) {
+  const res = await fetchImpl(url);
   if (!res.ok) {
     throw new Error(`Failed to download ${url}: ${res.status} ${res.statusText}`);
   }
@@ -77,7 +77,7 @@ export function describeTarFailure(code, stderr) {
   return lastLine ? `tar exited with code ${code}: ${lastLine}` : `tar exited with code ${code}`;
 }
 
-async function extractTarArchive(archivePath, destDir) {
+export async function extractTarArchive(archivePath, destDir) {
   await mkdir(destDir, { recursive: true });
 
   await new Promise((resolve, reject) => {

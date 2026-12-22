@@ -1,0 +1,780 @@
+import AVKit
+import SwiftUI
+
+/// The full-screen Vega call, laid out like the web Vega page: the close button at the top right, the
+/// conversation, and at the bottom a small cube over the last activity rows and the call controls.
+/// A tint rising from the bottom is the only decoration; the approval card slides up over everything.
+struct VegaScreen: View {
+    @ObservedObject var model: VegaCallModel
+    @State private var confirmRevoke = false
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Color(.systemBackground).ignoresSafeArea()
+            LinearGradient(
+                stops: [.init(color: Color.accentColor.opacity(0.12), location: 0), .init(color: .clear, location: 0.5)],
+                startPoint: .bottom,
+                endPoint: .top
+            )
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+
+            VStack(spacing: 0) {
+                header
+                if let notice {
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 8)
+                }
+                VegaTranscriptList(model: model)
+                ForEach(questions) { item in
+                    VegaQuestionCard(item: item) { model.answer(item, text: $0) }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                }
+                TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
+                    let status = activityStatus(now: timeline.date)
+                    VStack(spacing: 4) {
+                        VegaStatusFade(value: status) {
+                            Image(systemName: status?.symbol ?? "circle")
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                                .opacity(status == nil ? 0 : 1)
+                        }
+                        .frame(height: 18)
+                        .accessibilityHidden(true)
+                        VegaAvatarView(state: model.avatarState, level: model.avatarLevel)
+                            .frame(width: 60, height: 60)
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.interrupt() }
+                        VegaStatusFade(value: status?.label ?? statusText) {
+                            Text(status?.label ?? statusText)
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+                .padding(.top, 8)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                VegaActivityRows(activities: model.activities)
+                    .padding(.top, 8)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                controls
+            }
+
+            if let approval = model.approval {
+                Color.black.opacity(0.25)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+                VegaApprovalSheet(approval: approval, onAuthenticate: model.authenticate, onDeny: model.deny)
+                    .id(approval.item.id)
+                    .transition(.move(edge: .bottom))
+            }
+
+            if let error = model.errorMessage {
+                Text(error)
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Capsule().fill(Color(.secondarySystemBackground)))
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 56)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: model.approval?.item.id)
+        .animation(.easeInOut(duration: 0.2), value: model.errorMessage)
+        .fullScreenCover(item: $model.media) { media in
+            VegaMediaView(media: media, url: model.mediaURL(media)) { model.media = nil }
+        }
+        .confirmationDialog("Otomatik onay kapatılsın mı?", isPresented: $confirmRevoke, titleVisibility: .visible) {
+            Button("Otomatik onayı kapat", role: .destructive) { model.revokeAutoApprove() }
+        } message: {
+            Text("Sonraki her izin yeniden Face ID ister.")
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Vega").font(.headline)
+                Text(model.hostLabel)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+            if model.autoApprove {
+                VegaAutoApproveBadge(until: model.autoApproveUntil) { confirmRevoke = true }
+            }
+            Button(action: model.end) {
+                Image(systemName: "xmark")
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(.primary)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Kapat"))
+        }
+        .padding(.leading, 20)
+        .padding(.trailing, 8)
+        .padding(.top, 4)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    /// Every open question, once each, under the conversation: a job that asks something may have started far up
+    /// the list, and a question there would go unseen by someone following the bottom.
+    private var questions: [VegaPendingItem] {
+        var items = model.jobs.compactMap(\.pending)
+        if let pending = model.pending, !items.contains(where: { $0.id == pending.id }) { items.append(pending) }
+        return items.filter { !$0.isPermission }
+    }
+
+    private var notice: String? {
+        if model.micDenied { return String(localized: "Mikrofon izni yok. Ayarlar'dan OpenChamber için mikrofonu aç.") }
+        if model.connection == .open && !model.voiceAvailable {
+            return model.reason.map { String(localized: "Ses kapalı: \($0)") } ?? String(localized: "Ses kapalı.")
+        }
+        return model.connection == .open ? model.reason : nil
+    }
+
+    private var statusText: String {
+        switch model.connection {
+        case .connecting: return String(localized: "Bağlanıyor…")
+        case .closed: return String(localized: "Yeniden bağlanıyor…")
+        case .open: break
+        }
+        switch model.avatarState {
+        case .asleep: return model.voiceState == .connecting ? String(localized: "Uyanıyor…") : String(localized: "Uyuyor")
+        case .listening: return model.micOn ? String(localized: "Dinliyor") : String(localized: "Mikrofon kapalı")
+        case .thinking: return String(localized: "Düşünüyor")
+        case .speaking: return String(localized: "Konuşuyor")
+        }
+    }
+
+    /// What the cube says Vega is doing, from the voice state and the latest job activity; the web cube follows the same order.
+    private func activityStatus(now: Date) -> VegaActivityStatus? {
+        guard model.connection == .open else { return nil }
+        if model.avatarState == .speaking { return .speaking }
+        if let latest = model.activities.last, now.timeIntervalSince(latest.receivedAt) < VegaActivityRows.visibleFor {
+            if latest.kind == "write" { return .writing }
+            if latest.kind == "command" { return .command }
+        }
+        switch model.avatarState {
+        case .listening: return model.micOn ? .listening : nil
+        case .thinking: return .thinking
+        default: return nil
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 32) {
+            VegaCallButton(
+                systemImage: model.micOn ? "mic.fill" : "mic.slash.fill",
+                title: model.micOn ? "Sessiz" : "Sessizde",
+                tint: model.micOn ? nil : .red,
+                action: model.toggleMic
+            )
+            .disabled(model.micDenied)
+            VegaCallButton(
+                systemImage: model.speakerMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                title: "Hoparlör",
+                active: model.speakerMuted,
+                action: model.toggleSpeaker
+            )
+        }
+        // The call chrome keeps its layout at the largest text sizes; the transcript scales in full.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+    }
+}
+
+private struct VegaCallButton: View {
+    let systemImage: String
+    let title: LocalizedStringKey
+    var active = false
+    var tint: Color?
+    let action: () -> Void
+    @ScaledMetric(relativeTo: .body) private var diameter: CGFloat = 56
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.title3)
+                    .foregroundColor(tint != nil ? .white : (active ? Color(.systemBackground) : .primary))
+                    .frame(width: diameter, height: diameter)
+                    .background(Circle().fill(tint ?? (active ? Color.primary : Color(.secondarySystemFill))))
+                Text(title)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
+    }
+}
+
+/// "Otomatik onay açık · 42 dk"; a tap asks before revoking.
+struct VegaAutoApproveBadge: View {
+    let until: Date?
+    let onTap: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { timeline in
+            Button(action: onTap) {
+                Label(text(now: timeline.date), systemImage: "checkmark.shield.fill")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .foregroundColor(.green)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.green.opacity(0.15)))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(Text("Otomatik onayı kapatmak için dokun"))
+        }
+    }
+
+    private func text(now: Date) -> String {
+        guard let until else { return String(localized: "Otomatik onay açık") }
+        let minutes = max(Int(ceil(until.timeIntervalSince(now) / 60)), 0)
+        return String(localized: "Otomatik onay açık · \(minutes) dk")
+    }
+}
+
+/// The last four things the jobs did, each fading out about four seconds after it came in. Never spoken.
+private struct VegaActivityRows: View {
+    let activities: [VegaActivity]
+    static let visibleFor: TimeInterval = 4
+    private static let fadeFor: TimeInterval = 1.5
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { timeline in
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(activities) { activity in
+                    let opacity = opacity(for: activity, now: timeline.date)
+                    if opacity > 0 {
+                        Label(activity.label, systemImage: symbol(for: activity.kind))
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .opacity(opacity)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 24)
+            .animation(.easeOut(duration: 0.25), value: activities)
+        }
+    }
+
+    private func opacity(for activity: VegaActivity, now: Date) -> Double {
+        let age = now.timeIntervalSince(activity.receivedAt)
+        if age < Self.visibleFor { return 1 }
+        return max(0, 1 - (age - Self.visibleFor) / Self.fadeFor)
+    }
+
+    private func symbol(for kind: String) -> String {
+        switch kind {
+        case "read": return "doc.text"
+        case "write": return "square.and.pencil"
+        case "command": return "terminal"
+        case "search": return "magnifyingglass"
+        case "web": return "globe"
+        case "agent": return "person.2"
+        case "approval": return "checkmark.shield"
+        default: return "circle.dashed"
+        }
+    }
+}
+
+/// A question a job asks; answered by voice or here.
+private struct VegaQuestionCard: View {
+    let item: VegaPendingItem
+    let onAnswer: (String) -> Void
+    @State private var answer = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(item.title, systemImage: "questionmark.bubble")
+                .font(.subheadline.weight(.semibold))
+            if !item.detail.isEmpty {
+                Text(item.detail).font(.footnote).foregroundColor(.secondary)
+            }
+            TextField("Yanıtını yaz ya da söyle", text: $answer)
+                .textFieldStyle(.roundedBorder)
+                .submitLabel(.send)
+                .onSubmit {
+                    onAnswer(answer)
+                    answer = ""
+                }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(.secondarySystemBackground)))
+    }
+}
+
+private enum VegaActivityStatus: Equatable {
+    case listening, thinking, writing, command, speaking
+
+    var symbol: String {
+        switch self {
+        case .listening: return "waveform"
+        case .thinking: return "brain"
+        case .writing: return "pencil"
+        case .command: return "command"
+        case .speaking: return "speaker.wave.2"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .listening: return String(localized: "Dinliyor")
+        case .thinking: return String(localized: "Düşünüyor")
+        case .writing: return String(localized: "Yazıyor")
+        case .command: return String(localized: "Komut çalıştırıyor")
+        case .speaking: return String(localized: "Konuşuyor")
+        }
+    }
+}
+
+/// Cross-fades its content when `value` changes; with Reduce Motion the change is instant.
+private struct VegaStatusFade<Value: Equatable, Content: View>: View {
+    let value: Value
+    @ViewBuilder let content: () -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            content()
+                .id(String(describing: value))
+                .transition(.opacity)
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: value)
+    }
+}
+
+private enum VegaTimelineItem: Identifiable {
+    case line(VegaTranscriptLine)
+    case job(VegaJob)
+
+    var id: String {
+        switch self {
+        case .line(let line): return "line:\(line.id)"
+        case .job(let job): return "job:\(job.id)"
+        }
+    }
+
+    /// Lines and jobs in one stream, oldest first: a job sits after the last line sent before it started, both on
+    /// the server clock. A line without a time keeps its place after the line before it, as on the web.
+    static func build(lines: [VegaTranscriptLine], jobs: [VegaJob]) -> [VegaTimelineItem] {
+        let cards = jobs.sorted { ($0.startedAt ?? .infinity) < ($1.startedAt ?? .infinity) }
+        var merged: [VegaTimelineItem] = []
+        var next = 0
+        var previousAt = -Double.infinity
+        for line in lines {
+            previousAt = line.at ?? previousAt
+            while next < cards.count, (cards[next].startedAt ?? .infinity) < previousAt {
+                merged.append(.job(cards[next]))
+                next += 1
+            }
+            merged.append(.line(line))
+        }
+        merged.append(contentsOf: cards[next...].map { .job($0) })
+        return merged
+    }
+}
+
+private struct VegaBottomOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// The conversation with job rows in time order. It follows new lines while the end is in view; dragging up
+/// stops that and shows a button that jumps back down. Reaching the end by hand starts following again.
+private struct VegaTranscriptList: View {
+    @ObservedObject var model: VegaCallModel
+    @State private var following = true
+    @State private var dragging = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let bottomID = "vega-bottom"
+    private static let stickThreshold: CGFloat = 48
+
+    var body: some View {
+        let items = VegaTimelineItem.build(lines: model.transcript, jobs: model.jobs)
+        let lastVegaID = model.transcript.last(where: { !$0.isUser })?.id
+        GeometryReader { viewport in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(items) { item in
+                            switch item {
+                            case .line(let line):
+                                VegaTranscriptRow(
+                                    line: line,
+                                    speaking: line.id == lastVegaID && model.avatarState == .speaking
+                                )
+                            case .job(let job):
+                                VegaJobRow(job: job, onOpen: { model.open(job) }, onShow: { model.show(job) })
+                            }
+                        }
+                        // While the jump button shows, the end of the list leaves room for it plus the re-pin distance,
+                        // so the last bubble clears the button before following resumes.
+                        Color.clear
+                            .frame(height: following ? 1 : 104)
+                            .id(Self.bottomID)
+                            .background(GeometryReader { geometry in
+                                Color.clear.preference(key: VegaBottomOffsetKey.self, value: geometry.frame(in: .named("vega-list")).maxY)
+                            })
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+                .coordinateSpace(name: "vega-list")
+                .simultaneousGesture(
+                    DragGesture()
+                        .onChanged { _ in dragging = true }
+                        .onEnded { _ in dragging = false }
+                )
+                .onPreferenceChange(VegaBottomOffsetKey.self) { bottom in
+                    let atBottom = bottom - viewport.size.height < Self.stickThreshold
+                    if atBottom { following = true } else if dragging { following = false }
+                }
+                .onChange(of: items.map(\.id)) { _ in follow(proxy) }
+                .onChange(of: model.transcript.last?.text) { _ in follow(proxy) }
+                .overlay(alignment: .bottomTrailing) {
+                    Button {
+                        following = true
+                        jump(proxy, animated: !reduceMotion)
+                    } label: {
+                        Image(systemName: "arrow.down")
+                            .font(.body.weight(.semibold))
+                            .foregroundColor(.primary)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(Color(.secondarySystemBackground)).shadow(radius: 2, y: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
+                    .opacity(following ? 0 : 1)
+                    .allowsHitTesting(!following)
+                    .accessibilityHidden(following)
+                    .accessibilityLabel(Text("En son mesaja in"))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: following)
+                }
+            }
+        }
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 20)
+            }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private func follow(_ proxy: ScrollViewProxy) {
+        guard following else { return }
+        jump(proxy, animated: !reduceMotion)
+    }
+
+    private func jump(_ proxy: ScrollViewProxy, animated: Bool) {
+        if animated {
+            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+        } else {
+            proxy.scrollTo(Self.bottomID, anchor: .bottom)
+        }
+    }
+}
+
+/// A compact job row in the conversation: title, host, status and running time, with Open and Show.
+/// While the job waits on a question or permission the row is tinted and drops the buttons; the question
+/// itself shows under the conversation.
+private struct VegaJobRow: View {
+    let job: VegaJob
+    let onOpen: () -> Void
+    let onShow: () -> Void
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "terminal").font(.caption).foregroundColor(.secondary)
+                    Text(job.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(job.hostLabel)
+                        .font(.caption2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Color(.tertiarySystemFill)))
+                }
+                HStack(spacing: 8) {
+                    Label(statusText, systemImage: statusSymbol)
+                        .labelStyle(.titleAndIcon)
+                        .foregroundColor(statusColor)
+                        .lineLimit(1)
+                    TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                        Text(elapsed(now: timeline.date)).monospacedDigit().foregroundColor(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    if job.pending == nil {
+                        Button("Aç", action: onOpen)
+                        Button("Göster", action: onShow)
+                    }
+                }
+                .font(.caption)
+                .buttonStyle(.borderless)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(background))
+            Spacer(minLength: 48)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var background: Color {
+        guard let item = job.pending else { return Color(.secondarySystemBackground) }
+        return (item.irreversible ? Color.red : Color.orange).opacity(0.15)
+    }
+
+    private var statusText: String {
+        switch job.status {
+        case "waiting": return String(localized: "seni bekliyor")
+        case "done": return String(localized: "bitti")
+        case "error": return String(localized: "hata")
+        default: return String(localized: "çalışıyor")
+        }
+    }
+
+    private var statusSymbol: String {
+        switch job.status {
+        case "done": return "checkmark"
+        case "error": return "xmark"
+        default: return "circle.fill"
+        }
+    }
+
+    private var statusColor: Color {
+        switch job.status {
+        case "waiting": return .orange
+        case "error": return .red
+        case "done": return .secondary
+        default: return .blue
+        }
+    }
+
+    private func elapsed(now: Date) -> String {
+        guard let startedAt = job.startedAt else { return "" }
+        let end = job.endedAt ?? now.timeIntervalSince1970 * 1000
+        let seconds = max(0, Int((end - startedAt) / 1000))
+        if seconds < 60 { return String(localized: "\(seconds) sn") }
+        if seconds < 3600 { return String(localized: "\(seconds / 60) dk") }
+        return String(localized: "\(seconds / 3600) sa \(seconds / 60 % 60) dk")
+    }
+}
+
+/// Lines already revealed once, so a row LazyVStack recreates does not type its text again.
+@MainActor private var vegaRevealedLines = Set<String>()
+
+private struct VegaTranscriptRow: View {
+    let line: VegaTranscriptLine
+    let speaking: Bool
+    @State private var shown: Double = 0
+    @State private var rowWidth: CGFloat = 0
+    @State private var textSize = CGSize.zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let sideGap: CGFloat = 48
+    private static let spacing: CGFloat = 8
+    private static let textInset: CGFloat = 12
+    /// iOS moves a word down so the last line never holds just one, and back up when the next word comes. Zero-width
+    /// spaces at the end switch that off, so written words stay on their line.
+    private static let keepsLines = "\u{200B}\u{200B}\u{200B}\u{200B}"
+    /// The newest letters fade in over this many characters.
+    private static let fadingLetters = 12
+
+    var body: some View {
+        HStack(spacing: Self.spacing) {
+            if line.isUser { Spacer(minLength: Self.sideGap) }
+            VStack(alignment: line.isUser ? .trailing : .leading, spacing: 2) {
+                if let tag = sourceTag {
+                    HStack(spacing: 4) {
+                        Text(tag)
+                        if line.isFlagged {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+                        }
+                    }
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                }
+                revealedText
+                    .font(line.role == "narrator" ? .footnote : .body)
+                    .foregroundColor(textColor)
+                    .padding(.horizontal, Self.textInset)
+                    .padding(.vertical, 8)
+                    .background(line.isUser ? Color.accentColor.opacity(0.18) : Color(.secondarySystemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            if !line.isUser { Spacer(minLength: Self.sideGap) }
+        }
+        .background(sizeReader { rowWidth = $0.width })
+        .accessibilityElement(children: .combine)
+        .task(id: line.text) { await reveal() }
+    }
+
+    /// The user's own words keep one colour from the first interim to the final text, so finishing them is not a jump.
+    private var textColor: Color {
+        line.role == "narrator" || (!line.isUser && !line.final) ? .secondary : .primary
+    }
+
+    private var animates: Bool {
+        line.streamed && !reduceMotion && !vegaRevealedLines.contains(line.id)
+    }
+
+    @ViewBuilder private var revealedText: some View {
+        if animates {
+            // The text wraps at the full width and only the frame around it grows, so letters and bubble move together.
+            (rowWidth > 0 ? growingText : Text(""))
+                .fixedSize(horizontal: false, vertical: true)
+                .background(sizeReader { size in withAnimation(.easeOut(duration: 0.18)) { textSize = size } })
+                .frame(width: max(0, rowWidth - Self.sideGap - Self.spacing - 2 * Self.textInset), alignment: .leading)
+                .frame(width: textSize.width, height: textSize.height, alignment: .topLeading)
+        } else {
+            Text(line.text + Self.keepsLines)
+        }
+    }
+
+    /// The rest of the word being revealed is laid out unseen, so a word never starts on one line and hops to the next.
+    private var growingText: Text {
+        let characters = Array(line.text)
+        let count = min(Int(shown), characters.count)
+        let settled = max(0, count - Self.fadingLetters)
+        let wordEnd = characters[count...].firstIndex(where: \.isWhitespace) ?? characters.count
+        return Text(String(characters[..<settled]))
+            + fadingTail(Array(characters[settled..<count]))
+            + Text(String(characters[count..<wordEnd]) + Self.keepsLines).foregroundColor(.clear)
+    }
+
+    private func sizeReader(_ onSize: @escaping (CGSize) -> Void) -> some View {
+        GeometryReader { geometry in
+            Color.clear
+                .onAppear { onSize(geometry.size) }
+                .onChange(of: geometry.size) { onSize($0) }
+        }
+    }
+
+    /// The newest letters, the newest faintest, so text appears to fade in letter by letter. Concatenated `Text`
+    /// can not move single letters, so iOS keeps the fade and leaves out the web's slide.
+    private func fadingTail(_ letters: [Character]) -> Text {
+        letters.enumerated().reduce(Text("")) { text, entry in
+            let age = Double(letters.count - entry.offset)
+            return text + Text(String(entry.element)).foregroundColor(textColor.opacity(age / Double(Self.fadingLetters + 1)))
+        }
+    }
+
+    private func reveal() async {
+        guard animates else { return }
+        var last = Date()
+        while !Task.isCancelled {
+            let target = Double(line.text.count)
+            if shown >= target {
+                if line.final { vegaRevealedLines.insert(line.id) }
+                return
+            }
+            try? await Task.sleep(nanoseconds: 16_000_000)
+            let now = Date()
+            shown = Self.nextRevealLength(shown, target: target, elapsed: now.timeIntervalSince(last), spoken: speaking || line.isUser || !line.final)
+            last = now
+        }
+    }
+
+    /// Same pacing as the web: spoken text chases the voice transcript within 0.35 s; written text flows at 40
+    /// characters a second and never takes longer than 6 s.
+    private static func nextRevealLength(_ shown: Double, target: Double, elapsed: TimeInterval, spoken: Bool) -> Double {
+        if shown >= target { return target }
+        let gap = target - shown
+        let perSecond = spoken ? gap / 0.35 : max(40, target / 6)
+        return min(target, shown + max(1, perSecond * elapsed))
+    }
+
+    private var sourceTag: String? {
+        if line.isUser { return nil }
+        switch line.source {
+        case "manager": return String(localized: "Yönetici")
+        case "narrator": return String(localized: "Anlatıcı")
+        case "system": return String(localized: "Sistem")
+        case "gemini": return "Vega"
+        default: return line.isFlagged ? "Vega" : nil
+        }
+    }
+}
+
+/// A picture full screen (swipe down to close) or a video in the system player.
+private struct VegaMediaView: View {
+    let media: VegaMedia
+    let url: URL?
+    let onClose: () -> Void
+    @State private var dragOffset: CGFloat = 0
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            content
+                .offset(y: max(dragOffset, 0))
+                .gesture(
+                    DragGesture()
+                        .onChanged { dragOffset = $0.translation.height }
+                        .onEnded { value in
+                            if value.translation.height > 120 { onClose() } else { withAnimation { dragOffset = 0 } }
+                        }
+                )
+            Button(action: onClose) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundColor(.white)
+            }
+            .padding()
+            .accessibilityLabel(Text("Kapat"))
+        }
+        .overlay(alignment: .bottom) {
+            if let caption = media.caption, !caption.isEmpty {
+                Text(caption)
+                    .font(.footnote)
+                    .foregroundColor(.white)
+                    .padding()
+            }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let url {
+            if media.isVideo {
+                VideoPlayer(player: player)
+                    .onAppear {
+                        player = AVPlayer(url: url)
+                        player?.play()
+                    }
+                    .onDisappear { player?.pause() }
+            } else {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image): image.resizable().scaledToFit()
+                    case .failure: Label("Görsel açılamadı", systemImage: "photo").foregroundColor(.white)
+                    default: ProgressView().tint(.white)
+                    }
+                }
+            }
+        } else {
+            Label("Görsel açılamadı", systemImage: "photo").foregroundColor(.white)
+        }
+    }
+}

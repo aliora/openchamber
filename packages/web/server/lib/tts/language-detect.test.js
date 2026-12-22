@@ -38,6 +38,12 @@ describe('detectTextLanguage', () => {
     expect(detectTextLanguage('').language).toBe('en');
   });
 
+  it('uses the caller fallback when nothing in a Latin text names a language', () => {
+    expect(detectTextLanguage('Tamam.', 'tr').language).toBe('tr');
+    expect(detectTextLanguage('', 'tr').language).toBe('tr');
+    expect(detectTextLanguage('The job is still running.', 'tr').language).toBe('en');
+  });
+
   it('does not let a single quoted foreign word flip an English paragraph', () => {
     const text = 'The façade of the building is the part that you see from the street, and it is not the same as the interior.';
     expect(detectTextLanguage(text).language).toBe('en');

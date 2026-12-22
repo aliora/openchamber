@@ -241,6 +241,8 @@ export const createOpenChamberControlService = (dependencies) => {
     // (`returnResult`); absent means the server cannot offer it.
     dispatchResults = null,
     agentPermissions = null,
+    // Picks the session a session.send goes to (Vega sends its brain's input to a job's main session); absent sends as asked.
+    routeSessionSend = null,
     // Agent workflows (../workflows/runtime.js); absent where they are not
     // available, which is every build without OPENCHAMBER_WORKFLOWS_ENABLE.
     workflowRuntime = null,
@@ -648,8 +650,11 @@ export const createOpenChamberControlService = (dependencies) => {
     if (input.pullRequest !== undefined && action !== 'session.create') {
       throw new OpenChamberControlError('pullRequest applies only to session.create', 400);
     }
-    const sessionID = asNonEmptyString(input.sessionId);
     const parentSessionID = asNonEmptyString(contextSessionId);
+    const requestedSessionID = asNonEmptyString(input.sessionId);
+    const sessionID = action === 'session.send' && requestedSessionID && routeSessionSend
+      ? await routeSessionSend({ callerSessionId: parentSessionID, sessionId: requestedSessionID })
+      : requestedSessionID;
     const returnResult = input.returnResult === true;
     if (returnResult) assertReturnResult(action, input, parentSessionID);
     const permissionMode = await readSubSessionPermissionMode(action, input, parentSessionID);

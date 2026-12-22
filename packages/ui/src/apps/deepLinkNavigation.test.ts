@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { buildPairingConnectionPayload, encodePairingConnectionPayload, type PairingConnectionPayload } from '@/lib/connectionPayload';
 
-import { applyDeepLinkUrl, createLaunchUrlGate, pushSessionIntent, registerDeepLinkPairingHandler } from './deepLinkNavigation';
+import { applyDeepLinkUrl, createLaunchUrlGate, pushSessionIntent, registerDeepLinkPairingHandler, shortcutRequestIntent } from './deepLinkNavigation';
 
 const pairingLink = (pairingId: string): string => encodePairingConnectionPayload(buildPairingConnectionPayload({
   pairingId,
@@ -75,5 +75,15 @@ describe('pushSessionIntent', () => {
   test('a push without a session opens nothing', () => {
     expect(pushSessionIntent({ cid: 'conn-pi' })).toBeNull();
     expect(pushSessionIntent(undefined)).toBeNull();
+  });
+});
+
+describe('shortcutRequestIntent', () => {
+  test('the Call Vega shortcut opens Vega in call mode', () => {
+    expect(shortcutRequestIntent({ action: 'vegaCall' })).toEqual({ type: 'vega-call' });
+  });
+
+  test('a request without an action starts a new session, as before', () => {
+    expect(shortcutRequestIntent({ projectId: 'p1', text: 'hi' })).toEqual({ type: 'shortcut-new-session', projectId: 'p1', text: 'hi' });
   });
 });

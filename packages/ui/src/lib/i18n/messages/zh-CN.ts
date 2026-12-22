@@ -9,6 +9,7 @@ import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
 import { composerControlsI18n } from './composer-controls.i18n';
 import { draftHostI18n } from './draft-host.i18n';
 import { sessionTransferI18n } from './session-transfer.i18n';
+import { limitFallbackI18n } from './limit-fallback.i18n';
 import { hostsI18n } from './hosts.i18n';
 import { sessionSortI18n } from './session-sort.i18n';
 import { scheduledTaskHostsI18n } from './scheduled-task-hosts.i18n';
@@ -33,6 +34,8 @@ import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { overviewI18n } from './overview.i18n';
+import { vegaI18n } from './vega.i18n';
+import { vegaHistoryI18n } from './vega-history.i18n';
 import { isolatedSpacesI18n } from './isolated-spaces.i18n';
 import { sourceBoardI18n } from './source-board.i18n';
 import { stacksI18n } from './stacks.i18n';
@@ -174,6 +177,7 @@ export const dict: Record<I18nKey, string> = {
   ...composerControlsI18n['zh-CN'],
   ...draftHostI18n['zh-CN'],
   ...sessionTransferI18n['zh-CN'],
+  ...limitFallbackI18n['zh-CN'],
   ...hostsI18n['zh-CN'],
   ...sessionSortI18n['zh-CN'],
   ...scheduledTaskHostsI18n['zh-CN'],
@@ -198,6 +202,8 @@ export const dict: Record<I18nKey, string> = {
   ...sidebarWorkI18n['zh-CN'],
   ...worktreeArchiveI18n['zh-CN'],
   ...overviewI18n['zh-CN'],
+  ...vegaI18n['zh-CN'],
+  ...vegaHistoryI18n['zh-CN'],
   ...isolatedSpacesI18n['zh-CN'],
   ...sourceBoardI18n['zh-CN'],
   ...stacksI18n['zh-CN'],
@@ -657,6 +663,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.empty.noMatches.description': '请尝试其他标题、分支、文件夹或路径。',
   'sessions.sidebar.empty.noMatches.searchArchive': '在归档中搜索',
   'sessions.sidebar.activity.chatsTitle': '聊天',
+  'sessions.sidebar.activity.vegaTitle': 'Vega',
   'sessions.sidebar.activity.chatsEmpty': '暂无聊天。',
   'sessions.sidebar.session.status.failed': '上一轮失败',
   'sessions.sidebar.session.liveState.waitingPermission': '需要权限',

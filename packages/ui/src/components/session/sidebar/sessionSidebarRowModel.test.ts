@@ -255,6 +255,28 @@ describe('buildSessionSidebarRowModel', () => {
     expect(headers).toEqual(['chats', 'work', 'project-a']);
   });
 
+  test('Vega\'s own sessions get a zone of their own under Chats, above the projects', () => {
+    const input = args([project([group([node('other')])])]);
+    input.chatGroup = group([node('chat')], { id: 'chats', directory: '/chats', folderScopeKey: '/chats' });
+    input.vegaGroup = group([node('manager'), node('reader')], { id: 'vega', directory: '/vega' });
+
+    const rows = buildSessionSidebarRowModel(input).rows.flatMap((row) => (
+      row.kind === 'activity-header' ? [row.activityKey] : row.kind === 'project-header' ? [row.section.project.id] : row.kind === 'session' ? [row.node.session.id] : []
+    ));
+
+    expect(rows).toEqual(['chats', 'chat', 'vega', 'manager', 'reader', 'project-a', 'other']);
+  });
+
+  test('a collapsed Vega zone hides its sessions', () => {
+    const input = args([project([group([node('other')])])]);
+    input.vegaGroup = group([node('manager')], { id: 'vega', directory: '/vega' });
+    input.collapsedActivities = new Set(['vega']);
+
+    const ids = buildSessionSidebarRowModel(input).rows.flatMap((row) => (row.kind === 'session' ? [row.node.session.id] : []));
+
+    expect(ids).toEqual(['other']);
+  });
+
   test('no block while nothing is in work', () => {
     const input = args([project([group([node('other')])])]);
     input.workEntries = sessionWorks([]);
@@ -1108,6 +1130,18 @@ describe('host lists', () => {
     expect(model.rows.find((row) => row.kind === 'host-header')).toMatchObject({ kind: 'host-header', newSession: { projectId: 'project-a', directory: '/repo' } });
     expect(model.rows.find((row) => row.key === 'host:host:studio:header')).toMatchObject({ newSession: { projectId: null, directory: '/work/api' } });
     expect(model.stickyHeaders.filter((header) => header.kind === 'host').map((header) => header.id)).toEqual(['host:mac', 'host:studio']);
+  });
+
+  test('with several hosts, Vega\'s zone stands apart above the host headers', () => {
+    const input = args([project([group([node('a')])])]);
+    input.vegaGroup = group([node('manager')], { id: 'vega', directory: '/vega' });
+    input.hosts = hostsArgs([monitored('studio', [remoteRow('api', { updatedAt: 1 })])], [local('a', 1)]);
+
+    expect(hostRows(buildSessionSidebarRowModel(input))).toEqual([
+      'header:vega', 'tree-chat:manager',
+      'host:host:mac', 'project:a',
+      'host:host:studio', 'tree:api',
+    ]);
   });
 
   test('sessions in work are listed once under their host, with no In work zone', () => {

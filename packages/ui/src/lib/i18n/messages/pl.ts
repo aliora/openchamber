@@ -9,6 +9,7 @@ import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
 import { composerControlsI18n } from './composer-controls.i18n';
 import { draftHostI18n } from './draft-host.i18n';
 import { sessionTransferI18n } from './session-transfer.i18n';
+import { limitFallbackI18n } from './limit-fallback.i18n';
 import { hostsI18n } from './hosts.i18n';
 import { sessionSortI18n } from './session-sort.i18n';
 import { scheduledTaskHostsI18n } from './scheduled-task-hosts.i18n';
@@ -33,6 +34,8 @@ import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { overviewI18n } from './overview.i18n';
+import { vegaI18n } from './vega.i18n';
+import { vegaHistoryI18n } from './vega-history.i18n';
 import { isolatedSpacesI18n } from './isolated-spaces.i18n';
 import { sourceBoardI18n } from './source-board.i18n';
 import { stacksI18n } from './stacks.i18n';
@@ -174,6 +177,7 @@ export const dict: Record<I18nKey, string> = {
   ...composerControlsI18n.pl,
   ...draftHostI18n.pl,
   ...sessionTransferI18n.pl,
+  ...limitFallbackI18n.pl,
   ...hostsI18n.pl,
   ...sessionSortI18n.pl,
   ...scheduledTaskHostsI18n.pl,
@@ -198,6 +202,8 @@ export const dict: Record<I18nKey, string> = {
   ...sidebarWorkI18n.pl,
   ...worktreeArchiveI18n.pl,
   ...overviewI18n.pl,
+  ...vegaI18n.pl,
+  ...vegaHistoryI18n.pl,
   ...isolatedSpacesI18n.pl,
   ...sourceBoardI18n.pl,
   ...stacksI18n.pl,
@@ -497,6 +503,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.empty.noMatches.description': 'Spróbuj innego tytułu, gałęzi, folderu lub ścieżki.',
   'sessions.sidebar.empty.noMatches.searchArchive': 'Szukaj w archiwum',
   'sessions.sidebar.activity.chatsTitle': 'Czaty',
+  'sessions.sidebar.activity.vegaTitle': 'Vega',
   'sessions.sidebar.activity.chatsEmpty': 'Nie ma jeszcze czatów.',
   'sessions.sidebar.session.status.failed': 'Ostatnia tura nie powiodła się',
   'sessions.sidebar.session.liveState.waitingPermission': 'Wymaga uprawnienia',

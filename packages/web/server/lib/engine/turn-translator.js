@@ -164,10 +164,16 @@ export const createTurnTranslator = ({ sessionId, assistantMessageID, agent, pro
   return {
     assistantMessageID,
 
-    begin() {
-      startedAt = Date.now();
+    /** Announces the message. A message that is still empty may begin again, at a later time. */
+    begin(at = Date.now()) {
+      startedAt = at;
       emit('session.step.started', { agent, model: { providerID, id: modelID } }, startedAt);
     },
+
+    isEmpty: () => order.length === 0,
+
+    /** Whether a call still waits for its result, which has to reach this message. */
+    hasOpenCall: () => [...tools.values()].some((tool) => tool.status === 'pending' || tool.status === 'running'),
 
     /**
      * The message as it stands while the turn runs, in the stored format, or

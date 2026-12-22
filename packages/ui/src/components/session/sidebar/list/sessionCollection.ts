@@ -10,7 +10,7 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { normalizePath } from '../utils';
-import { isChatDirectoryPath } from '@/lib/chatDirectories';
+import { isChatDirectoryPath, isVegaDirectoryPath } from '@/lib/chatDirectories';
 import { isBtwSession } from '@/lib/sessionBtwMetadata';
 import { resolveSessionNestingParentId } from '@/lib/sessionWorkLineage';
 import type { GlobalSessionStructure } from '@/stores/globalSessionStructure';
@@ -27,6 +27,7 @@ type ProjectSidebarActiveSessionsArgs = {
 type SidebarSessionPartitions = {
   projectSessions: Session[];
   chatSessions: Session[];
+  vegaSessions: Session[];
 };
 
 // A row nests under its subagent parent or under the session it grew out of
@@ -43,8 +44,13 @@ export const partitionSidebarSessions = (
 ): SidebarSessionPartitions => {
   const projectSessions: Session[] = [];
   const chatSessions: Session[] = [];
+  const vegaSessions: Session[] = [];
   for (const session of sessions) {
     if (isBtwSession(session)) continue;
+    if (isVegaDirectoryPath(session.directory)) {
+      if (!isVSCode) vegaSessions.push(session);
+      continue;
+    }
     if (isChatDirectoryPath(session.directory)) {
       if (isVSCode) continue;
       chatSessions.push(session);
@@ -52,9 +58,28 @@ export const partitionSidebarSessions = (
     }
     projectSessions.push(session);
   }
-  return { projectSessions, chatSessions };
+  return { projectSessions, chatSessions, vegaSessions };
 };
 
+
+const parentIdOf = (session: Session): string | null => (session as Session & { parentID?: string | null }).parentID ?? null;
+
+const VEGA_GROUP_TITLE = 'Vega';
+
+/**
+ * The rows of the Vega zone. The top-level "Vega" session Vega keeps to hold the others together is left out, since
+ * the zone header already says Vega, and the sessions it holds take its place.
+ */
+export const selectVegaZoneRoots = (vegaSessions: readonly Session[], nestedSessionIds: ReadonlySet<string>): Session[] => {
+  const holderIds = new Set(vegaSessions
+    .filter((session) => parentIdOf(session) === null && session.title === VEGA_GROUP_TITLE)
+    .map((session) => session.id));
+  return vegaSessions.filter((session) => (
+    !session.time?.archived
+    && !holderIds.has(session.id)
+    && (!nestedSessionIds.has(session.id) || holderIds.has(parentIdOf(session) ?? ''))
+  ));
+};
 
 const isKnownActiveSessionDirectory = (
   session: Session,
@@ -178,7 +203,7 @@ const buildSidebarSessionStructure = ({
   const knownDirectoryKeys = new Set([...knownDirectories].map((directory) => directory.toLowerCase()));
   const projectSessions = partition.projectSessions
     .filter((session) => isKnownActiveSessionDirectory(session, knownDirectoryKeys, isVSCode));
-  const sessions = [...projectSessions, ...partition.chatSessions];
+  const sessions = [...projectSessions, ...partition.chatSessions, ...partition.vegaSessions];
   const sessionById = new Map(sessions.map((session) => [session.id, session]));
   const projectSessionIds = new Set(projectSessions.map((session) => session.id));
   const nestingParentOf = nestingParentResolver(sessionById);
@@ -196,6 +221,7 @@ const buildSidebarSessionStructure = ({
   ];
   return {
     chatSessionIds: new Set(partition.chatSessions.map((session) => session.id)),
+    vegaSessionIds: new Set(partition.vegaSessions.map((session) => session.id)),
     projectSessions,
     rootSessions,
     sessionById,
@@ -229,6 +255,7 @@ const orderSidebarSessionStructure = (
   }
   return {
     chatSessions: orderedSessions.filter((session) => structure.chatSessionIds.has(session.id)),
+    vegaSessions: orderedSessions.filter((session) => structure.vegaSessionIds.has(session.id)),
     childrenMap,
     orderedSessions,
   };
@@ -298,7 +325,7 @@ export const useSessionProjectCollection = ({
     () => orderSidebarSessionStructure(structure, pinnedSessionIds, sessionOrderRanks),
     [pinnedSessionIds, sessionOrderRanks, structure],
   );
-  const { chatSessions, orderedSessions } = ordering;
+  const { chatSessions, vegaSessions, orderedSessions } = ordering;
   // Sessions a row nests under another one: they are never roots of their own.
   const nestedSessionIds = React.useMemo(
     () => new Set([...ordering.childrenMap.values()].flat().map((session) => session.id)),
@@ -331,6 +358,7 @@ export const useSessionProjectCollection = ({
     archivedSessions,
     childrenMap,
     chatSessions,
+    vegaSessions,
     getDescendantIds: getDescendantIdsForAction,
     hasAuthoritativeGlobalSessions,
     nestedSessionIds,

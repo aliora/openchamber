@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/select';
 import { Radio } from '@/components/ui/radio';
 import { Button } from '@/components/ui/button';
+import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { NumberInput } from '@/components/ui/number-input';
 import { Icon } from "@/components/icon/Icon";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -41,6 +42,7 @@ import type { VoiceApiKeyKind } from '@/lib/voiceKeysApi';
 import { formatSttVocabulary, parseSttVocabularyText, resolveSttLocalModel } from '@/lib/dictation/stt-preferences';
 import { z } from 'zod';
 import { Spinner } from '@/components/ui/spinner';
+import { useUIStore } from '@/stores/useUIStore';
 
 const VOICE_TEXT_INPUT_CLASS = 'oc-surface-elevated oc-raised oc-field w-full min-w-0 h-8 rounded-md bg-surface-elevated px-3 typography-ui-label text-foreground placeholder:text-muted-foreground focus:outline-none';
 
@@ -568,7 +570,7 @@ const OPENAI_VOICE_OPTIONS = [
 /**
  * A voice API key is kept on the server, never in the browser. The field
  * shows whether one is saved; typing a new key and pressing Enter (or leaving
- * the field) replaces it, the cross removes it.
+ * the field) replaces it, the cross removes it once the user confirms.
  */
 const VoiceApiKeyField: React.FC<{ kind: VoiceApiKeyKind }> = ({ kind }) => {
     const { t } = useI18n();
@@ -576,6 +578,7 @@ const VoiceApiKeyField: React.FC<{ kind: VoiceApiKeyKind }> = ({ kind }) => {
     const setVoiceApiKey = useConfigStore((state) => state.setVoiceApiKey);
     const [draft, setDraft] = useState('');
     const [isSaving, setIsSaving] = useState(false);
+    const { confirm, dialog } = useConfirmDialog();
 
     const save = useCallback(async (value: string | null) => {
         setIsSaving(true);
@@ -592,6 +595,16 @@ const VoiceApiKeyField: React.FC<{ kind: VoiceApiKeyKind }> = ({ kind }) => {
         const value = draft.trim();
         if (value) void save(value);
     }, [draft, save]);
+
+    const clear = useCallback(async () => {
+        const confirmed = await confirm({
+            title: t('settings.voice.page.keyClear.title'),
+            message: t('settings.voice.page.keyClear.message'),
+            action: t('settings.voice.page.keyClear.action'),
+            destructive: true,
+        });
+        if (confirmed) await save(null);
+    }, [confirm, save, t]);
 
     return (
         <div className={cn('relative', SETTINGS_CONTROL_CLUSTER_CLASS)}>
@@ -611,7 +624,7 @@ const VoiceApiKeyField: React.FC<{ kind: VoiceApiKeyKind }> = ({ kind }) => {
             {saved && !draft && (
                 <button
                     type="button"
-                    onClick={() => void save(null)}
+                    onClick={() => void clear()}
                     disabled={isSaving}
                     aria-label={t('settings.voice.page.field.apiKeyRemove')}
                     className="absolute inset-e-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
@@ -619,6 +632,7 @@ const VoiceApiKeyField: React.FC<{ kind: VoiceApiKeyKind }> = ({ kind }) => {
                     <Icon name="close" className="w-3.5 h-3.5" />
                 </button>
             )}
+            {dialog}
         </div>
     );
 };
@@ -724,6 +738,20 @@ const ElevenLabsSttSettings: React.FC = () => {
                 </div>
             </div>
         </div>
+    );
+};
+
+const VegaMovedRow: React.FC = () => {
+    const { t } = useI18n();
+    const setSettingsPage = useUIStore((state) => state.setSettingsPage);
+    return (
+        <SettingsSection settingsItem="voice.vega" title={t('settings.voice.page.section.vega')}>
+            <SettingsFieldRow label={t('settings.vega.voicePage.moved')}>
+                <Button size="sm" variant="outline" onClick={() => setSettingsPage('vega')}>
+                    {t('settings.vega.voicePage.open')}
+                </Button>
+            </SettingsFieldRow>
+        </SettingsSection>
     );
 };
 
@@ -1546,6 +1574,8 @@ export const VoiceSettings: React.FC = () => {
                     </>
                 )}
             </SettingsSection>
+
+            <VegaMovedRow />
         </>
     );
 };

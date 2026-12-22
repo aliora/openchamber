@@ -27,6 +27,16 @@
 		D0C2000000000000000000B1 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D0C1000000000000000000A1 /* PrivacyInfo.xcprivacy */; };
 		D0E2000000000000000000B1 /* OpenChamberAppShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E1000000000000000000A1 /* OpenChamberAppShortcuts.swift */; };
 		D0E2000000000000000000B2 /* ShortcutRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E1000000000000000000A2 /* ShortcutRequests.swift */; };
+		D0E2000000000000000000B3 /* VegaPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E1000000000000000000A3 /* VegaPlugin.swift */; };
+		D0E2000000000000000000C0 /* VegaNativePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E1000000000000000000B0 /* VegaNativePlugin.swift */; };
+		D0E2000000000000000000C1 /* VegaProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E1000000000000000000B1 /* VegaProtocol.swift */; };
+		D0E2000000000000000000C8 /* VegaCookies.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E1000000000000000000B8 /* VegaCookies.swift */; };
+		D0E2000000000000000000C2 /* VegaTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E1000000000000000000B2 /* VegaTransport.swift */; };
+		D0E2000000000000000000C3 /* VegaAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E1000000000000000000B3 /* VegaAudio.swift */; };
+		D0E2000000000000000000C4 /* VegaCallModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E1000000000000000000B4 /* VegaCallModel.swift */; };
+		D0E2000000000000000000C5 /* VegaScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E1000000000000000000B5 /* VegaScreen.swift */; };
+		D0E2000000000000000000C6 /* VegaApprovalSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E1000000000000000000B6 /* VegaApprovalSheet.swift */; };
+		D0E2000000000000000000C7 /* VegaAvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E1000000000000000000B7 /* VegaAvatarView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -88,6 +98,16 @@
 		D0C1000000000000000000A1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		D0E1000000000000000000A1 /* OpenChamberAppShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenChamberAppShortcuts.swift; sourceTree = "<group>"; };
 		D0E1000000000000000000A2 /* ShortcutRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutRequests.swift; sourceTree = "<group>"; };
+		D0E1000000000000000000A3 /* VegaPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VegaPlugin.swift; sourceTree = "<group>"; };
+		D0E1000000000000000000B0 /* VegaNativePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VegaNativePlugin.swift; sourceTree = "<group>"; };
+		D0E1000000000000000000B1 /* VegaProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VegaProtocol.swift; sourceTree = "<group>"; };
+		D0E1000000000000000000B8 /* VegaCookies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VegaCookies.swift; sourceTree = "<group>"; };
+		D0E1000000000000000000B2 /* VegaTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VegaTransport.swift; sourceTree = "<group>"; };
+		D0E1000000000000000000B3 /* VegaAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VegaAudio.swift; sourceTree = "<group>"; };
+		D0E1000000000000000000B4 /* VegaCallModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VegaCallModel.swift; sourceTree = "<group>"; };
+		D0E1000000000000000000B5 /* VegaScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VegaScreen.swift; sourceTree = "<group>"; };
+		D0E1000000000000000000B6 /* VegaApprovalSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VegaApprovalSheet.swift; sourceTree = "<group>"; };
+		D0E1000000000000000000B7 /* VegaAvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VegaAvatarView.swift; sourceTree = "<group>"; };
 		FC68EB0AF532CFC21C3344DD /* Pods-App.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.debug.xcconfig"; path = "Pods/Target Support Files/Pods-App/Pods-App.debug.xcconfig"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -154,6 +174,16 @@
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				D0E1000000000000000000A1 /* OpenChamberAppShortcuts.swift */,
 				D0E1000000000000000000A2 /* ShortcutRequests.swift */,
+				D0E1000000000000000000A3 /* VegaPlugin.swift */,
+				D0E1000000000000000000B0 /* VegaNativePlugin.swift */,
+				D0E1000000000000000000B1 /* VegaProtocol.swift */,
+				D0E1000000000000000000B8 /* VegaCookies.swift */,
+				D0E1000000000000000000B2 /* VegaTransport.swift */,
+				D0E1000000000000000000B3 /* VegaAudio.swift */,
+				D0E1000000000000000000B4 /* VegaCallModel.swift */,
+				D0E1000000000000000000B5 /* VegaScreen.swift */,
+				D0E1000000000000000000B6 /* VegaApprovalSheet.swift */,
+				D0E1000000000000000000B7 /* VegaAvatarView.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				D0C1000000000000000000A1 /* PrivacyInfo.xcprivacy */,
@@ -374,6 +404,16 @@
 				D0A2000000000000000000B6 /* OpenChamberControl.swift in Sources */,
 				D0E2000000000000000000B1 /* OpenChamberAppShortcuts.swift in Sources */,
 				D0E2000000000000000000B2 /* ShortcutRequests.swift in Sources */,
+				D0E2000000000000000000B3 /* VegaPlugin.swift in Sources */,
+				D0E2000000000000000000C0 /* VegaNativePlugin.swift in Sources */,
+				D0E2000000000000000000C1 /* VegaProtocol.swift in Sources */,
+				D0E2000000000000000000C8 /* VegaCookies.swift in Sources */,
+				D0E2000000000000000000C2 /* VegaTransport.swift in Sources */,
+				D0E2000000000000000000C3 /* VegaAudio.swift in Sources */,
+				D0E2000000000000000000C4 /* VegaCallModel.swift in Sources */,
+				D0E2000000000000000000C5 /* VegaScreen.swift in Sources */,
+				D0E2000000000000000000C6 /* VegaApprovalSheet.swift in Sources */,
+				D0E2000000000000000000C7 /* VegaAvatarView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

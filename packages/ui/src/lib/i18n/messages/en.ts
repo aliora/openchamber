@@ -8,6 +8,7 @@ import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
 import { composerControlsI18n } from './composer-controls.i18n';
 import { draftHostI18n } from './draft-host.i18n';
 import { sessionTransferI18n } from './session-transfer.i18n';
+import { limitFallbackI18n } from './limit-fallback.i18n';
 import { hostsI18n } from './hosts.i18n';
 import { sessionSortI18n } from './session-sort.i18n';
 import { scheduledTaskHostsI18n } from './scheduled-task-hosts.i18n';
@@ -32,6 +33,8 @@ import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { overviewI18n } from './overview.i18n';
+import { vegaI18n } from './vega.i18n';
+import { vegaHistoryI18n } from './vega-history.i18n';
 import { isolatedSpacesI18n } from './isolated-spaces.i18n';
 import { sourceBoardI18n } from './source-board.i18n';
 import { stacksI18n } from './stacks.i18n';
@@ -173,6 +176,7 @@ export const dict = {
   ...composerControlsI18n.en,
   ...draftHostI18n.en,
   ...sessionTransferI18n.en,
+  ...limitFallbackI18n.en,
   ...hostsI18n.en,
   ...sessionSortI18n.en,
   ...scheduledTaskHostsI18n.en,
@@ -197,6 +201,8 @@ export const dict = {
   ...sidebarWorkI18n.en,
   ...worktreeArchiveI18n.en,
   ...overviewI18n.en,
+  ...vegaI18n.en,
+  ...vegaHistoryI18n.en,
   ...isolatedSpacesI18n.en,
   ...sourceBoardI18n.en,
   ...stacksI18n.en,
@@ -656,6 +662,7 @@ export const dict = {
   'sessions.sidebar.empty.noMatches.description': 'Try a different title, branch, folder, or path.',
   'sessions.sidebar.empty.noMatches.searchArchive': 'Search the archive',
   'sessions.sidebar.activity.chatsTitle': 'Chats',
+  'sessions.sidebar.activity.vegaTitle': 'Vega',
   'sessions.sidebar.activity.chatsEmpty': 'No chats yet.',
   'sessions.sidebar.session.status.failed': 'Last turn failed',
   'sessions.sidebar.session.liveState.waitingPermission': 'Needs permission',

@@ -1,6 +1,7 @@
 import { installOpenCodeV2, supportsOpenCodeV2Install } from './lib/opencode/v2-install.js';
 import { describeOpenCodeCompatibility, readOpenCodeCliVersion, readExternalOpenCodeVersion } from './lib/opencode/compatibility.js';
 import { registerEngineRoutes } from './lib/engine/routes.js';
+import { describeLimitFallback } from './lib/engine/limit-fallback.js';
 import { createFileFinder } from './lib/engine/file-find.js';
 import { createRipgrepResolver } from './lib/fs/ripgrep.js';
 import { createEngineRegistry } from './lib/engine/registry.js';
@@ -66,6 +67,9 @@ import { registerTtsRoutes } from './lib/tts/routes.js';
 import { detectSayTtsCapability } from './lib/tts/capability-runtime.js';
 import { createTerminalRuntime } from './lib/terminal/runtime.js';
 import { createDictationRuntime } from './lib/dictation/runtime.js';
+import { registerVegaHistoryRoutes } from './lib/vega/history-routes.js';
+import { registerVegaConfigRoutes } from './lib/vega/config-routes.js';
+import { createVegaRuntime } from './lib/vega/runtime.js';
 import {
   createGlobalUiEventBroadcaster,
   translateWireEvent,
@@ -809,6 +813,7 @@ let runtimeManagedRemoteTunnelToken = '';
 let runtimeManagedRemoteTunnelHostname = '';
 let terminalRuntime = null;
 let dictationRuntime = null;
+let vegaRuntime = null;
 // Built once the HTTP server exists (it hooks `upgrade`); the browser
 // provider router is built earlier and reaches it through this holder.
 let guestSurfaceRuntime = null;
@@ -1604,6 +1609,8 @@ const bootstrapRuntime = createBootstrapRuntime({
   registerCommonRequestMiddleware,
   registerAuthAndAccessRoutes,
   registerTtsRoutes,
+  registerVegaHistoryRoutes,
+  registerVegaConfigRoutes,
   registerNotificationRoutes,
   registerOpenChamberRoutes,
   registerAgentToolRoutes: (app, options) => options.agentToolRuntime.registerRoutes(app, options.express),
@@ -2059,6 +2066,7 @@ const openChamberControlService = createOpenChamberControlService({
   isOpenCodeDirectoryTrusted: (directory) => openCodeTrust.isTrusted(directory),
   sessionService: openChamberSessionService,
   scheduledTaskService,
+  routeSessionSend: (request) => (vegaRuntime ? vegaRuntime.routeSessionSend(request) : request.sessionId),
   browserControl: browserControlRouter,
   fileOpen: fileOpenRequester,
   projectContextRuntime,
@@ -2189,6 +2197,10 @@ const setupProxy = (app) => {
     },
     // An automatic resume after a usage limit reads when the limit lifts.
     fetchQuota: async (engineId, scope) => (await import('./lib/quota/providers/index.js')).fetchQuotaForProvider(engineId, scope),
+    notifyLimitFallback: (event) => {
+      const payload = { ...describeLimitFallback(event), tag: `limit-fallback-${event.session?.id}`, kind: 'limit-fallback', sessionId: event.session?.id };
+      broadcastUiNotification(payload, { desktopNotificationDelivered: emitDesktopNotification(payload) });
+    },
   });
   // Every engine reads its models from its CLI, starting now in the
   // background; until a read lands, the catalog serves the stored list, else
@@ -2253,6 +2265,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   getGuestSurfaceRuntime: () => guestSurfaceRuntime,
   getRealtimeProxyRuntime: () => realtimeProxyRuntime,
   getDictationRuntime: () => dictationRuntime,
+  getVegaRuntime: () => vegaRuntime,
   getRelayService: () => relayServiceInstance,
   getRelayReconcileTimer: () => relayReconcileTimer,
   getSpacesHost: () => spacesHost,
@@ -2689,6 +2702,8 @@ async function main(options = {}) {
     getUiNotificationClients: () => uiNotificationClients,
     writeSseEvent,
     pluginNotificationEmitter,
+    dataDir: OPENCHAMBER_DATA_DIR,
+    getVegaRuntime: () => vegaRuntime,
     sessionRuntime,
     setPushInitialized,
     modelsDevApiUrl: MODELS_DEV_API_URL,
@@ -2985,6 +3000,17 @@ async function main(options = {}) {
   terminalRuntime = startupPipelineResult.terminalRuntime;
   dictationRuntime = startupPipelineResult.dictationRuntime;
   messageStreamRuntime = startupPipelineResult.messageStreamRuntime;
+  // Created once the port is known: the broker reaches this server's own API over loopback.
+  vegaRuntime = createVegaRuntime({
+    server,
+    uiAuthController,
+    isRequestOriginAllowed,
+    rejectWebSocketUpgrade,
+    dataDir: OPENCHAMBER_DATA_DIR,
+    getPort: () => tunnelRuntimeContext.getActivePort() || port,
+    readSettingsFromDiskMigrated,
+    dictationService: dictationRuntime?.service,
+  });
 
   try {
     await scheduledTasksRuntime.start();

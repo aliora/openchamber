@@ -1,0 +1,149 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { MASK, SECRET_NAME, maskSecrets } from './secret-mask.js';
+
+export { maskSecrets };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_AGE_DAYS = 14;
+const MAX_TOTAL_BYTES = 50 * 1024 * 1024;
+const PRUNE_EVERY_WRITES = 500;
+const LOG_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
+const HISTORY_LINES = 200;
+// A day file read for history is cut to its tail: history needs the newest lines, not a 50 MB parse per client.
+const HISTORY_TAIL_BYTES = 2 * 1024 * 1024;
+const SECRET_KEY = new RegExp(`^\\w*${SECRET_NAME}$|^(?:proxy-)?authorization$`, 'i');
+
+/** Visits every value of a logged event, nested tool arguments included; a field named like a secret is hidden whole. */
+const maskField = (key, value) => {
+  if (SECRET_KEY.test(key)) return MASK;
+  return value === String(value) ? maskSecrets(value) : value;
+};
+
+const readTail = (file) => {
+  const size = fs.statSync(file).size;
+  if (size <= HISTORY_TAIL_BYTES) return fs.readFileSync(file, 'utf8');
+  const handle = fs.openSync(file, 'r');
+  try {
+    const buffer = Buffer.alloc(HISTORY_TAIL_BYTES);
+    fs.readSync(handle, buffer, 0, HISTORY_TAIL_BYTES, size - HISTORY_TAIL_BYTES);
+    const text = buffer.toString('utf8');
+    return text.slice(text.indexOf('\n') + 1);
+  } finally {
+    fs.closeSync(handle);
+  }
+};
+
+const parseLine = (line) => {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+};
+
+const localDate = (ms) => {
+  const date = new Date(ms);
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+};
+
+/**
+ * Vega's conversation log: one JSON line per event in `<dir>/YYYY-MM-DD.jsonl`, readable only by the owner.
+ * Files older than two weeks, and the oldest ones while all of them pass 50 MB, are deleted. Secrets after
+ * `token=`, `password=`, `Authorization:` and the like are masked before a line is written.
+ */
+export function createConversationLog({ dir, now = Date.now, logger = console, maxAgeDays = MAX_AGE_DAYS, maxTotalBytes = MAX_TOTAL_BYTES }) {
+  let conversationId = null;
+  let currentDate = null;
+  let writesSincePrune = 0;
+
+  const logFiles = () => {
+    let names;
+    try {
+      names = fs.readdirSync(dir);
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }
+    return names
+      .map((name) => ({ name, date: LOG_FILE.exec(name)?.[1] }))
+      .filter((file) => file.date)
+      .sort((a, b) => a.date.localeCompare(b.date));
+  };
+
+  const prune = (today) => {
+    const cutoff = localDate(now() - maxAgeDays * DAY_MS);
+    const files = logFiles();
+    const kept = [];
+    for (const file of files) {
+      if (file.date < cutoff) fs.rmSync(path.join(dir, file.name), { force: true });
+      else kept.push({ ...file, size: fs.statSync(path.join(dir, file.name)).size });
+    }
+    let total = kept.reduce((sum, file) => sum + file.size, 0);
+    for (const file of kept) {
+      if (total <= maxTotalBytes || file.date === today) break;
+      fs.rmSync(path.join(dir, file.name), { force: true });
+      total -= file.size;
+    }
+  };
+
+  const write = (type, fields = {}) => {
+    try {
+      const at = now();
+      const today = localDate(at);
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writesSincePrune += 1;
+      if (today !== currentDate || writesSincePrune >= PRUNE_EVERY_WRITES) {
+        currentDate = today;
+        writesSincePrune = 0;
+        prune(today);
+      }
+      const line = JSON.stringify({ at: new Date(at).toISOString(), conversationId, type, ...fields }, maskField);
+      fs.appendFileSync(path.join(dir, `${today}.jsonl`), `${line}\n`, { mode: 0o600 });
+    } catch (error) {
+      logger.warn('[vega] conversation log write failed:', error.message);
+    }
+  };
+
+  return {
+    write,
+    start() {
+      if (conversationId) return;
+      conversationId = crypto.randomUUID();
+      write('conversation_start');
+    },
+    end() {
+      if (!conversationId) return;
+      write('conversation_end');
+      conversationId = null;
+    },
+    /**
+     * The newest shown lines, oldest first, and the summary of the last finished conversation, both as written:
+     * masked. Lines are `line` events, the summary the newest `summary` event.
+     */
+    readHistory({ maxLines = HISTORY_LINES } = {}) {
+      const lines = [];
+      let summary = null;
+      for (const file of logFiles().reverse()) {
+        const events = readTail(path.join(dir, file.name)).split('\n').map(parseLine).filter(Boolean).reverse();
+        for (const event of events) {
+          if (event.type === 'summary' && !summary) summary = { text: event.text, at: event.at };
+          if (event.type === 'line' && lines.length < maxLines) lines.push(event);
+        }
+        if (lines.length >= maxLines && summary) break;
+      }
+      return { lines: lines.reverse(), summary };
+    },
+    /** Deletes every day file: the shown history, the summary and the G8 events with them. */
+    clear() {
+      for (const file of logFiles()) fs.rmSync(path.join(dir, file.name), { force: true });
+      currentDate = null;
+    },
+    get conversationId() {
+      return conversationId;
+    },
+  };
+}

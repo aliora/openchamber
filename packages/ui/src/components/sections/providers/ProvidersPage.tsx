@@ -14,6 +14,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { EngineDetail } from './EngineDetail';
 import { EngineHostPicker } from './EngineHostPicker';
 import { EnginesGrid } from './EnginesGrid';
+import { LimitFallbackSection } from './LimitFallbackSection';
 
 type PageView = { kind: 'grid' } | { kind: 'classification' } | { kind: 'engine'; engine: EngineId } | { kind: 'provider'; providerId: string };
 
@@ -65,6 +66,7 @@ const EnginesOnHost: React.FC<{ hostPicker: React.ReactNode }> = ({ hostPicker }
 
   const all = [...snapshots.values()];
   const modelCounts = new Map(providers.map((provider) => [provider.id, provider.models.length]));
+  const modelsByProvider = new Map(providers.map((provider) => [provider.id, provider.models]));
   const backToGrid = () => setView({ kind: 'grid' });
 
   if (view.kind === 'classification') {
@@ -100,6 +102,7 @@ const EnginesOnHost: React.FC<{ hostPicker: React.ReactNode }> = ({ hostPicker }
       hostPicker={hostPicker}
       onSelect={(snapshot) => setView({ kind: 'engine', engine: snapshot.status.engine })}
       onRefresh={() => void refresh()}
+      footer={<LimitFallbackSection snapshots={all} modelsByProvider={modelsByProvider} />}
     />
   );
 };

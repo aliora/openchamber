@@ -201,6 +201,56 @@ describe('Claude CLI args for the tool server', () => {
   });
 });
 
+describe('lean Claude sessions', () => {
+  it('keeps the built-in tools but no MCP server or settings source', () => {
+    const args = buildClaudeCliArgs({ sessionId: 's1', toolServer: TOOL_SERVER, mcpConfigPath: '/tmp/x/mcp.json', lean: true });
+    expect(args).not.toContain('--tools');
+    expect(args).toContain('--strict-mcp-config');
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('');
+    expect(args).toContain('--disable-slash-commands');
+    expect(args).not.toContain('--allowedTools');
+    expect(args).not.toContain('--mcp-config');
+    const plain = buildClaudeCliArgs({ sessionId: 's1' });
+    expect(plain).not.toContain('--setting-sources');
+    expect(plain).not.toContain('--tools');
+  });
+
+  it('runs a tool-less lean session without any built-in tool', () => {
+    const args = buildClaudeCliArgs({ sessionId: 's1', lean: true, noTools: true });
+    expect(args[args.indexOf('--tools') + 1]).toBe('');
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('');
+    expect(buildClaudeCliArgs({ sessionId: 's1', noTools: true })).not.toContain('--tools');
+  });
+
+  it('turns the claude.ai connectors off in the environment', async () => {
+    const { spawn, spawned } = createFakeSpawn();
+    const proc = new ClaudeProcess({ sessionId: 's1', cwd: process.cwd(), toolServer: TOOL_SERVER, spawn, mcpConfigDirectory: makeTempDirectory(), lean: true });
+    await proc.start();
+    expect(spawned[0].options.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false');
+    expect(spawned[0].options.env.NO_PROXY.split(',')).toContain('127.0.0.1');
+    spawned[0].child.emit('exit', 0, null);
+
+    const plain = createFakeSpawn();
+    await new ClaudeProcess({ sessionId: 's2', cwd: process.cwd(), spawn: plain.spawn }).start();
+    expect(plain.spawned[0].options.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe(process.env.ENABLE_CLAUDEAI_MCP_SERVERS);
+  });
+});
+
+describe('ClaudeProcess model and context window', () => {
+  it('passes the listed model id and turns 1M context off only for a [200k] id', async () => {
+    const { spawn, spawned } = createFakeSpawn();
+    await new ClaudeProcess({ sessionId: 's1', cwd: process.cwd(), model: 'opus[200k]', spawn }).start();
+    await new ClaudeProcess({ sessionId: 's2', cwd: process.cwd(), model: 'opus', spawn }).start();
+
+    const [standard, stored] = spawned;
+    expect(standard.args[standard.args.indexOf('--model') + 1]).toBe('opus');
+    expect(standard.options.env.CLAUDE_CODE_DISABLE_1M_CONTEXT).toBe('1');
+    expect(standard.options.env.PATH).toBe(process.env.PATH);
+    expect(stored.args[stored.args.indexOf('--model') + 1]).toBe('opus');
+    expect(stored.options.env.CLAUDE_CODE_DISABLE_1M_CONTEXT).toBeUndefined();
+  });
+});
+
 describe('ClaudeProcess with a tool server', () => {
   it('writes a private config file, keeps the token out of argv and removes the file on exit', async () => {
     const { spawn, spawned } = createFakeSpawn();

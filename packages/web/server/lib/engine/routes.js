@@ -23,6 +23,8 @@ import { createAgentPermissionControl } from './agent-permission.js';
 import { AttachmentError, createAttachmentStore } from './attachments.js';
 import { registerAttachmentRoutes } from './attachment-routes.js';
 import { createAutoResume } from './auto-resume.js';
+import { createLimitFallback, readLimitFallbackState } from './limit-fallback.js';
+import { resolveLimitReset } from './quota-limit.js';
 import { registerSessionTransferRoutes } from './session-transfer-routes.js';
 import { createManagedRemoteControl } from './claude/remote-control-service.js';
 import { registerRemoteControlRoutes } from './claude/remote-control-routes.js';
@@ -997,6 +999,8 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
       model,
       effort,
       permissionMode,
+      lean,
+      noTools,
       ...patch
     } = body || {};
     const settings = readSessionSettings(
@@ -1006,7 +1010,16 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
       session.cwd,
     );
     if (settings.error) return settings;
-    return { patch: { ...patch, ...settings.values } };
+    const values = { ...patch, ...settings.values };
+    // A metadata write comes from a copy the writer read earlier; it must not drop
+    // the fallback record the server stored at the end of the turn in between.
+    const limitFallbackState = readLimitFallbackState(session);
+    if (values.metadata && limitFallbackState) {
+      values.metadata = { ...values.metadata, openchamber: { ...values.metadata.openchamber, limitFallback: limitFallbackState } };
+    }
+    if (lean !== undefined) values.lean = lean === true;
+    if (noTools !== undefined) values.noTools = noTools === true;
+    return { patch: values };
   };
 
   // Stores the patch, then hands a new permission mode to the session's live
@@ -1512,13 +1525,100 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
     announce: announceMetadata,
     fetchQuota: fetchScopedQuota,
   });
-  runtime.subscribeTurnEnd((sessionId, outcome, error) => {
-    autoResume.noteTurnEnded(sessionId, outcome, error).catch((err) => {
-      console.warn(`[engine] Could not record the usage limit of session ${sessionId}:`, err?.message ?? err);
+
+  // Moves an idle session to another engine, account or model after a limit.
+  // The permission mode only ever stays or drops (`inheritPermissionMode`):
+  // a mode the target engine lacks becomes its nearest stricter one.
+  const moveForLimit = (stored, entry) => runtime.runSessionOperation(stored.id, async () => {
+    const current = await store.getSession(stored.id);
+    if (!current) throw new Error('Session not found');
+    if (runtime.isTurnActive(current.id)) throw new AccountError('This session is still answering.', 409);
+    const source = registry.forSession(current);
+    const registeredTarget = registry.get(entry.engine);
+    if (!source || !registeredTarget) throw new AccountError(`Engine ${entry.engine} is not available`, 409);
+    const target = accounts.adapter(registeredTarget, entry.accountId);
+    return accounts.use(target, async () => {
+      if ((await target.auth.status())?.loggedIn !== true) throw new AccountError(`${target.displayName} account ${entry.accountId} is signed out`, 409);
+      await target.ensureModelCatalog?.(current.cwd);
+      const catalog = target.modelCatalog(current.cwd);
+      const sameEngine = target.id === current.engine;
+      const modelId = entry.model ?? (sameEngine ? current.model : catalog.defaultModel);
+      const model = catalog.models.find((candidate) => candidate.id === modelId);
+      if (!model) throw new AccountError(`${target.displayName} does not offer model ${modelId}`);
+      const account = accounts.resolve(target.id, target.accountId ?? 'default');
+      const efforts = modelEfforts(target, model);
+      await runtime.retireIdleSession(current.id);
+      const history = await store.getMessages(current.id);
+      const moved = await store.updateSession(current.id, {
+        engine: target.id,
+        accountId: account.id,
+        accountLabel: account.label,
+        engineAccounts: sameEngine ? current.engineAccounts : { ...current.engineAccounts, [current.engine]: current.accountId ?? 'default' },
+        model: modelId,
+        effort: efforts.includes(current.effort) ? current.effort : target.defaultEffort,
+        permissionMode: inheritPermissionMode(current.permissionMode, source, target),
+        engineState: null,
+        handoff: history.length > 0 || undefined,
+      });
+      accountChanged(target.id);
+      summary.publish(current.id);
+      return moved;
     });
+  });
+
+  const limitFallback = createLimitFallback({
+    readSettings: async () => (await dependencies.readSettings?.()) ?? null,
+    store,
+    moveSession: moveForLimit,
+    resumeSession: promptSession,
+    announce: announceMetadata,
+    resolveReset: (session, message) => resolveLimitReset({
+      message,
+      engineId: session.engine,
+      fetchQuota: fetchScopedQuota ? (engineId) => fetchScopedQuota(engineId, session.accountId ?? 'default') : null,
+    }),
+    isTurnActive: (sessionId) => runtime.isTurnActive(sessionId),
+    notify: dependencies.notifyLimitFallback,
+    marksFile: path.join(path.dirname(store.storagePath), 'limit-marks.json'),
+  });
+  // Vega's sessions are the only ones created lean (vega/hosts.js).
+  const isVegaSession = (session) => session.lean === true;
+
+  runtime.subscribeTurnEnd((sessionId, outcome, error) => {
+    const recordLimit = () => autoResume.noteTurnEnded(sessionId, outcome, error);
+    const handled = outcome === 'failed'
+      ? limitFallback.handleLimit(sessionId, error, { isVegaSession })
+      : Promise.resolve({ action: 'none' });
+    handled
+      .then((result) => (result.action === 'switched' ? undefined : recordLimit()))
+      .catch((err) => {
+        console.warn(`[engine] Could not handle the usage limit of session ${sessionId}:`, err?.message ?? err);
+        return recordLimit();
+      })
+      .catch((err) => {
+        console.warn(`[engine] Could not record the usage limit of session ${sessionId}:`, err?.message ?? err);
+      });
   });
   autoResume.restore().catch((err) => {
     console.warn('[engine] Could not restore scheduled resumes:', err?.message ?? err);
+  });
+  limitFallback.restore().catch((err) => {
+    console.warn('[engine] Could not restore limit fallback returns:', err?.message ?? err);
+  });
+
+  // The account a new session should start on, given the accounts' limits:
+  // Vega asks before it opens a session, so it never needs its own copy.
+  app.get('/api/engines/:engine/limit-fallback/account', async (req, res) => {
+    const registered = registry.get(req.params.engine);
+    if (!registered) return res.status(404).json({ error: 'Unknown engine' });
+    const preferred = accountIdSchema.safeParse(req.query.preferred);
+    const signedIn = async (accountId) => (await accounts.adapter(registered, accountId).auth.status())?.loggedIn === true;
+    try {
+      const accountId = await limitFallback.pickAccount(registered.id, preferred.success ? preferred.data : 'default', signedIn);
+      res.json({ accountId, limits: limitFallback.limits() });
+    } catch (err) {
+      res.status(err instanceof AccountError ? err.status : 500).json({ error: err.message });
+    }
   });
 
   const autoResumeBodySchema = z.object({
@@ -1572,6 +1672,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
     shutdown: async () => {
       unsubscribeAccountCatalog();
       autoResume.stop();
+      limitFallback.stop();
       await runtime.shutdown();
       await remoteControl?.shutdown();
       await Promise.all(registry.list().map((adapter) => adapter.shutdown?.()));

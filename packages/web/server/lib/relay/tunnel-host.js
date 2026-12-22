@@ -34,6 +34,7 @@ const ALLOWED_WS_PATHS = new Set([
   '/api/event/ws',
   '/api/terminal/ws',
   '/api/dictation/ws',
+  '/api/vega/ws',
   '/api/dev-tunnel',
 ]);
 // Extension surfaces carry the extension id in the path, so they are matched

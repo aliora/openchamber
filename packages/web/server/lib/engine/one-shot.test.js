@@ -66,6 +66,12 @@ describe('one-shot generator', () => {
     expect(args).not.toContain('Title this');
   });
 
+  it('passes a standard-window model to Claude under its listed id', async () => {
+    const { calls, spawn } = createFakeChildren(reply(JSON.stringify({ result: 'ok', is_error: false })));
+    await createOneShotGenerator({ spawn }).generateText({ adapter: claude, model: 'haiku[200k]', prompt: 'x' });
+    expect(calls[0].args.slice(0, 3)).toEqual(['-p', '--model', 'haiku']);
+  });
+
   it('reports a Claude error result as a failure', async () => {
     const { spawn } = createFakeChildren(reply(JSON.stringify({ result: 'Not logged in · Please run /login', is_error: true }), 1));
     await expect(createOneShotGenerator({ spawn }).generateText({ adapter: claude, prompt: 'x' })).rejects.toThrow('Not logged in');

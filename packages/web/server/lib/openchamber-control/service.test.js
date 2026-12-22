@@ -244,6 +244,14 @@ describe('OpenChamber control service', () => {
     expect(sessionService.send).toHaveBeenLastCalledWith('ses_caller', { directory: '/repo', prompt: 'Go' });
   });
 
+  it('sends a prompt to the session the send route picks', async () => {
+    const routeSessionSend = vi.fn(async ({ sessionId }) => (sessionId === 'ses_worker' ? 'ses_main' : sessionId));
+    const { service, sessionService } = createService({ routeSessionSend });
+    await service.execute('session.send', { sessionId: 'ses_worker', directory: '/repo', prompt: 'Durum?' }, '/repo', { contextSessionId: 'ses_brain' });
+    expect(routeSessionSend).toHaveBeenCalledWith({ callerSessionId: 'ses_brain', sessionId: 'ses_worker' });
+    expect(sessionService.send).toHaveBeenLastCalledWith('ses_main', { directory: '/repo', prompt: 'Durum?', promptedBySessionId: 'ses_brain' });
+  });
+
   it('names the calling session\'s task, and says so when the server cannot', async () => {
     const setWorktreeTaskTitle = vi.fn(async (_directory, { title }) => ({ applied: true, title }));
     const { service, client } = createService({

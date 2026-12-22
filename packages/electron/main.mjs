@@ -1,5 +1,5 @@
 import { canReuseManagedOpenCodePreflight } from './opencode-readiness.mjs';
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeTheme, net as electronNet, Notification, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, webContents } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeTheme, net as electronNet, Notification, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, systemPreferences, webContents } from 'electron';
 import contextMenu from 'electron-context-menu';
 import log from 'electron-log/main.js';
 import dgram from 'node:dgram';
@@ -16,6 +16,7 @@ import { ElectronSshManager } from './ssh-manager.mjs';
 import { collectLocalFileDiagnostics, collectSshBufferDiagnostics } from '@openchamber/web/server/lib/diagnostics/local-files.js';
 import { replaceFileWithRetry } from './windows-file-replace.mjs';
 import { createTrayController } from './tray.mjs';
+import { createVegaCalls, VEGA_CALL_DOCK_BADGE, vegaAttentionAction, vegaCallDockMenuItems } from './vega-call.mjs';
 import { applyDevDockIdentity, applyDockBadge } from './dev-dock-identity.mjs';
 import { attachDevWindowTape } from './dev-window-tape.mjs';
 import { resolveManagedOpenCodeCwd } from './opencode-cwd.mjs';
@@ -331,6 +332,39 @@ const state = {
   trayFocusListener: null,
   lastFocusedWindowId: null,
   keepAwakeBlockerId: null,
+  vegaCalls: createVegaCalls({ powerSaveBlocker, show: (active) => showVegaCall(active) }),
+  dockBadgeCount: 0,
+};
+
+const endVegaCalls = () => {
+  for (const windowId of state.vegaCalls.ids()) {
+    emitToWindow(BrowserWindow.fromId(windowId), 'openchamber:vega-end-call');
+  }
+};
+
+const showVegaCall = (active) => {
+  if (process.platform !== 'darwin' || !app.dock) return;
+  if (active) app.dock.setBadge(VEGA_CALL_DOCK_BADGE);
+  else applyDockBadge(app, state.dockBadgeCount);
+  const label = menuLabel(normalizeMenuLocale(readPreferredLocale()), 'endVegaCall');
+  app.dock.setMenu(Menu.buildFromTemplate(vegaCallDockMenuItems(active, label).map((item) => ({ ...item, click: endVegaCalls }))));
+};
+
+const drawVegaAttention = (browserWindow) => {
+  if (!browserWindow || browserWindow.isDestroyed()) return;
+  const action = vegaAttentionAction({
+    visible: browserWindow.isVisible(),
+    minimized: browserWindow.isMinimized(),
+    focused: browserWindow.isFocused(),
+  });
+  if (action === 'reveal') {
+    if (browserWindow.isMinimized()) browserWindow.restore();
+    browserWindow.show();
+    app.focus({ steal: true });
+    browserWindow.focus();
+  } else if (action === 'bounce') {
+    app.dock?.bounce('informational');
+  }
 };
 
 const setDesktopKeepAwakeActive = (enabled) => {
@@ -410,6 +444,7 @@ const quitConfirmationMessage = () => {
 const shutdownBackgroundServices = () => {
   if (!state.backgroundShutdownPromise) {
     setDesktopKeepAwakeActive(false);
+    state.vegaCalls.resetAll();
     shellEnvironmentAbort.abort();
     state.backgroundShutdownPromise = Promise.all([
       startShellEnvironmentProbe().catch(() => {}),
@@ -510,6 +545,7 @@ const prepareForQuit = () => {
   }
 
   setDesktopKeepAwakeActive(false);
+  state.vegaCalls.resetAll();
 
   return Promise.all([flushRendererStorage(), shutdownBackgroundServices()]);
 };
@@ -2665,6 +2701,9 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
     browserWindow.maximize();
   }
 
+  const windowId = browserWindow.id;
+  state.vegaCalls.watchPage(windowId, browserWindow.webContents);
+
   browserWindow.on('focus', () => {
     state.focusedWindowIds.add(browserWindow.id);
   });
@@ -2715,6 +2754,13 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
     debounceWindowStatePersist(browserWindow, false);
   });
   browserWindow.on('close', (event) => {
+    if (!state.quitRequested && state.vegaCalls.has(browserWindow.id)) {
+      debounceWindowStatePersist(browserWindow, true);
+      event.preventDefault();
+      browserWindow.hide();
+      return;
+    }
+
     if (!state.quitRequested && shouldHideMainWindowToTray(browserWindow)) {
       debounceWindowStatePersist(browserWindow, true);
       event.preventDefault();
@@ -2745,6 +2791,7 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
   });
   browserWindow.on('closed', () => {
     state.focusedWindowIds.delete(browserWindow.id);
+    state.vegaCalls.reset(windowId);
     if (state.mainWindow && browserWindow.id === state.mainWindow.id) {
       state.mainWindow = null;
     }
@@ -4395,6 +4442,24 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
     case 'desktop_get_app_version':
       return APP_VERSION;
 
+    case 'desktop_vega_touch_id_available':
+      return process.platform === 'darwin' && systemPreferences.canPromptTouchID();
+
+    case 'desktop_vega_touch_id': {
+      if (process.platform !== 'darwin' || !systemPreferences.canPromptTouchID()) return 'unavailable';
+      drawVegaAttention(browserWindow);
+      const reason = String(args?.reason ?? '').slice(0, 200);
+      return systemPreferences.promptTouchID(reason).then(() => 'confirmed', () => 'denied');
+    }
+
+    case 'desktop_vega_attention':
+      drawVegaAttention(browserWindow);
+      return null;
+
+    case 'desktop_vega_call':
+      if (browserWindow) state.vegaCalls.set(browserWindow.id, args?.active === true);
+      return null;
+
     case 'desktop_get_launch_at_login': {
       if (process.platform === 'linux') {
         return { supported: true, enabled: await readLinuxAutostartEnabled() };
@@ -4859,8 +4924,8 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       // that number instead (dev-dock-identity.mjs).
       try {
         const rawCount = args && typeof args.dockBadgeCount === 'number' ? args.dockBadgeCount : 0;
-        const badgeCount = Number.isFinite(rawCount) ? Math.max(0, Math.floor(rawCount)) : 0;
-        applyDockBadge(app, badgeCount);
+        state.dockBadgeCount = Number.isFinite(rawCount) ? Math.max(0, Math.floor(rawCount)) : 0;
+        if (!state.vegaCalls.active) applyDockBadge(app, state.dockBadgeCount);
       } catch (error) {
         log.warn('[electron] dock badge update failed', error);
       }

@@ -31,6 +31,7 @@ const createFakeLoginPty = () => {
 };
 
 const answer = (text, proc) => {
+  if (text.startsWith('keep working')) return;
   if (text === 'needs approval') {
     proc.emit('permission.requested', { requestId: 'req-1', toolName: 'Bash', input: { command: 'ls' } });
     return;
@@ -214,7 +215,7 @@ describe('engine routes', () => {
     const plain = await request('/api/session', { body: { title: 'Default' } });
     expect(plain.status).toBe(200);
     expect(plain.body.data.engine).toBe('claude');
-    expect(plain.body.data.model).toEqual({ providerID: 'anthropic', id: 'sonnet' });
+    expect(plain.body.data.model).toEqual({ providerID: 'anthropic', id: 'sonnet[200k]' });
 
     const named = await request('/api/session', { body: { title: 'Fake', engine: 'fake' } });
     expect(named.body.data.engine).toBe('fake');
@@ -543,6 +544,107 @@ describe('engine routes', () => {
     expect((await request('/api/session/active')).body.data[id]).toBeUndefined();
   });
 
+  describe('prompts sent while an answer runs', () => {
+    let id;
+    let proc;
+    const send = (text, body = {}) => request(`/api/session/${id}/prompt`, { body: { text, ...body } });
+    const label = (message) => (message.type === 'assistant' ? message.content.map((item) => item.text ?? item.id).join('+') : message.text);
+    const history = async () => (await request(`/api/session/${id}/message?order=asc`)).body.data
+      .filter((message) => message.type !== 'idle')
+      .map(label);
+    // The transcript a client draws from the stream: a message takes the time
+    // of its latest event, and creation time orders the list.
+    const live = () => {
+      const created = new Map();
+      const labels = new Map();
+      for (const event of events) {
+        const { inboxID, assistantMessageID, item } = event.data ?? {};
+        if (event.type === 'session.inbox.enqueued') labels.set(inboxID, item.payload.text);
+        if (event.type === 'session.inbox.enqueued' || event.type === 'session.inbox.delivered') created.set(inboxID, event.created);
+        if (event.type === 'session.step.started') created.set(assistantMessageID, event.created);
+        if (event.type === 'session.step.started' && !labels.has(assistantMessageID)) labels.set(assistantMessageID, '');
+        if (event.type === 'session.text.delta') labels.set(assistantMessageID, labels.get(assistantMessageID) + event.data.delta);
+        if (event.type === 'session.tool.input.started') labels.set(assistantMessageID, `${labels.get(assistantMessageID)}+${event.data.id}`);
+      }
+      return [...created].sort((a, b) => a[1] - b[1]).map(([messageID]) => labels.get(messageID));
+    };
+
+    beforeEach(async () => {
+      id = (await request('/api/session', { body: { engine: 'fake' } })).body.data.id;
+      await send('keep working');
+      [proc] = fake.processes;
+      proc.emit('text.delta', { text: 'A1' });
+      // Later than the running answer's start, as a person's next message is.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      for (const text of ['keep working 2', 'keep working 3', 'keep working 4']) await send(text);
+    });
+
+    it('keeps the waiting prompts below the answer to the one before them', async () => {
+      proc.emit('turn.completed', { outcome: 'succeeded' });
+      proc.emit('text.delta', { text: 'A2' });
+      await settle();
+      const running = ['keep working', 'A1', 'keep working 2', 'A2', 'keep working 3', 'keep working 4'];
+      expect(live()).toEqual(running);
+      expect(await history()).toEqual(running);
+
+      proc.emit('turn.completed', { outcome: 'succeeded' });
+      proc.emit('text.delta', { text: 'A3' });
+      proc.emit('turn.completed', { outcome: 'succeeded' });
+      proc.emit('text.delta', { text: 'A4' });
+      proc.emit('turn.completed', { outcome: 'succeeded' });
+      await settle();
+      const done = ['keep working', 'A1', 'keep working 2', 'A2', 'keep working 3', 'A3', 'keep working 4', 'A4'];
+      expect(live()).toEqual(done);
+      expect(await history()).toEqual(done);
+    });
+
+    it('continues the answer below the prompts the CLI took into it', async () => {
+      proc.emit('prompt.merged');
+      proc.emit('prompt.merged');
+      proc.emit('text.delta', { text: 'both answered' });
+      await settle();
+      const running = ['keep working', 'A1', 'keep working 2', 'keep working 3', 'both answered', 'keep working 4'];
+      expect(live()).toEqual(running);
+      expect(await history()).toEqual(running);
+      expect(events.filter((e) => e.type === 'session.step.ended').map((e) => e.data.finish)).toEqual(['tool-calls']);
+
+      proc.emit('turn.completed', { outcome: 'succeeded' });
+      proc.emit('text.delta', { text: 'A4' });
+      proc.emit('turn.completed', { outcome: 'succeeded' });
+      await settle();
+      const done = [...running, 'A4'];
+      expect(live()).toEqual(done);
+      expect(await history()).toEqual(done);
+      // One idle record per finished turn: the first part of an answer ends none.
+      const records = (await request(`/api/session/${id}/message?order=asc`)).body.data;
+      expect(records.map((m) => m.type)).toEqual(['user', 'assistant', 'user', 'user', 'assistant', 'idle', 'user', 'assistant', 'idle']);
+      expect(records.filter((m) => m.type === 'assistant').map((m) => m.finish)).toEqual(['tool-calls', 'stop', 'stop']);
+    });
+
+    it('moves an answer that has no content yet below a prompt taken into it', async () => {
+      proc.emit('turn.completed', { outcome: 'succeeded' });
+      proc.emit('prompt.merged');
+      proc.emit('text.delta', { text: 'A2 and A3' });
+      await settle();
+      const running = ['keep working', 'A1', 'keep working 2', 'keep working 3', 'A2 and A3', 'keep working 4'];
+      expect(live()).toEqual(running);
+      expect(await history()).toEqual(running);
+    });
+
+    it('keeps the result of a call on the message that shows the call', async () => {
+      proc.emit('tool.called', { id: 'call_1', name: 'shell', input: {} });
+      proc.emit('prompt.merged');
+      proc.emit('tool.completed', { id: 'call_1', output: 'done', isError: false });
+      proc.emit('text.delta', { text: 'read' });
+      await settle();
+      const running = ['keep working', 'A1+call_1', 'keep working 2', 'read', 'keep working 3', 'keep working 4'];
+      expect(live()).toEqual(running);
+      expect(await history()).toEqual(running);
+      const [, answer] = (await request(`/api/session/${id}/message?order=asc`)).body.data;
+      expect(answer.content.at(-1).state.status).toBe('completed');
+    });
+  });
+
   it('keeps the engine state a process reports for the next process of the session', async () => {
     const created = await request('/api/session', { body: { engine: 'fake' } });
     const id = created.body.data.id;
@@ -556,6 +658,20 @@ describe('engine routes', () => {
     await request(`/api/session/${id}/abort`, { body: {} });
     await request(`/api/session/${id}/prompt`, { body: { text: 'again' } });
     expect(fake.processes.map((p) => p.options.engineState)).toEqual([null, { conversationId: 'conv-1' }]);
+  });
+
+  it('starts a session marked lean with a lean process, and stores only a boolean', async () => {
+    const created = await request('/api/session', { body: { engine: 'fake' } });
+    const id = created.body.data.id;
+    expect((await request(`/api/session/${id}`, { method: 'PATCH', body: { lean: 'yes' } })).status).toBe(204);
+    expect((await store.getSession(id)).lean).toBe(false);
+    await request(`/api/session/${id}`, { method: 'PATCH', body: { lean: true, noTools: 'yes' } });
+    expect((await store.getSession(id)).noTools).toBe(false);
+    await request(`/api/session/${id}`, { method: 'PATCH', body: { noTools: true } });
+    await request(`/api/session/${id}/prompt`, { body: { text: 'hello' } });
+    await settle();
+    expect(fake.processes[0].options.lean).toBe(true);
+    expect(fake.processes[0].options.noTools).toBe(true);
   });
 
   it('answers with the manual step when an engine cannot install or sign in from the server', async () => {
@@ -685,7 +801,7 @@ describe('engine routes', () => {
     expect((await patch({ model: 'fast' })).body.field).toBe('model');
     expect((await request(`/api/sessions/${id}`, { method: 'PATCH', body: { permissionMode: 'yolo' } })).status).toBe(400);
     const stored = await store.getSession(id);
-    expect(stored).toMatchObject({ permissionMode: 'auto', effort: 'medium', model: 'sonnet' });
+    expect(stored).toMatchObject({ permissionMode: 'auto', effort: 'medium', model: 'sonnet[200k]' });
 
     expect((await patch({ permissionMode: 'plan', effort: 'high' })).status).toBe(204);
     expect(await store.getSession(id)).toMatchObject({ permissionMode: 'plan', effort: 'high' });
@@ -756,6 +872,17 @@ describe('engine routes', () => {
     await request(`/api/session/${id}/abort`, { body: {} });
   });
 
+  it('accepts the bare Claude ids sessions already store beside their [200k] forms', async () => {
+    for (const id of ['haiku', 'opus', 'opus[200k]']) {
+      const created = await request('/api/session', { body: { model: { providerID: 'anthropic', id }, location: { directory: '/work' } } });
+      expect(created.status).toBe(200);
+      expect(await store.getSession(created.body.data.id)).toMatchObject({ engine: 'claude', model: id });
+      expect((await request(`/api/session/${created.body.data.id}/model`, { body: { model: { providerID: 'anthropic', id: 'sonnet' } } })).status).toBe(204);
+    }
+    const created = await request('/api/session', { body: { location: { directory: '/work' } } });
+    expect((await request(`/api/session/${created.body.data.id}/model`, { body: { model: { providerID: 'anthropic', id: 'opus[1m]' } } })).status).toBe(400);
+  });
+
   it('starts a session on the engine and effort of the model it names', async () => {
     const created = await request('/api/session', {
       body: { model: { providerID: 'anthropic', id: 'opus', variant: 'high' }, location: { directory: '/work' } },
@@ -775,12 +902,12 @@ describe('engine routes', () => {
   it('reports a session effort other than the model default as its variant', async () => {
     const created = await request('/api/session', { body: {} });
     const id = created.body.data.id;
-    expect(created.body.data.model).toEqual({ providerID: 'anthropic', id: 'sonnet' });
-    await request(`/api/session/${id}/model`, { body: { model: { providerID: 'anthropic', id: 'sonnet', variant: 'max' } } });
-    expect((await request(`/api/session/${id}`)).body.data.model).toEqual({ providerID: 'anthropic', id: 'sonnet', variant: 'max' });
+    expect(created.body.data.model).toEqual({ providerID: 'anthropic', id: 'sonnet[200k]' });
+    await request(`/api/session/${id}/model`, { body: { model: { providerID: 'anthropic', id: 'sonnet[200k]', variant: 'max' } } });
+    expect((await request(`/api/session/${id}`)).body.data.model).toEqual({ providerID: 'anthropic', id: 'sonnet[200k]', variant: 'max' });
 
-    await request(`/api/session/${id}/model`, { body: { model: { providerID: 'anthropic', id: 'sonnet', variant: 'medium' } } });
-    expect((await request(`/api/session/${id}`)).body.data.model).toEqual({ providerID: 'anthropic', id: 'sonnet' });
+    await request(`/api/session/${id}/model`, { body: { model: { providerID: 'anthropic', id: 'sonnet[200k]', variant: 'medium' } } });
+    expect((await request(`/api/session/${id}`)).body.data.model).toEqual({ providerID: 'anthropic', id: 'sonnet[200k]' });
   });
 
   it('moves a chat to the engine of the picked model and marks one with history for handoff', async () => {
@@ -1302,7 +1429,7 @@ describe('engine routes', () => {
     // The client folds a bare list of config documents; a `data` envelope
     // failed every directory's bootstrap.
     const config = await request(`/api/config?directory=${encodeURIComponent(directory)}`);
-    expect(config.body).toEqual([{ type: 'document', info: { model: 'anthropic/sonnet' } }]);
+    expect(config.body).toEqual([{ type: 'document', info: { model: 'anthropic/sonnet[200k]' } }]);
 
     await request('/api/session', { body: { location: { directory } } });
     const projects = await request('/api/project');

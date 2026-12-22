@@ -1,5 +1,6 @@
 import os from 'node:os';
 import { spawnClaudeProcess } from './claude/platform.js';
+import { toClaudeCliModel } from './claude/model-catalog.js';
 import { spawnCodexProcess } from './codex/platform.js';
 import { spawnAgyProcess } from './antigravity/platform.js';
 
@@ -11,7 +12,7 @@ const ENGINES = {
     smallModel: /haiku/,
     spawn: (args, env) => spawnClaudeProcess(args, { cwd: os.tmpdir(), env }),
     args: (model) => [
-      '-p', '--model', model, '--output-format', 'json',
+      '-p', '--model', toClaudeCliModel(model), '--output-format', 'json',
       '--tools', '', '--strict-mcp-config', '--setting-sources', '',
       '--no-session-persistence', '--disable-slash-commands',
       '--system-prompt', 'Answer in plain text only.',

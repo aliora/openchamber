@@ -347,7 +347,7 @@ describe('engine catalog routes', () => {
     const models = modelListOutputSchema.parse(model.body);
     expect(models.location).toEqual({ directory: '/work/repo' });
     const idsOf = (providerID) => models.data.filter((entry) => entry.providerID === providerID).map((entry) => entry.id);
-    expect(idsOf('anthropic')).toEqual(['sonnet', 'opus', 'haiku']);
+    expect(idsOf('anthropic')).toEqual(['sonnet[200k]', 'sonnet', 'opus[200k]', 'opus', 'haiku[200k]', 'haiku']);
     expect(idsOf('google')).toEqual(['default', 'gemini-3.8-flash']);
     // Nothing started the read of the Codex CLI, so its fallback list is served.
     expect(idsOf('openai')).toEqual(['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5']);
@@ -362,18 +362,19 @@ describe('engine catalog routes', () => {
     // The variants are the efforts the session model route accepts.
     const variantsOf = (providerID, id) => models.data
       .find((entry) => entry.providerID === providerID && entry.id === id).variants.map((variant) => variant.id);
-    expect(variantsOf('anthropic', 'opus')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(variantsOf('anthropic', 'opus[200k]')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
     expect(variantsOf('openai', 'gpt-5.5')).toEqual(['low', 'medium', 'high', 'xhigh']);
     expect(variantsOf('google', 'gemini-3.8-flash')).toEqual(['low', 'medium', 'high']);
     expect(variantsOf('google', 'default')).toEqual([]);
     // Sizes the CLI states, the conservative ones where it states none, and 0 where none is known.
     const limitOf = (id) => models.data.find((entry) => entry.id === id).limit;
-    expect(models.data.find((entry) => entry.id === 'sonnet').family).toBe('claude-sonnet');
+    expect(models.data.find((entry) => entry.id === 'sonnet[200k]').family).toBe('claude-sonnet');
+    expect(limitOf('sonnet[200k]')).toEqual({ context: 200_000, output: 128_000 });
     expect(limitOf('sonnet')).toEqual({ context: 1_000_000, output: 128_000 });
     expect(limitOf('gpt-5.5')).toEqual({ context: 272_000, output: 32_000 });
     expect(limitOf('gemini-3.8-flash')).toEqual({ context: 0, output: 0 });
 
-    expect(modelDefaultOutputSchema.parse(modelDefault.body).data).toMatchObject({ id: 'sonnet', providerID: 'anthropic' });
+    expect(modelDefaultOutputSchema.parse(modelDefault.body).data).toMatchObject({ id: 'sonnet[200k]', providerID: 'anthropic' });
 
     // Ready only when the CLI is installed and signed in; never `disabled`, which hides a provider.
     expect(providerListOutputSchema.parse(provider.body).data).toEqual([

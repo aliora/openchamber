@@ -38,7 +38,9 @@ response carries `X-Speech-Model` and `X-Speech-Language`.
   `/api/dictation/ws` WebSocket endpoint (auth-gated the same way as the
   terminal WS: UI session token or `oc_url_token`, plus origin check).
   Created from the startup pipeline (`startup-pipeline-runtime.js`) before
-  the generic OpenCode proxy so routes are not shadowed.
+  the generic OpenCode proxy so routes are not shadowed. It returns its
+  service so Vega's fallback voice (`../vega/fallback-speech.js`) uses the
+  same worker and model downloads instead of starting a second worker.
 - `stream-manager.js` — `DictationStreamManager`, one per WS connection.
   Chunk reordering by `seq` + ack, resampling to the provider rate, segment
   splitting inside pauses, silence suppression by PCM peak, partial-transcript

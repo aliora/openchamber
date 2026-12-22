@@ -1236,14 +1236,14 @@ describe("the engine catalog read through the client", () => {
       ["google", "Antigravity", "auto"],
       ["openai", "Codex", "auto"],
     ])
-    expect(catalog.default).toEqual({ id: "sonnet", providerID: "anthropic" })
+    expect(catalog.default).toEqual({ id: "sonnet[200k]", providerID: "anthropic" })
 
     // The config store offers a provider that is not disabled and has an enabled model.
     expect(catalog.providers.every((provider) => provider.activation !== "disabled")).toBe(true)
     expect(catalog.models.every((model) => model.enabled)).toBe(true)
 
     const modelsOf = (providerID: string) => catalog.models.filter((model) => model.providerID === providerID)
-    expect(modelsOf("anthropic").map((model) => model.id)).toEqual(["sonnet", "opus", "haiku"])
+    expect(modelsOf("anthropic").map((model) => model.id)).toEqual(["sonnet[200k]", "sonnet", "opus[200k]", "opus", "haiku[200k]", "haiku"])
     expect(modelsOf("google").map((model) => model.id)).toEqual(["default", "gemini-3.8-flash"])
     expect(modelsOf("openai")).toHaveLength(8)
 
@@ -1253,6 +1253,8 @@ describe("the engine catalog read through the client", () => {
     expect(variantsOf("gemini-3.8-flash")).toEqual(["low", "medium", "high"])
     expect(variantsOf("default")).toEqual([])
 
+    const standardSonnet = catalog.models.find((model) => model.id === "sonnet[200k]")
+    expect(standardSonnet?.limit?.context).toBe(200_000)
     const sonnet = catalog.models.find((model) => model.id === "sonnet")
     expect(sonnet?.limit).toEqual({ context: 1_000_000, output: 128_000 })
     expect(sonnet?.capabilities.input).toEqual(["text", "image", "pdf", "video"])

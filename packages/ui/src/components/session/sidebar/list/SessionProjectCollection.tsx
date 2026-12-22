@@ -32,7 +32,7 @@ import type { SessionTreeItemProps } from '../sessions/SessionTreeItem';
 import { useArchivedAutoFolders } from '../folders/useArchivedAutoFolders';
 import { ProjectSessionSelectionEffect } from '../projects/useProjectSessionSelection';
 import type { WorktreeMetadata } from '@/types/worktree';
-import { buildActiveSessionNode, useSessionProjectCollection } from './sessionCollection';
+import { buildActiveSessionNode, selectVegaZoneRoots, useSessionProjectCollection } from './sessionCollection';
 import { useChildStoreManager } from '@/sync/sync-context';
 import { useGlobalSyncStore } from '@/sync/global-sync-store';
 import { createSessionOwnershipIndex } from '../sessions/sessionOwnership';
@@ -50,7 +50,7 @@ import { resolveSidebarGrouping, useSessionDisplayStore } from '@/stores/useSess
 import { holdOrder, rankByLatestActivity } from './projectSort';
 import type { DeleteSessionConfirmState } from '../sessions/useSessionActions';
 import { useExpandedParents } from '../sessions/useExpandedParents';
-import { getChatsRootFromDirectory, isChatDirectoryPath } from '@/lib/chatDirectories';
+import { getChatsRootFromDirectory, getVegaRoot, isChatDirectoryPath } from '@/lib/chatDirectories';
 import { useChatsRoot } from '@/hooks/useChatsRoot';
 import { isCapacitorApp } from '@/lib/platform';
 import { countSessionTreeQueryMatches, deriveTimelineActivityItems, matchZoneSessionsForSidebarQuery, pruneSessionTreeForSidebarQuery } from '../recent/activitySections';
@@ -83,10 +83,6 @@ import { revealAllSessions } from '../sessionSidebarReveal';
 // have opened one: an agent turn finishing in its directory (at once), or the
 // user coming back to the window (when its answer is older than this).
 const SIDEBAR_MISSING_CHANGE_REQUEST_RETURN_MS = 60_000;
-
-// A stable empty array: without a chats group the sections hook must not see a
-// new reference on every render.
-const EMPTY_STANDALONE_GROUPS: SessionGroup[] = [];
 
 const EMPTY_ZONE_ITEMS: ReturnType<typeof deriveTimelineActivityItems> = [];
 const EMPTY_WORK_ENTRIES: readonly SessionSidebarWorkEntry[] = [];
@@ -329,9 +325,24 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
         .map((session) => buildActiveSessionNode(collection.childrenMap, session)),
     };
   }, [collection.chatSessions, collection.childrenMap, collection.nestedSessionIds, knownChatsRoot, topology.isVSCode]);
+  const vegaRoot = getVegaRoot();
+  const vegaGroup = React.useMemo<SessionGroup | null>(() => {
+    if (topology.isVSCode || collection.vegaSessions.length === 0) return null;
+    return {
+      id: 'vega',
+      label: '',
+      branch: null,
+      description: null,
+      isMain: true,
+      worktree: null,
+      directory: vegaRoot,
+      sessions: selectVegaZoneRoots(collection.vegaSessions, collection.nestedSessionIds)
+        .map((session) => buildActiveSessionNode(collection.childrenMap, session)),
+    };
+  }, [collection.childrenMap, collection.nestedSessionIds, collection.vegaSessions, topology.isVSCode, vegaRoot]);
   const standaloneGroups = React.useMemo<SessionGroup[]>(
-    () => chatGroup ? [chatGroup] : EMPTY_STANDALONE_GROUPS,
-    [chatGroup],
+    () => [chatGroup, vegaGroup].filter((group): group is SessionGroup => group !== null),
+    [chatGroup, vegaGroup],
   );
   const { projectSections, groupSearchDataByGroup, sectionsForRender, flatSectionsForRender } = useSessionSidebarSections({
     normalizedProjects: topology.projects,
@@ -1134,6 +1145,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     sections: orderedSectionsForRender,
     authoritativeSections: projectSections,
     chatGroup,
+    vegaGroup,
     pinnedItems,
     pinnedWorktrees: pinnedWorktreeEntries,
     workEntries,
@@ -1172,7 +1184,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     currentSessionId,
     runIndex,
     hosts: sidebarHosts,
-  }), [currentSessionId, runIndex, sidebarHosts, attentionItems, runningItems, scheduledItems, groupScheduled, sessionSortOrder, view.statusFilter, chatGroup, projectView.collapsedActivities, pinnedItems, pinnedWorktreeEntries, workEntries, timeEntries, draftPlacement, movedSessionIds, movedGroupKeys, zoneSessionIds, detailedZoneRows, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupSearchDataByGroup, groupStatusByKey, orderedSectionsForRender, projectSections, collapsedGroups, projectView.collapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.normalizedSessionSearchQuery, view.showOnlyMainWorkspace, visibleCountByContainer, worktreeArchiveAnchors, liveSpaceIds]);
+  }), [currentSessionId, runIndex, sidebarHosts, attentionItems, runningItems, scheduledItems, groupScheduled, sessionSortOrder, view.statusFilter, chatGroup, vegaGroup, projectView.collapsedActivities, pinnedItems, pinnedWorktreeEntries, workEntries, timeEntries, draftPlacement, movedSessionIds, movedGroupKeys, zoneSessionIds, detailedZoneRows, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupSearchDataByGroup, groupStatusByKey, orderedSectionsForRender, projectSections, collapsedGroups, projectView.collapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.normalizedSessionSearchQuery, view.showOnlyMainWorkspace, visibleCountByContainer, worktreeArchiveAnchors, liveSpaceIds]);
   React.useEffect(() => {
     onSearchMatchCountChange(sidebarRowModel.searchMatchCount);
   }, [onSearchMatchCountChange, sidebarRowModel.searchMatchCount]);

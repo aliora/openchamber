@@ -84,3 +84,35 @@ describe('dictation service with ElevenLabs', () => {
     }
   });
 });
+
+describe('dictation service sherpa runtime', () => {
+  let dataDir;
+  let service;
+
+  beforeEach(() => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-dictation-runtime-'));
+  });
+
+  afterEach(() => {
+    service?.shutdown();
+    service = undefined;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it('reports the runtime in the status and installs only when asked', async () => {
+    const installs = [];
+    service = createDictationService({
+      modelsDir: path.join(dataDir, 'speech-models'),
+      installRuntime: async (options) => installs.push(options),
+    });
+
+    const status = await service.getStatus();
+    expect(status.runtime).toEqual({ available: true, installing: false, progress: null, error: null });
+    expect(installs).toEqual([]);
+
+    // The bundled platform package resolves here, so there is nothing to fetch.
+    expect(service.requestRuntimeInstall()).toEqual({ ok: true, installed: true });
+    expect(installs).toEqual([]);
+    expect(process.env.OPENCHAMBER_SPEECH_RUNTIME_DIR).toBe(path.join(dataDir, 'speech-runtime'));
+  });
+});

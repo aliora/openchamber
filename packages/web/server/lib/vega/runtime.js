@@ -1,0 +1,336 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { z } from 'zod';
+import { WebSocketServer } from 'ws';
+
+import { isEnterpriseMode } from '../enterprise-mode.js';
+import { isUnsafeUnauthenticatedLanAllowed } from '../security/bind-host.js';
+import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed } from '../security/request-security.js';
+import { internalAuthHeaders } from '../ui-auth/internal-credential.js';
+import { createAccountChoice } from './accounts.js';
+import { createBrain, isBrainTitle } from './brain.js';
+import { mainSessionFor } from './main-session.js';
+import { createBroker } from './broker.js';
+import { resolveGeminiKey } from './config.js';
+import { createConversationLog } from './conversation-log.js';
+import { createFallbackBrain } from './fallback-brain.js';
+import { openVegaTranscriber } from './stt.js';
+import { speakWithSay, synthesizeWithPiper } from './fallback-speech.js';
+import { createFallbackVoiceSession } from './fallback-voice.js';
+import { createGeminiLiveSession } from './gemini-live.js';
+import { createGeminiTts } from './gemini-tts.js';
+import { LOCAL_HOST_ID, createHostRegistry, readVegaHosts } from './hosts.js';
+import { createJobStore } from './jobs.js';
+import { createManager } from './manager.js';
+import { readVegaSettings } from './settings.js';
+import { createSpeechOut } from './speech-out.js';
+import { createVegaHome } from './vega-home.js';
+import { EXPLAIN_WARM_UP_PROMPT } from './tools.js';
+
+const VEGA_WS_PATH = '/api/vega/ws';
+const VEGA_WS_MAX_PAYLOAD_BYTES = 512 * 1024;
+const VEGA_WS_HEARTBEAT_INTERVAL_MS = 30000;
+const READER_MAX_TURNS = 10;
+const LOCAL_SPEECH_LINE = 'Gemini sesi şu an yok, yerel sesle konuşuyorum.';
+
+const parseRequestPathname = (url) => {
+  try {
+    return new URL(url, 'http://localhost').pathname;
+  } catch {
+    return String(url ?? '').split('?')[0];
+  }
+};
+
+const localHostLabel = () => os.hostname().replace(/\.local$/, '');
+
+const pickedAccountSchema = z.object({ accountId: z.string().min(1) });
+
+/**
+ * Registers `/api/vega/ws` behind the same origin and UI-auth gate as the dictation socket, and owns the
+ * broker's lifetime. The broker starts with the server when Vega is enabled, so jobs persisted before a
+ * restart are followed again, and otherwise on the first connection after it is enabled.
+ */
+export function createVegaRuntime({
+  server,
+  uiAuthController,
+  isRequestOriginAllowed,
+  rejectWebSocketUpgrade,
+  dataDir,
+  getPort,
+  readSettingsFromDiskMigrated,
+  env = process.env,
+  createGemini = createGeminiLiveSession,
+  dictationService,
+  platform = process.platform,
+  fetchImpl = fetch,
+  logger = console,
+}) {
+  const vegaDir = path.join(dataDir, 'vega');
+  const conversationLog = createConversationLog({ dir: path.join(vegaDir, 'conversations'), logger });
+  let settings = readVegaSettings({});
+  let broker = null;
+  let starting = null;
+  let stopped = false;
+  let routeBrainSend = null;
+
+  const refreshSettings = async () => {
+    settings = readVegaSettings(await readSettingsFromDiskMigrated());
+    return settings;
+  };
+
+  const geminiKey = () => resolveGeminiKey(settings.geminiEndpoint, env).key;
+
+  const localUrl = () => `http://127.0.0.1:${getPort()}`;
+
+  const notify = (title, body) => {
+    void fetchImpl(`${localUrl()}/api/notifications/emit`, {
+      method: 'POST',
+      headers: { ...internalAuthHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, body, tag: 'vega' }),
+    }).catch((error) => logger.warn('[vega] notification failed:', error.message));
+  };
+
+  const startBroker = async () => {
+    fs.mkdirSync(vegaDir, { recursive: true });
+    let remoteHosts = [];
+    try {
+      remoteHosts = await readVegaHosts(dataDir);
+    } catch (error) {
+      logger.warn('[vega] vega-hosts.json ignored:', error.message);
+    }
+    const hosts = createHostRegistry({
+      hosts: [{ id: LOCAL_HOST_ID, label: localHostLabel(), url: localUrl(), headers: internalAuthHeaders() }, ...remoteHosts],
+      fetchImpl,
+      onReconnect: (hostId) => void broker?.refreshHostJobs(hostId),
+    });
+    const accountChoice = createAccountChoice(path.join(vegaDir, 'accounts.json'));
+    const vegaHome = createVegaHome({ hosts, file: path.join(vegaDir, 'homes.json') });
+    // The group only tidies the sidebar: a host that cannot make one still runs the session, at the top level.
+    const homeFor = (hostId, directory) =>
+      vegaHome.homeFor(hostId, directory).catch((error) => logger.warn('[vega] no Vega group session:', error.message));
+    // The account Vega picked on that host, unless it is at its limit and the host's limit order (Settings →
+    // Engines) names the next one; a host without that route keeps the pick.
+    const vegaAccount = async (hostId) => {
+      const preferred = accountChoice.get(hostId);
+      const picked = await hosts
+        .getJson(hostId, `/api/engines/claude/limit-fallback/account?preferred=${encodeURIComponent(preferred)}`)
+        .catch(() => null);
+      return pickedAccountSchema.safeParse(picked).data?.accountId ?? preferred;
+    };
+    const adopted = new Set();
+    // Every session Vega opens itself starts on the account Vega was switched to on that host, under its group.
+    const vegaHosts = {
+      ...hosts,
+      createRestrictedSession: async (hostId, options) =>
+        hosts.createRestrictedSession(hostId, { ...options, accountId: await vegaAccount(hostId), parentID: await homeFor(hostId, options.directory) }),
+      adoptSession: async (hostId, sessionId, directory) => {
+        if (adopted.has(sessionId)) return;
+        adopted.add(sessionId);
+        await vegaHome.adopt(hostId, sessionId, directory).catch((error) => logger.warn('[vega] session stays outside its group:', error.message));
+      },
+    };
+    const manager = createManager({
+      hosts: vegaHosts,
+      directory: vegaDir,
+      stateFile: path.join(vegaDir, 'manager.json'),
+      vaultDir: settings.vaultDir,
+    });
+    const fallbackBrain = createFallbackBrain({ hosts: vegaHosts, directory: vegaDir, stateFile: path.join(vegaDir, 'brain.json') });
+    // Its own session: every turn carries up to 6 KB of a file, so it is replaced sooner than the fallback brain.
+    const reader = createFallbackBrain({
+      hosts: vegaHosts,
+      directory: vegaDir,
+      stateFile: path.join(vegaDir, 'reader.json'),
+      title: 'Vega Okuyucu',
+      warmUpPrompt: EXPLAIN_WARM_UP_PROMPT,
+      maxTurns: READER_MAX_TURNS,
+    });
+    const brain = createBrain({
+      hosts: vegaHosts,
+      homeFor,
+      accountFor: vegaAccount,
+      directory: vegaDir,
+      permissionModeFor: () => ({ permissionMode: 'auto' }),
+      brainModel: () => settings.brainModel,
+    });
+    routeBrainSend = ({ callerSessionId, sessionId }) =>
+      brain.isBrain(LOCAL_HOST_ID, callerSessionId)
+        ? mainSessionFor({
+            sessionId,
+            parentOf: (id) => vegaHosts.sessionParent(LOCAL_HOST_ID, id),
+            isHome: (id) => vegaHome.isHome(LOCAL_HOST_ID, id),
+            isBrain: async (id) => brain.isBrain(LOCAL_HOST_ID, id) || isBrainTitle(await vegaHosts.sessionTitle(LOCAL_HOST_ID, id)),
+          })
+        : sessionId;
+    const speakLocally =
+      platform === 'darwin' ? (text) => speakWithSay(text, { turkishVoice: settings.fallbackVoice }) : (text) => synthesizeWithPiper(text, dictationService);
+    // The key is read for every line, so one saved while the server runs is used from the next line on.
+    const speakWithGemini = (text) => {
+      const apiKey = geminiKey();
+      if (!apiKey) throw new Error('no Gemini key');
+      return createGeminiTts({ apiKey, endpoint: settings.geminiEndpoint, fetchImpl })(text);
+    };
+    const speechOut = createSpeechOut({
+      primary: speakWithGemini,
+      fallback: speakLocally,
+      onFallback: (reason) => {
+        logger.warn('[vega] Gemini text-to-speech unavailable, the local voice speaks:', reason);
+        broker?.injectText(LOCAL_SPEECH_LINE, { role: 'narrator', source: 'system' });
+      },
+    });
+    // The microphone and the voice stay on this machine; every heard sentence goes to the brain session as it is.
+    const createFallback = dictationService
+      ? () =>
+          createFallbackVoiceSession({
+            openTranscriber: async () =>
+              openVegaTranscriber({ settings, apiKey: geminiKey(), endpoint: settings.geminiEndpoint, dictationService, fetchImpl, logger }),
+            synthesize: speechOut.synthesize,
+            logger,
+          })
+      : undefined;
+    return createBroker({
+      createGemini,
+      createFallback,
+      fallbackBrain,
+      brain,
+      speechOut,
+      reader,
+      jobs: createJobStore({ persistPath: path.join(vegaDir, 'jobs.json') }),
+      hosts: vegaHosts,
+      accountChoice,
+      vegaHome,
+      manager,
+      settings: () => settings,
+      // The free-tier key only works on Vertex AI, the paid AI Studio key only on AI Studio; the stored key is the user's choice for either.
+      getApiKey: geminiKey,
+      getVoiceBlockReason: () => {
+        if (isEnterpriseMode()) return 'Ses kapalı: kurumsal modda Gemini kullanılamaz';
+        return dictationService ? null : 'Ses kapalı: yerel konuşma tanıma hazır değil';
+      },
+      notify,
+      geminiUrl: env.VEGA_GEMINI_URL || undefined,
+      injectMode: env.VEGA_INJECT_MODE === 'realtimeText' ? 'realtime' : 'clientContent',
+      honestyLogPath: path.join(vegaDir, 'honesty.log'),
+      auditLogPath: path.join(vegaDir, 'auto-approvals.jsonl'),
+      // Without UI auth on a LAN-exposed server anyone on the network could open the grant.
+      isConversationGrantAllowed: () => Boolean(uiAuthController?.enabled) || !isUnsafeUnauthenticatedLanAllowed(env),
+      conversationLog,
+      platform,
+      logger,
+    });
+  };
+
+  const ensureBroker = async () => {
+    if (broker) return broker;
+    starting ??= startBroker().then(
+      (created) => {
+        broker = created;
+        return created;
+      },
+      (error) => {
+        starting = null;
+        throw error;
+      },
+    );
+    return starting;
+  };
+
+  const wsServer = new WebSocketServer({ noServer: true, maxPayload: VEGA_WS_MAX_PAYLOAD_BYTES });
+
+  wsServer.on('connection', async (socket) => {
+    const heartbeat = setInterval(() => {
+      if (socket.readyState === 1) socket.ping();
+    }, VEGA_WS_HEARTBEAT_INTERVAL_MS);
+    socket.on('close', () => clearInterval(heartbeat));
+    socket.on('error', () => {});
+    // A client says hello as soon as the socket opens, before settings are read and the broker is up.
+    const early = [];
+    const holdEarly = (data, isBinary) => early.push([data, isBinary]);
+    socket.on('message', holdEarly);
+    try {
+      if (!(await refreshSettings()).enabled) {
+        socket.send(JSON.stringify({ type: 'error', message: 'Vega ayarlardan kapalı.' }));
+        socket.close(1008, 'vega disabled');
+        return;
+      }
+      const ready = await ensureBroker();
+      if (socket.readyState !== socket.OPEN) return;
+      ready.attachClient(socket);
+      socket.off('message', holdEarly);
+      for (const [data, isBinary] of early) socket.emit('message', data, isBinary);
+    } catch (error) {
+      logger.warn('[vega] connection failed:', error.message);
+      socket.close(1011, 'vega unavailable');
+    }
+  });
+
+  const upgradeHandler = (req, socket, head) => {
+    if (parseRequestPathname(req.url) !== VEGA_WS_PATH) return;
+
+    const handleUpgrade = async () => {
+      try {
+        if (isOpaqueOriginRequest(req)) {
+          rejectWebSocketUpgrade(socket, 403, 'Invalid origin');
+          return;
+        }
+        if (!uiAuthController?.enabled && !(await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed))) {
+          rejectWebSocketUpgrade(socket, 403, 'Invalid origin');
+          return;
+        }
+        if (uiAuthController?.enabled) {
+          const sessionToken = await uiAuthController?.ensureSessionToken?.(req, null);
+          if (!sessionToken) {
+            rejectWebSocketUpgrade(socket, 401, 'UI authentication required');
+            return;
+          }
+          if (!(await isRequestOriginAllowed(req))) {
+            rejectWebSocketUpgrade(socket, 403, 'Invalid origin');
+            return;
+          }
+        }
+        wsServer.handleUpgrade(req, socket, head, (ws) => {
+          wsServer.emit('connection', ws, req);
+        });
+      } catch {
+        rejectWebSocketUpgrade(socket, 500, 'Upgrade failed');
+      }
+    };
+
+    void handleUpgrade();
+  };
+
+  server.on('upgrade', upgradeHandler);
+
+  void refreshSettings()
+    .then((current) => (current.enabled && !stopped ? ensureBroker() : null))
+    .catch((error) => logger.warn('[vega] broker did not start:', error.message));
+
+  return {
+    /** The session a prompt sent through OpenChamber's session.send goes to; the brain's input reaches a job's main session. */
+    routeSessionSend: (request) => (routeBrainSend ? routeBrainSend(request) : request.sessionId),
+    /** Deletes the conversation history; a running broker also forgets it in memory and tells every client. */
+    async clearHistory() {
+      const running = broker ?? (await starting?.catch(() => null));
+      if (running) await running.clearHistory();
+      else conversationLog.clear();
+    },
+    /** Rebuilds the broker so hosts and the memory folder saved in Settings apply; open calls end and reconnect. */
+    async restart() {
+      const previous = broker ?? (await starting?.catch(() => null));
+      broker = null;
+      starting = null;
+      for (const client of wsServer.clients) client.close(1012, 'vega restarting');
+      await previous?.stop();
+      if ((await refreshSettings()).enabled && !stopped) await ensureBroker();
+    },
+    async stop() {
+      stopped = true;
+      server.off('upgrade', upgradeHandler);
+      for (const client of wsServer.clients) client.close(1001, 'server shutting down');
+      wsServer.close();
+      await broker?.stop();
+    },
+  };
+}

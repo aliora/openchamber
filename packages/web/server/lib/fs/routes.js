@@ -627,6 +627,12 @@ export const registerFsRoutes = (app, dependencies) => {
   const managedRoots = [path.resolve(openchamberUserConfigRoot), chatsRoot];
   // A relocated chats root keeps the chats created under the config root valid.
   const chatsRoots = [...new Set([chatsRoot, path.join(openchamberUserConfigRoot, 'chats')])];
+  const vegaRoot = path.join(openchamberUserConfigRoot, 'vega');
+  // Vega's own sessions (its manager, fallback brain, reader) run here; the sidebar lists them in a zone of their own.
+  const vegaRoots = () => fsPromises.realpath(vegaRoot).then(
+    (canonicalVegaRoot) => ({ vegaRoot, canonicalVegaRoot }),
+    () => ({}),
+  );
   const previewGrants = createPreviewGrants({ crypto });
   const realpathCache = createRealpathCache({
     realpath: fsPromises.realpath.bind(fsPromises),
@@ -820,7 +826,8 @@ export const registerFsRoutes = (app, dependencies) => {
           return undefined;
         }),
       ]);
-      return res.json({ home, chatsRoot, canonicalChatsRoot, canonicalLegacyChatsRoot });
+      const vega = await vegaRoots();
+      return res.json({ home, chatsRoot, canonicalChatsRoot, canonicalLegacyChatsRoot, ...vega });
     } catch (error) {
       console.error('Failed to resolve home directory:', error);
       return res.status(500).json({ error: (error && error.message) || 'Failed to resolve home directory' });
@@ -1002,6 +1009,21 @@ export const registerFsRoutes = (app, dependencies) => {
       }
       return res.status(500).json({ error: 'Failed to stat directory' });
     }
+  });
+
+  const MAX_REALPATHS = 50;
+  // Vega checks a remote path against its allowed roots and secret names only after
+  // symlinks are resolved; this host is the only one that can resolve them.
+  app.get('/api/fs/realpath', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const paths = new URL(req.url, 'http://openchamber.local').searchParams.getAll('path').map((entry) => entry.trim());
+    if (paths.length === 0 || paths.length > MAX_REALPATHS || paths.some((entry) => !entry)) {
+      return res.status(400).json({ error: 'Path is required' });
+    }
+    const resolved = await Promise.all(
+      paths.map((entry) => fsPromises.realpath(path.resolve(normalizeDirectoryPath(entry))).catch(() => null)),
+    );
+    return res.json({ paths: resolved });
   });
 
   // A bare file name an agent wrote without its folder (`Foo.tsx:12`): the

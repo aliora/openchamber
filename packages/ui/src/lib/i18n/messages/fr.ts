@@ -8,6 +8,7 @@ import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
 import { composerControlsI18n } from './composer-controls.i18n';
 import { draftHostI18n } from './draft-host.i18n';
 import { sessionTransferI18n } from './session-transfer.i18n';
+import { limitFallbackI18n } from './limit-fallback.i18n';
 import { hostsI18n } from './hosts.i18n';
 import { sessionSortI18n } from './session-sort.i18n';
 import { scheduledTaskHostsI18n } from './scheduled-task-hosts.i18n';
@@ -32,6 +33,8 @@ import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { overviewI18n } from './overview.i18n';
+import { vegaI18n } from './vega.i18n';
+import { vegaHistoryI18n } from './vega-history.i18n';
 import { isolatedSpacesI18n } from './isolated-spaces.i18n';
 import { sourceBoardI18n } from './source-board.i18n';
 import { stacksI18n } from './stacks.i18n';
@@ -173,6 +176,7 @@ export const dict = {
   ...composerControlsI18n.fr,
   ...draftHostI18n.fr,
   ...sessionTransferI18n.fr,
+  ...limitFallbackI18n.fr,
   ...hostsI18n.fr,
   ...sessionSortI18n.fr,
   ...scheduledTaskHostsI18n.fr,
@@ -197,6 +201,8 @@ export const dict = {
   ...sidebarWorkI18n.fr,
   ...worktreeArchiveI18n.fr,
   ...overviewI18n.fr,
+  ...vegaI18n.fr,
+  ...vegaHistoryI18n.fr,
   ...isolatedSpacesI18n.fr,
   ...sourceBoardI18n.fr,
   ...stacksI18n.fr,
@@ -491,6 +497,7 @@ export const dict = {
   'sessions.sidebar.empty.noMatches.description': 'Essayez un autre titre, branche, dossier ou chemin.',
   'sessions.sidebar.empty.noMatches.searchArchive': 'Rechercher dans les archives',
   'sessions.sidebar.activity.chatsTitle': 'Discussions',
+  'sessions.sidebar.activity.vegaTitle': 'Vega',
   'sessions.sidebar.activity.chatsEmpty': 'Aucune discussion pour le moment.',
   'sessions.sidebar.session.status.failed': 'Le dernier tour a échoué',
   'sessions.sidebar.session.liveState.waitingPermission': 'Attend une autorisation',

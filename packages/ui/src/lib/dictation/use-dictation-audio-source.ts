@@ -3,8 +3,8 @@
  *
  * Captures mono audio via getUserMedia, taps it with a ScriptProcessorNode
  * (universally supported, including iOS WKWebView), resamples Float32 to
- * 16 kHz PCM16LE, and emits ~1-second base64 chunks plus a normalized RMS
- * level for the waveform.
+ * 16 kHz PCM16LE, and emits fixed-size PCM segments (~1 second by default,
+ * shorter for live voice) plus a normalized RMS level for the waveform.
  *
  * The level is delivered by subscription rather than React state: it updates
  * on every audio callback (~12 Hz), and routing that through state re-rendered
@@ -14,7 +14,9 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 export interface DictationAudioSourceConfig {
-    onPcmSegment: (base64Pcm: string) => void;
+    onPcmSegment: (pcm: Int16Array) => void;
+    /** Samples per segment at 16 kHz. */
+    segmentSamples?: number;
     onError?: (error: Error) => void;
 }
 
@@ -28,7 +30,7 @@ export interface DictationAudioSource {
 }
 
 const OUTPUT_RATE = 16000;
-const CHUNK_SAMPLES = OUTPUT_RATE; // ~1s per chunk
+const DEFAULT_SEGMENT_SAMPLES = OUTPUT_RATE;
 
 const getAudioContextCtor = (): typeof AudioContext | null => {
     if (typeof window === 'undefined') {
@@ -81,7 +83,7 @@ const concatInt16 = (a: Int16Array, b: Int16Array): Int16Array => {
     return out;
 };
 
-const int16ToBase64 = (pcm: Int16Array): string => {
+export const int16ToBase64 = (pcm: Int16Array): string => {
     const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
     let binary = '';
     for (let i = 0; i < bytes.length; i++) {
@@ -147,6 +149,7 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
 
     const onPcmSegmentRef = useRef(config.onPcmSegment);
     const onErrorRef = useRef(config.onError);
+    const segmentSamples = config.segmentSamples ?? DEFAULT_SEGMENT_SAMPLES;
     useEffect(() => {
         onPcmSegmentRef.current = config.onPcmSegment;
         onErrorRef.current = config.onError;
@@ -219,10 +222,10 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
                 const next = resampleToPcm16(input, context.sampleRate, OUTPUT_RATE);
                 graph.pending = concatInt16(graph.pending, next);
 
-                while (graph.pending.length >= CHUNK_SAMPLES) {
-                    const chunk = graph.pending.slice(0, CHUNK_SAMPLES);
-                    graph.pending = graph.pending.slice(CHUNK_SAMPLES);
-                    onPcmSegmentRef.current(int16ToBase64(chunk));
+                while (graph.pending.length >= segmentSamples) {
+                    const chunk = graph.pending.slice(0, segmentSamples);
+                    graph.pending = graph.pending.slice(segmentSamples);
+                    onPcmSegmentRef.current(chunk);
                 }
             };
 
@@ -245,7 +248,7 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
             graphRef.current = emptyGraph();
             throw error instanceof Error ? error : new Error(String(error));
         }
-    }, [emitLevel]);
+    }, [emitLevel, segmentSamples]);
 
     const stop = useCallback(async () => {
         const graph = graphRef.current;
@@ -274,7 +277,7 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
         const pending = graph.pending;
         graph.pending = new Int16Array(0);
         if (pending.length > 0) {
-            onPcmSegmentRef.current(int16ToBase64(pending));
+            onPcmSegmentRef.current(pending);
         }
 
         if (graph.context) {

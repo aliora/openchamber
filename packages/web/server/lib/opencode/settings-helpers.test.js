@@ -859,6 +859,10 @@ describe('settings registry gate', () => {
     agentControlToolEnabled: true, agentScheduleToolEnabled: true, agentWebToolEnabled: true, browserProvider: 'builtin', agentMemoryToolEnabled: true, agentKnowledgeToolEnabled: true, agentNotifyToolEnabled: true, agentRenderToolEnabled: true, agentWorkflowToolEnabled: true, agentToolsCodeMode: true, isolatedSpacesEnabled: true, isolatedSpacesIdleStop: { enabled: true, hours: 4 }, isolatedSpacesSshHost: 'me@box.local:2222', openCodeUpdateToastDismissedVersion: '1.0.0',
     autoDeleteEnabled: true, autoDeleteAfterDays: 30, sessionRetentionOnlyArchived: false, sessionRetentionAction: 'archive', mergedWorktreeCleanupEnabled: true, worktreeArchiveOnDoneEnabled: true, terminalShell: 'zsh', terminalLoginShells: ['zsh'],
     openInAppId: 'vscode', dictationEnabled: true, sttProvider: 'local', sttServerUrl: 'http://localhost:8001/v1', sttModel: 'm', sttLocalModel: 'm', sttLanguage: 'en', sttVocabulary: ['zone', 'deploy'],
+    vegaEnabled: true, vegaDefaultHostId: 'local', vegaVoice: 'en-us-enya', vegaModel: 'gemini-4-live', vegaSilenceTimeoutSec: 60,
+    vegaCriticalPatterns: ['git push'], vegaVoiceApprovable: ['git status'], vegaVaultDir: '/home/testuser/vault', vegaVoiceEngine: 'fallback', vegaFallbackVoice: 'Yelda', vegaBrainModel: 'sonnet', vegaSttPrimary: 'whisper-base', vegaSttFallback: 'text', vegaSttHints: ['Gate'],
+    vegaGeminiEndpoint: 'vertex', vegaVertexProject: '123456789012', vegaVertexRegion: 'us-central1', vegaEndOfSpeechMs: 500,
+    limitFallback: { enabled: true, scope: 'all', order: [{ engine: 'claude', accountId: 'default' }], returnOnReset: true, notify: true },
     tunnelProvider: 'cloudflare', tunnelMode: 'quick', tunnelHttpsPort: 8443, tunnelBootstrapTtlMs: 600000, tunnelSessionTtlMs: 86400000, managedLocalTunnelConfigPath: '/tmp/x',
     managedRemoteTunnelHostname: 'x.example', managedRemoteTunnelToken: 'token', managedRemoteTunnelPresets: [{ id: 'a', name: 'A', hostname: 'a.example' }],
     managedRemoteTunnelSelectedPresetId: 'a', managedRemoteTunnelPresetTokens: { a: 'token' },
@@ -937,6 +941,40 @@ describe('settings registry gate', () => {
     });
     expect(result.sttProvider).toBe('elevenlabs');
     expect(result.sttVocabulary).toEqual(['zone', 'Pi5']);
+  });
+
+  it('clamps the Vega silence timeout and keeps bounded Vega pattern lists', () => {
+    const helpers = createTestHelpers();
+    expect(helpers.sanitizeSettingsUpdate({ vegaSilenceTimeoutSec: 3 }).vegaSilenceTimeoutSec).toBe(15);
+    expect(helpers.sanitizeSettingsUpdate({ vegaSilenceTimeoutSec: 9000 }).vegaSilenceTimeoutSec).toBe(600);
+    expect(helpers.sanitizeSettingsUpdate({ vegaSilenceTimeoutSec: '60' })).toEqual({});
+    expect(helpers.sanitizeSettingsUpdate({ vegaVoiceEngine: 'gemini' })).toEqual({ vegaVoiceEngine: 'gemini' });
+    expect(helpers.sanitizeSettingsUpdate({ vegaVoiceEngine: 'cloud' })).toEqual({});
+    expect(helpers.sanitizeSettingsUpdate({ vegaBrainModel: 'sonnet' })).toEqual({ vegaBrainModel: 'sonnet' });
+    expect(helpers.sanitizeSettingsUpdate({ vegaBrainModel: 'gpt' })).toEqual({});
+    expect(helpers.sanitizeSettingsUpdate({ vegaSttPrimary: 'gemini-3.8-flash', vegaSttFallback: 'text' })).toEqual({ vegaSttPrimary: 'gemini-3.8-flash', vegaSttFallback: 'text' });
+    expect(helpers.sanitizeSettingsUpdate({ vegaSttPrimary: 'whisper-large', vegaSttFallback: 'gemini-3.5-flash' })).toEqual({});
+    expect(helpers.sanitizeSettingsUpdate({ vegaSttHints: [' Gate ', 'Gate', '', 7] })).toEqual({ vegaSttHints: ['Gate'] });
+    expect(helpers.sanitizeSettingsUpdate({ vegaGeminiEndpoint: 'aistudio', vegaVertexRegion: ' europe-west4 ', vegaVertexProject: '' }))
+      .toEqual({ vegaGeminiEndpoint: 'aistudio', vegaVertexRegion: 'europe-west4', vegaVertexProject: '' });
+    expect(helpers.sanitizeSettingsUpdate({ vegaGeminiEndpoint: 'openai', vegaVertexRegion: 'evil.com/x', vegaVertexProject: 'a b' })).toEqual({});
+    expect(helpers.sanitizeSettingsUpdate({ vegaEndOfSpeechMs: 700 })).toEqual({ vegaEndOfSpeechMs: 700 });
+    expect(helpers.sanitizeSettingsUpdate({ vegaEndOfSpeechMs: 100 })).toEqual({});
+    expect(helpers.sanitizeSettingsUpdate({ limitFallback: { enabled: 'yes', order: [{ engine: 'claude', accountId: 'default' }, { engine: 'gpt', accountId: 'x' }] } })).toEqual({
+      limitFallback: { enabled: false, scope: 'all', order: [{ engine: 'claude', accountId: 'default' }], returnOnReset: true, notify: true },
+    });
+
+    const patterns = Array.from({ length: 25 }, (_, index) => `cmd${index}`);
+    const result = helpers.sanitizeSettingsUpdate({
+      vegaCriticalPatterns: [' git push ', 'git push', '', 7, 'x'.repeat(81), ...patterns],
+      vegaVoiceApprovable: 'ls',
+      vegaVoice: 'x'.repeat(129),
+      vegaEnabled: 'yes',
+    });
+    expect(result.vegaCriticalPatterns).toEqual(['git push', ...patterns.slice(0, 19)]);
+    expect(result).not.toHaveProperty('vegaVoiceApprovable');
+    expect(result).not.toHaveProperty('vegaVoice');
+    expect(result).not.toHaveProperty('vegaEnabled');
   });
 
   it('drops keys the registry does not list, computed flags, and desktop-shell-owned keys', () => {

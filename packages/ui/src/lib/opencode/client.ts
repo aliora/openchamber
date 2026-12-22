@@ -658,6 +658,8 @@ const fsHomeResponseSchema = z.object({
   chatsRoot: fsAbsolutePathSchema.optional(),
   canonicalChatsRoot: fsAbsolutePathSchema.optional(),
   canonicalLegacyChatsRoot: fsAbsolutePathSchema.optional(),
+  vegaRoot: fsAbsolutePathSchema.optional(),
+  canonicalVegaRoot: fsAbsolutePathSchema.optional(),
 })
 
 /** One context item admitted as a synthetic message; `id` is client-minted when given. */

@@ -9,6 +9,7 @@ import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
 import { composerControlsI18n } from './composer-controls.i18n';
 import { draftHostI18n } from './draft-host.i18n';
 import { sessionTransferI18n } from './session-transfer.i18n';
+import { limitFallbackI18n } from './limit-fallback.i18n';
 import { hostsI18n } from './hosts.i18n';
 import { sessionSortI18n } from './session-sort.i18n';
 import { scheduledTaskHostsI18n } from './scheduled-task-hosts.i18n';
@@ -33,6 +34,8 @@ import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { overviewI18n } from './overview.i18n';
+import { vegaI18n } from './vega.i18n';
+import { vegaHistoryI18n } from './vega-history.i18n';
 import { isolatedSpacesI18n } from './isolated-spaces.i18n';
 import { sourceBoardI18n } from './source-board.i18n';
 import { stacksI18n } from './stacks.i18n';
@@ -174,6 +177,7 @@ export const dict: Record<I18nKey, string> = {
   ...composerControlsI18n.ko,
   ...draftHostI18n.ko,
   ...sessionTransferI18n.ko,
+  ...limitFallbackI18n.ko,
   ...hostsI18n.ko,
   ...sessionSortI18n.ko,
   ...scheduledTaskHostsI18n.ko,
@@ -198,6 +202,8 @@ export const dict: Record<I18nKey, string> = {
   ...sidebarWorkI18n.ko,
   ...worktreeArchiveI18n.ko,
   ...overviewI18n.ko,
+  ...vegaI18n.ko,
+  ...vegaHistoryI18n.ko,
   ...isolatedSpacesI18n.ko,
   ...sourceBoardI18n.ko,
   ...stacksI18n.ko,
@@ -657,6 +663,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.empty.noMatches.description': '다른 제목, 브랜치, 폴더 또는 경로로 검색해 보세요.',
   'sessions.sidebar.empty.noMatches.searchArchive': '보관함에서 검색',
   'sessions.sidebar.activity.chatsTitle': '채팅',
+  'sessions.sidebar.activity.vegaTitle': 'Vega',
   'sessions.sidebar.activity.chatsEmpty': '아직 채팅이 없습니다.',
   'sessions.sidebar.session.status.failed': '마지막 턴이 실패했습니다',
   'sessions.sidebar.session.liveState.waitingPermission': '권한 필요',

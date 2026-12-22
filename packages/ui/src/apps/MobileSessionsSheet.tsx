@@ -55,6 +55,7 @@ import { HostMark } from '@/components/ui/HostMark';
 import { useHostLabelFormatter } from '@/components/session/sidebar/hosts/useHostSessionActions';
 import { useHostsStore } from '@/lib/hosts/hosts-store';
 import { useMobileHostOrder } from './useMobileHostOrder';
+import { VegaSidebarEntry } from '@/components/vega/VegaSidebarEntry';
 
 type MobileSessionsSheetProps = {
   open: boolean;
@@ -78,6 +79,7 @@ type MobileSessionsSheetProps = {
     onOpenUsage: () => void;
     /** The overview of what waits, runs and looks done; absent while the feature is not in this build. */
     onOpenOverview?: () => void;
+    onOpenVega: () => void;
   };
 };
 
@@ -242,6 +244,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   // clipped overflow swallowed the footer.
   const surfaceContent = (
       <div className="flex min-h-0 flex-1 flex-col">
+        {footer && !editingOrder ? <VegaSidebarEntry onOpen={footer.onOpenVega} className="mx-3 mb-1 h-10 w-auto" /> : null}
         {empty ? (
           <div className="min-h-0 flex-1">
             <MobileSessionsEmpty

@@ -2194,6 +2194,43 @@ describe('fs stat directory error handling', () => {
     await handler({ body: { paths: Array.from({ length: 201 }, (_, index) => `/repo-${index}`) } }, tooMany);
     expect(tooMany.statusCode).toBe(400);
   });
+
+  it('resolves paths through symlinks for a remote caller, null for a missing one', async () => {
+    const { app, getRoute } = createRouteRegistry();
+    const links = { '/repo/readme-link.txt': '/home/user/.ssh/id_rsa', '/repo': '/repo' };
+    registerFsRoutes(app, {
+      os: { homedir: () => '/home/user' },
+      path: path.posix,
+      fsPromises: {
+        realpath: async (targetPath) => {
+          if (links[targetPath]) return links[targetPath];
+          throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+        },
+        stat: vi.fn(),
+        readdir: vi.fn(async () => []),
+      },
+      spawn: vi.fn(),
+      crypto: { randomUUID: () => 'job-0' },
+      normalizeDirectoryPath: (p) => p,
+      resolveProjectDirectory: async () => ({ directory: '/repo' }),
+      buildAugmentedPath: () => '/usr/bin',
+      resolveGitBinaryForSpawn: () => 'git',
+      openchamberUserConfigRoot: '/home/user/.config',
+    });
+    const handler = getRoute('GET', '/api/fs/realpath');
+
+    const response = createMockResponse();
+    await handler({ url: '/api/fs/realpath?path=/repo&path=/repo/readme-link.txt&path=/repo/gone' }, response);
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toEqual({ paths: ['/repo', '/home/user/.ssh/id_rsa', null] });
+    expect(response.getHeader('Cache-Control')).toBe('no-store');
+
+    for (const query of ['', 'path=%20', Array.from({ length: 51 }, (_, index) => `path=/r${index}`).join('&')]) {
+      const invalid = createMockResponse();
+      await handler({ url: `/api/fs/realpath?${query}` }, invalid);
+      expect(invalid.statusCode).toBe(400);
+    }
+  });
 });
 
 describe('fs managed chats root', () => {
@@ -2450,6 +2487,21 @@ describe('canonical managed roots with real filesystem aliases', () => {
     await write({ body: { path: path.join(config, 'settings.json'), content: '{}' } }, outside);
     expect(outside.statusCode).toBe(400);
     expect(outside.body).toEqual({ error: 'Directory parameter or active project is required' });
+  });
+
+  it('names the Vega root once Vega has made it, raw and canonical', async context => {
+    const { getRoute, canonicalHome, config } = await setup(context);
+    const before = createMockResponse();
+    await getRoute('GET', '/api/fs/home')({}, before);
+    expect(before.body).not.toHaveProperty('vegaRoot');
+
+    await nativeFs.mkdir(path.join(config, 'vega'), { recursive: true });
+    const after = createMockResponse();
+    await getRoute('GET', '/api/fs/home')({}, after);
+    expect(after.body).toMatchObject({
+      vegaRoot: path.join(config, 'vega'),
+      canonicalVegaRoot: path.join(canonicalHome, '.config/openchamber/vega'),
+    });
   });
 
   it('reports on-disk home casing on a case-insensitive macOS volume', { skip: process.platform !== 'darwin' }, async context => {

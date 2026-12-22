@@ -7,6 +7,7 @@ import {
   buildSidebarSessionProjection,
   getDescendantIds,
   partitionSidebarSessions,
+  selectVegaZoneRoots,
   projectSidebarActiveSessions,
   projectSidebarCollection,
 } from './sessionCollection';
@@ -153,10 +154,35 @@ describe('projectSidebarCollection', () => {
     expect(partitionSidebarSessions([managed, project], false).chatSessions.map((entry) => entry.id)).toEqual(['managed']);
   });
 
+  test('keeps Vega\'s own sessions in their projection, out of the projects and the chats', () => {
+    const manager = session('manager', '/home/.config/openchamber/vega');
+    const canonical = session('reader', '/HOME/.config/openchamber/vega');
+    const project = session('project', '/workspace/a');
+    const partition = partitionSidebarSessions([manager, canonical, project], false);
+
+    expect(partition.vegaSessions.map((entry) => entry.id)).toEqual(['manager', 'reader']);
+    expect(partition.projectSessions.map((entry) => entry.id)).toEqual(['project']);
+    expect(partition.chatSessions).toEqual([]);
+    expect(partitionSidebarSessions([manager], true).vegaSessions).toEqual([]);
+  });
+
+  test('lists the sessions the Vega group holds in its place, with their own subagents still nested', () => {
+    const home = { ...session('home', '/home/.config/openchamber/vega'), title: 'Vega' };
+    const manager = { ...session('manager', '/home/.config/openchamber/vega'), parentID: 'home' };
+    const reader = { ...session('reader', '/home/.config/openchamber/vega'), parentID: 'home' };
+    const subagent = { ...session('subagent', '/home/.config/openchamber/vega'), parentID: 'manager' };
+    const loose = session('loose', '/home/.config/openchamber/vega');
+    const archived = { ...session('archived', '/home/.config/openchamber/vega'), parentID: 'home', time: { created: 1, updated: 1, archived: 2 } };
+
+    const roots = selectVegaZoneRoots([home, manager, reader, subagent, loose, archived], new Set(['manager', 'reader', 'subagent', 'archived']));
+
+    expect(roots.map((entry) => entry.id)).toEqual(['manager', 'reader', 'loose']);
+  });
+
   test('keeps managed Chats out of the VS Code sidebar', () => {
     const managed = session('managed', '/home/.config/openchamber/chats/2026-08-24/session-managed');
 
-    expect(partitionSidebarSessions([managed], true)).toEqual({ projectSessions: [], chatSessions: [] });
+    expect(partitionSidebarSessions([managed], true)).toEqual({ projectSessions: [], chatSessions: [], vegaSessions: [] });
     expect(projectSidebarCollection({
       globalActiveSessions: [managed],
       liveSessions: [],
@@ -309,6 +335,8 @@ opencodeClient.getFilesystemHomeInfo = async () => ({
   home: '/home',
   canonicalChatsRoot: '/HOME/.config/openchamber/chats',
   canonicalLegacyChatsRoot: '/HOME/.config/openchamber/chats',
+  vegaRoot: '/home/.config/openchamber/vega',
+  canonicalVegaRoot: '/HOME/.config/openchamber/vega',
 });
 await ensureChatsRootDirectory();
 opencodeClient.getFilesystemHomeInfo = originalHomeInfo;

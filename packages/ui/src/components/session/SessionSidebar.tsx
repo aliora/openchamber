@@ -18,6 +18,7 @@ import { useSessionProjectViewState } from './sidebar/projects/useSessionProject
 import { useProjectRepoStatus } from './sidebar/projects/useProjectRepoStatus';
 import { ProjectEditDialog } from '@/components/layout/ProjectEditDialog';
 import { SidebarHeader } from './sidebar/shell/SidebarHeader';
+import { VegaSidebarEntry } from '@/components/vega/VegaSidebarEntry';
 import { useShowHostLists } from './sidebar/hosts/useShowHostLists';
 import { SidebarFooter } from './sidebar/shell/SidebarFooter';
 import { SidebarSearchEmptyState } from './sidebar/shell/SidebarSearchEmptyState';
@@ -703,6 +704,8 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
       )}
     >
       {header}
+
+      {isVSCode ? null : <VegaSidebarEntry className="mx-2 mb-1 w-auto" />}
 
       {collection}
 

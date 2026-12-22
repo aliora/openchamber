@@ -4,6 +4,7 @@ import { summarizeText, sanitizeForTTS, sanitizeForNote } from '../text/summariz
 
 import { detectTextLanguage, languageOfLocale, pickVoiceForLanguage } from './language-detect.js';
 import { ENTERPRISE_MODE_ERROR, isEnterpriseMode } from '../enterprise-mode.js';
+import { describeKeyClient, logKeyChanges } from './key-audit.js';
 import { describeVoiceKeys, readVoiceKey, updateVoiceKeys } from './voice-keys.js';
 
 // HTTP header values must be printable latin1; macOS voice names can be localized
@@ -13,7 +14,7 @@ export function speechVoiceHeaderValue(voice) {
   return encodeURIComponent(voice);
 }
 
-export function registerTtsRoutes(app, { sayTTSCapability }) {
+export function registerTtsRoutes(app, { sayTTSCapability, tunnelAuthController, uiAuthController }) {
   let ttsModulePromise = null;
   const getTtsModule = async () => {
     if (!ttsModulePromise) {
@@ -27,12 +28,15 @@ export function registerTtsRoutes(app, { sayTTSCapability }) {
     res.json(describeVoiceKeys());
   });
 
-  app.put('/api/voice/keys', express.json({ limit: '16kb' }), (req, res) => {
+  app.put('/api/voice/keys', express.json({ limit: '16kb' }), async (req, res) => {
+    let result;
     try {
-      res.json(updateVoiceKeys(req.body));
+      result = updateVoiceKeys(req.body);
     } catch (error) {
-      res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid voice keys' });
+      return res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid voice keys' });
     }
+    logKeyChanges(result.changes, await describeKeyClient(req, res, { tunnelAuthController, uiAuthController }));
+    res.json(result.state);
   });
 
   app.post('/api/voice/token', async (req, res) => {

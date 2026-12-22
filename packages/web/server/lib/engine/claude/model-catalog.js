@@ -4,13 +4,39 @@ import { z } from 'zod';
 import { terminateChild } from '../cli-platform.js';
 import { spawnClaudeProcess } from './platform.js';
 
+// Claude Code runs the 5.x models with a 1M context window under every model
+// id, and keeps them at the standard 200K only when the process has
+// CLAUDE_CODE_DISABLE_1M_CONTEXT set. A smaller window compacts sooner and
+// re-reads less per turn, so the catalog lists each of these models twice under
+// the same name: the `[200k]` id, and the bare id, which sessions already
+// store, on the long window. The model's context limit tells them apart.
+const NATIVE_1M_MODEL = /^claude-(opus|sonnet|haiku|fable)-5(-|$)/;
+const NATIVE_1M_ID = /^(opus|sonnet|haiku|fable)$|^claude-(opus|sonnet|haiku|fable)-5(-|$)/;
+const STANDARD_CONTEXT_SUFFIX = '[200k]';
+const LONG_CONTEXT_LIMIT = { context: 1_000_000 };
+
+const isStandardContextModel = (id) => typeof id === 'string' && id.endsWith(STANDARD_CONTEXT_SUFFIX);
+
+/** The `--model` value of a catalog id. */
+export const toClaudeCliModel = (id) => (isStandardContextModel(id) ? id.slice(0, -STANDARD_CONTEXT_SUFFIX.length) : id);
+
+/** The environment a Claude process for `id` runs with. */
+export const claudeModelEnvironment = (id, env) => (isStandardContextModel(id)
+  ? { ...env, CLAUDE_CODE_DISABLE_1M_CONTEXT: '1' }
+  : env);
+
+/** The context window of a model id beyond the engine's standard one, if any. */
+export const claudeModelLimit = (id) => (!isStandardContextModel(id) && NATIVE_1M_ID.test(id ?? '') ? LONG_CONTEXT_LIMIT : undefined);
+
+const withContextVariants = (model) => [{ ...model, id: `${model.id}${STANDARD_CONTEXT_SUFFIX}` }, model];
+
 export const CLAUDE_FALLBACK_CATALOG = {
   models: [
     { id: 'sonnet', name: 'Claude Sonnet', family: 'claude-sonnet' },
     { id: 'opus', name: 'Claude Opus', family: 'claude-opus' },
     { id: 'haiku', name: 'Claude Haiku', family: 'claude-haiku' },
-  ],
-  defaultModel: 'sonnet',
+  ].flatMap(withContextVariants),
+  defaultModel: 'sonnet[200k]',
 };
 
 const READ_TIMEOUT_MS = 20_000;
@@ -36,6 +62,8 @@ const initializeResponseSchema = z.object({
 
 const listedModelSchema = z.object({
   value: z.string().min(1),
+  resolvedModel: z.string().optional(),
+  overflow: z.boolean().optional(),
   displayName: z.string().min(1).optional(),
   supportedEffortLevels: z.array(z.string()).optional(),
 });
@@ -52,8 +80,11 @@ const toClaudeModelCatalog = (listed) => {
   const models = listed.flatMap((entry) => {
     const parsed = listedModelSchema.safeParse(entry);
     if (!parsed.success || parsed.data.value === CLI_DEFAULT_MODEL) return [];
-    const { value, displayName, supportedEffortLevels } = parsed.data;
-    return [{ id: value, name: displayName ?? value, efforts: supportedEffortLevels ?? [] }];
+    const { value, resolvedModel, overflow, displayName, supportedEffortLevels } = parsed.data;
+    const name = displayName ?? value;
+    const efforts = supportedEffortLevels ?? [];
+    const model = { id: value, name, efforts };
+    return !overflow && NATIVE_1M_MODEL.test(resolvedModel ?? '') ? withContextVariants(model) : [model];
   });
   if (models.length === 0) return null;
   const listedIds = new Set(models.map((model) => model.id));

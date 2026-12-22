@@ -109,6 +109,10 @@ export function createDictationRuntime({
     }
   });
 
+  app.post('/api/dictation/runtime/install', (_req, res) => {
+    res.json(service.requestRuntimeInstall());
+  });
+
   app.delete('/api/dictation/models/:modelId', async (req, res) => {
     try {
       const result = await service.deleteModel(req.params.modelId);
@@ -288,5 +292,5 @@ export function createDictationRuntime({
     service.shutdown();
   };
 
-  return { stop };
+  return { stop, service };
 }

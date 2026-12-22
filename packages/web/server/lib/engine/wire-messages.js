@@ -17,9 +17,11 @@ const FINISH_BY_OUTCOME = new Map([
   ['succeeded', 'stop'],
   ['failed', 'error'],
   ['interrupted', 'unknown'],
+  // The turn goes on in another message, as after a step of an OpenCode run.
+  ['continued', 'tool-calls'],
 ]);
 
-/** The `finish` of an assistant message whose turn ended with `outcome`. */
+/** The `finish` of an assistant message that ended with `outcome`. */
 export const toWireFinish = (outcome) => FINISH_BY_OUTCOME.get(outcome) ?? 'unknown';
 
 // Stored records are read with defaults rather than trusted: records written
@@ -87,7 +89,7 @@ const storedMessage = z.object({
   completedAt: timestamp.optional().catch(undefined),
   agent: z.string().min(1).optional().catch(undefined),
   model: z.string().min(1).optional().catch(undefined),
-  outcome: z.enum(['succeeded', 'failed', 'interrupted']).optional().catch(undefined),
+  outcome: z.enum(['succeeded', 'failed', 'interrupted', 'continued']).optional().catch(undefined),
   tokens: storedTokens.optional().catch(undefined),
   error: z.object({ type: z.string(), message: z.string() }).optional().catch(undefined),
   parts: z.array(storedPart.nullable().catch(null)).catch([]),
@@ -233,7 +235,7 @@ const toWireMessages = (records, context, running) => records.flatMap((record) =
     return isContextOnlyPrompt(message) ? synthetic : [...synthetic, toWireUser(message)];
   }
   const assistant = toWireAssistant(message, context, running);
-  if (running) return [assistant];
+  if (running || message.outcome === 'continued') return [assistant];
   const idle = toWireIdle(message);
   turnStart.set(idle, assistant.time.created);
   return [assistant, idle];

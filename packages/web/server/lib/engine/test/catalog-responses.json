@@ -5,6 +5,52 @@
     },
     "data": [
       {
+        "id": "sonnet[200k]",
+        "modelID": "sonnet[200k]",
+        "providerID": "anthropic",
+        "family": "claude-sonnet",
+        "name": "Claude Sonnet",
+        "capabilities": {
+          "tools": true,
+          "input": [
+            "text",
+            "image",
+            "pdf",
+            "video"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "variants": [
+          {
+            "id": "low"
+          },
+          {
+            "id": "medium"
+          },
+          {
+            "id": "high"
+          },
+          {
+            "id": "xhigh"
+          },
+          {
+            "id": "max"
+          }
+        ],
+        "time": {
+          "released": 0
+        },
+        "cost": [],
+        "status": "active",
+        "enabled": true,
+        "limit": {
+          "context": 200000,
+          "output": 128000
+        }
+      },
+      {
         "id": "sonnet",
         "modelID": "sonnet",
         "providerID": "anthropic",
@@ -51,6 +97,52 @@
         }
       },
       {
+        "id": "opus[200k]",
+        "modelID": "opus[200k]",
+        "providerID": "anthropic",
+        "family": "claude-opus",
+        "name": "Claude Opus",
+        "capabilities": {
+          "tools": true,
+          "input": [
+            "text",
+            "image",
+            "pdf",
+            "video"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "variants": [
+          {
+            "id": "low"
+          },
+          {
+            "id": "medium"
+          },
+          {
+            "id": "high"
+          },
+          {
+            "id": "xhigh"
+          },
+          {
+            "id": "max"
+          }
+        ],
+        "time": {
+          "released": 0
+        },
+        "cost": [],
+        "status": "active",
+        "enabled": true,
+        "limit": {
+          "context": 200000,
+          "output": 128000
+        }
+      },
+      {
         "id": "opus",
         "modelID": "opus",
         "providerID": "anthropic",
@@ -93,6 +185,52 @@
         "enabled": true,
         "limit": {
           "context": 1000000,
+          "output": 128000
+        }
+      },
+      {
+        "id": "haiku[200k]",
+        "modelID": "haiku[200k]",
+        "providerID": "anthropic",
+        "family": "claude-haiku",
+        "name": "Claude Haiku",
+        "capabilities": {
+          "tools": true,
+          "input": [
+            "text",
+            "image",
+            "pdf",
+            "video"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "variants": [
+          {
+            "id": "low"
+          },
+          {
+            "id": "medium"
+          },
+          {
+            "id": "high"
+          },
+          {
+            "id": "xhigh"
+          },
+          {
+            "id": "max"
+          }
+        ],
+        "time": {
+          "released": 0
+        },
+        "cost": [],
+        "status": "active",
+        "enabled": true,
+        "limit": {
+          "context": 200000,
           "output": 128000
         }
       },
@@ -561,8 +699,8 @@
       "directory": "/work/repo"
     },
     "data": {
-      "id": "sonnet",
-      "modelID": "sonnet",
+      "id": "sonnet[200k]",
+      "modelID": "sonnet[200k]",
       "providerID": "anthropic",
       "family": "claude-sonnet",
       "name": "Claude Sonnet",
@@ -602,7 +740,7 @@
       "status": "active",
       "enabled": true,
       "limit": {
-        "context": 1000000,
+        "context": 200000,
         "output": 128000
       }
     }

@@ -230,6 +230,11 @@ describe('tunnel-host response compression', () => {
 });
 
 describe('relay host WebSocket allowlist', () => {
+  test('allows the Vega voice socket', () => {
+    expect(isAllowedRelayWebSocketPath('/api/vega/ws')).toBe(true);
+    expect(isAllowedRelayWebSocketPath('/api/vega/ws/x')).toBe(false);
+  });
+
   test('allows only the exact dev-server tunnel path', () => {
     expect(isAllowedRelayWebSocketPath('/api/dev-tunnel')).toBe(true);
     expect(isAllowedRelayWebSocketPath('/api/dev-tunnel/')).toBe(false);

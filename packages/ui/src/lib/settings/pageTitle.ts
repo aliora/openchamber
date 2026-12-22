@@ -34,6 +34,7 @@ const SETTINGS_PAGE_TITLE_KEYS = {
   snippets: 'settings.page.snippets.title',
   notifications: 'settings.page.notifications.title',
   voice: 'settings.page.voice.title',
+  vega: 'settings.page.vega.title',
   tunnel: 'settings.page.tunnel.title',
   'isolated-spaces': 'settings.openchamber.spaces.title',
   about: 'settings.page.about.title',

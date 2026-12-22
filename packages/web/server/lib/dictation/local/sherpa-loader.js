@@ -16,7 +16,7 @@ const require = createRequire(import.meta.url);
 
 let cached = null;
 
-function sherpaPlatformPackageName(platform = process.platform, arch = process.arch) {
+export function sherpaPlatformPackageName(platform = process.platform, arch = process.arch) {
   const normalizedPlatform = platform === 'win32' ? 'win' : platform;
   return `sherpa-onnx-${normalizedPlatform}-${arch}`;
 }
@@ -69,8 +69,39 @@ function resolveSherpaLibDir(platform = process.platform, arch = process.arch) {
     const unpacked = dir.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
     return existsSync(unpacked) ? unpacked : dir;
   } catch {
+    return resolveInstalledRuntimeDir(packageName);
+  }
+}
+
+/**
+ * A platform package installed on demand by sherpa-runtime.js, under
+ * OPENCHAMBER_SPEECH_RUNTIME_DIR (set by the dictation service and inherited
+ * by the worker process).
+ */
+function resolveInstalledRuntimeDir(packageName) {
+  const runtimeDir = process.env.OPENCHAMBER_SPEECH_RUNTIME_DIR;
+  if (!runtimeDir) {
     return null;
   }
+  const dir = path.join(runtimeDir, 'node_modules', packageName);
+  return existsSync(path.join(dir, 'package.json')) ? dir : null;
+}
+
+/**
+ * Package managers that nest the platform package under sherpa-onnx-node
+ * (bun, pnpm) hide it from this module's own resolution.
+ */
+function resolvesFromSherpaNode(packageName) {
+  try {
+    createRequire(require.resolve('sherpa-onnx-node')).resolve(`${packageName}/package.json`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isSherpaRuntimeAvailable() {
+  return resolveSherpaLibDir() !== null || resolvesFromSherpaNode(sherpaPlatformPackageName());
 }
 
 /**

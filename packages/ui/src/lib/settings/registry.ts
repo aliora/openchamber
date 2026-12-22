@@ -36,7 +36,9 @@ import { useMessageQueueStore } from '@/stores/messageQueueStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useUIStore, type FileEditorKeymap, type LargeTextPasteBehavior } from '@/stores/useUIStore';
 import { isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
+import { VEGA_BRAIN_MODELS, VEGA_STT_FALLBACK_ENGINES, VEGA_STT_PRIMARY_ENGINES, VEGA_GEMINI_ENDPOINTS, VEGA_SILENCE_TIMEOUT_MAX_SEC, VEGA_SILENCE_TIMEOUT_MIN_SEC, VEGA_VOICE_ENGINES, sanitizeVegaPatterns } from '@/lib/vega/vega-settings';
 import { z } from 'zod';
+import { limitFallbackSettingsSchema } from '@/lib/limitFallback';
 import { hostLabelsSchema, parseEngineAppearance, parseHostLogos } from '@/lib/engineAppearance';
 import { hostAppearanceStampsSchema } from '@/lib/settings/host-appearance';
 import {
@@ -195,6 +197,9 @@ const parseDraftStarters: SettingsParser<DraftStarterRef[]> = mapParser(fromSche
 const parseWorkStatusHiddenSections: SettingsParser<string[]> = mapParser(fromSchema(z.array(z.unknown())), (value) => sanitizeWorkStatusHiddenSections(value));
 const parseLargeTextPasteBehavior: SettingsParser<LargeTextPasteBehavior> = parseOneOf(['ask', 'attach', 'inline', 'inline-double-paste']);
 const parseFileEditorKeymap: SettingsParser<FileEditorKeymap> = parseOneOf(['default', 'vim']);
+const parseVegaPatterns: SettingsParser<string[]> = mapParser(parseStringList, sanitizeVegaPatterns);
+// The Vertex project and region become part of a hostname; empty means the server default.
+const parseVegaCloudId: SettingsParser<string> = fromSchema(z.string().trim().regex(/^[a-z0-9-]{0,63}$/));
 
 /**
  * Removing a built-in starter must stay a durable choice, so the list is only
@@ -364,6 +369,29 @@ export const SETTINGS_REGISTRY = {
   sttLocalModel: field({ scope: 'instance', parse: parseTrimmedStringUpTo(256), ui: configField('sttLocalModel') }),
   sttLanguage: field({ scope: 'profile', parse: parseTrimmedStringUpTo(64), ui: configField('sttLanguage') }),
   sttVocabulary: field({ scope: 'profile', parse: parseStringList, ui: configField('sttVocabulary') }),
+
+  // ── Vega voice assistant (instance: the server's broker reads them) ──
+  vegaEnabled: field({ scope: 'instance', parse: parseBoolean, ui: uiStore('vegaEnabled', (v) => useUIStore.getState().setVegaEnabled(v)) }),
+  vegaDefaultHostId: field({ scope: 'instance', parse: parseTrimmedStringUpTo(128) }),
+  vegaVoice: field({ scope: 'instance', parse: parseTrimmedStringUpTo(128) }),
+  vegaModel: field({ scope: 'instance', parse: parseTrimmedStringUpTo(128) }),
+  vegaSilenceTimeoutSec: field({ scope: 'instance', parse: parseIntegerInRange(VEGA_SILENCE_TIMEOUT_MIN_SEC, VEGA_SILENCE_TIMEOUT_MAX_SEC) }),
+  vegaCriticalPatterns: field({ scope: 'instance', parse: parseVegaPatterns }),
+  vegaVoiceApprovable: field({ scope: 'instance', parse: parseVegaPatterns }),
+  vegaVaultDir: field({ scope: 'instance', parse: parseTrimmedStringUpTo(1024) }),
+  vegaVoiceEngine: field({ scope: 'instance', parse: fromSchema(z.enum(VEGA_VOICE_ENGINES)) }),
+  vegaBrainModel: field({ scope: 'instance', parse: fromSchema(z.enum(VEGA_BRAIN_MODELS)) }),
+  vegaSttPrimary: field({ scope: 'instance', parse: fromSchema(z.enum(VEGA_STT_PRIMARY_ENGINES)) }),
+  vegaSttFallback: field({ scope: 'instance', parse: fromSchema(z.enum(VEGA_STT_FALLBACK_ENGINES)) }),
+  vegaSttHints: field({ scope: 'instance', parse: parseVegaPatterns }),
+  vegaFallbackVoice: field({ scope: 'instance', parse: parseTrimmedStringUpTo(128) }),
+  vegaGeminiEndpoint: field({ scope: 'instance', parse: parseOneOf(VEGA_GEMINI_ENDPOINTS) }),
+  vegaVertexProject: field({ scope: 'instance', parse: parseVegaCloudId }),
+  vegaVertexRegion: field({ scope: 'instance', parse: parseVegaCloudId }),
+  vegaEndOfSpeechMs: field({ scope: 'instance', parse: fromSchema(z.union([z.literal(300), z.literal(500), z.literal(700)])) }),
+
+  // ── Limit fallback (instance: account ids belong to the host; lib/engine/limit-fallback.js reads it) ──
+  limitFallback: field({ scope: 'instance', parse: fromSchema(limitFallbackSettingsSchema) }),
 
   // ── Tunnels (instance) ──
   tunnelProvider: field({ scope: 'instance', parse: mapParser(parseNonEmptyTrimmedString, (value) => value.toLowerCase()) }),

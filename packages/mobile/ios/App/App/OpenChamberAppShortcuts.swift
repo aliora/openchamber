@@ -1,6 +1,6 @@
 import AppIntents
 
-// App Shortcuts, so "New Session" also shows up in the Shortcuts app and Siri can run it.
+// App Shortcuts, so "New Session" and "Call Vega" also show up in the Shortcuts app and Siri can run it.
 //
 // The Control Center control's OpenNewSessionIntent (OpenChamberControl.swift) answers with an
 // OpenURLIntent for `openchamber://new`. The system honours that from a control, but Shortcuts
@@ -36,6 +36,19 @@ struct NewSessionShortcutIntent: AppIntent {
 }
 
 @available(iOS 18.0, *)
+struct OpenVegaIntent: AppIntent {
+    static let title: LocalizedStringResource = "Call Vega"
+    static let description = IntentDescription("Opens OpenChamber on Vega in call mode, with the microphone on.")
+    static let openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        ShortcutRequestInbox.deliverVegaCall()
+        return .result()
+    }
+}
+
+@available(iOS 18.0, *)
 struct OpenChamberAppShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -47,6 +60,16 @@ struct OpenChamberAppShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "New Session",
             systemImageName: "plus.bubble"
+        )
+        AppShortcut(
+            intent: OpenVegaIntent(),
+            phrases: [
+                "Call Vega in \(.applicationName)",
+                "Open Vega in \(.applicationName)",
+                "Talk to Vega in \(.applicationName)",
+            ],
+            shortTitle: "Call Vega",
+            systemImageName: "phone.fill"
         )
     }
 }

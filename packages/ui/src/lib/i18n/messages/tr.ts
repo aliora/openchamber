@@ -8,6 +8,7 @@ import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
 import { composerControlsI18n } from './composer-controls.i18n';
 import { draftHostI18n } from './draft-host.i18n';
 import { sessionTransferI18n } from './session-transfer.i18n';
+import { limitFallbackI18n } from './limit-fallback.i18n';
 import { hostsI18n } from './hosts.i18n';
 import { sessionSortI18n } from './session-sort.i18n';
 import { scheduledTaskHostsI18n } from './scheduled-task-hosts.i18n';
@@ -32,6 +33,8 @@ import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { overviewI18n } from './overview.i18n';
+import { vegaI18n } from './vega.i18n';
+import { vegaHistoryI18n } from './vega-history.i18n';
 import { isolatedSpacesI18n } from './isolated-spaces.i18n';
 import { sourceBoardI18n } from './source-board.i18n';
 import { stacksI18n } from './stacks.i18n';
@@ -112,6 +115,7 @@ export const dict = {
   ...composerControlsI18n.tr,
   ...draftHostI18n.tr,
   ...sessionTransferI18n.tr,
+  ...limitFallbackI18n.tr,
   ...hostsI18n.tr,
   ...sessionSortI18n.tr,
   ...scheduledTaskHostsI18n.tr,
@@ -136,6 +140,8 @@ export const dict = {
   ...sidebarWorkI18n.tr,
   ...worktreeArchiveI18n.tr,
   ...overviewI18n.tr,
+  ...vegaI18n.tr,
+  ...vegaHistoryI18n.tr,
   ...isolatedSpacesI18n.tr,
   ...sourceBoardI18n.tr,
   ...stacksI18n.tr,
@@ -578,6 +584,7 @@ export const dict = {
   'sessions.sidebar.empty.noMatches.description': 'Farklı bir başlık, branch, klasör veya yol deneyin.',
   'sessions.sidebar.empty.noMatches.searchArchive': 'Arşivde ara',
   'sessions.sidebar.activity.chatsTitle': 'Sohbetler',
+  'sessions.sidebar.activity.vegaTitle': 'Vega',
   'chat.chatInput.chooseProject': 'Proje seç',
   'sessions.sidebar.header.projectDisplay.label': 'Projeleri göster',
   'sessions.sidebar.header.projectDisplay.all': 'Tüm projeler',

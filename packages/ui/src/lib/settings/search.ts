@@ -1286,6 +1286,13 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['engine', 'account', 'profile', 'claude', 'codex', 'antigravity', 'login', 'default'],
   },
   {
+    id: 'providers.limit-fallback',
+    page: 'providers',
+    titleKey: 'engines.limitFallback.title',
+    descriptionKey: 'engines.limitFallback.description',
+    keywords: ['limit', 'quota', 'fallback', 'failover', 'switch account', 'next account', 'usage limit', 'vega'],
+  },
+  {
     id: 'providers.models',
     page: 'providers',
     titleKey: 'settings.providers.page.models.title',
@@ -1410,6 +1417,13 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'voice',
     titleKey: 'settings.voice.page.section.speechRecognition',
     keywords: ['stt', 'dictation', 'voice input', 'transcribe', 'whisper', 'parakeet', 'microphone', 'elevenlabs', 'scribe', 'vocabulary', 'turbo'],
+  },
+  {
+    id: 'vega.enable',
+    page: 'vega',
+    titleKey: 'settings.voice.page.section.vega',
+    descriptionKey: 'settings.voice.page.vega.enableInfo',
+    keywords: ['vega', 'assistant', 'gemini', 'live', 'voice conversation', 'call', 'voice engine', 'fallback', 'yelda', 'privacy'],
   },
   {
     id: 'tunnel.provider',

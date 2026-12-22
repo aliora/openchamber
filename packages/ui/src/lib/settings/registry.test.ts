@@ -180,6 +180,21 @@ describe('settings registry', () => {
     expect(SETTINGS_REGISTRY.sttVocabulary.scope).toBe('profile');
   });
 
+  test('clamps the Vega silence timeout and bounds the Vega pattern lists', () => {
+    const patterns = Array.from({ length: 25 }, (_, index) => `cmd${index}`);
+    expect(parseSettingsDocument({ vegaSilenceTimeoutSec: 5, vegaCriticalPatterns: [' git push ', 'git push', 'x'.repeat(81), ...patterns] }))
+      .toEqual({ vegaSilenceTimeoutSec: 15, vegaCriticalPatterns: ['git push', ...patterns.slice(0, 19)] });
+    expect(parseSettingsDocument({ vegaSilenceTimeoutSec: 9000 })).toEqual({ vegaSilenceTimeoutSec: 600 });
+    expect(SETTINGS_REGISTRY.vegaEnabled.scope).toBe('instance');
+    expect(parseSettingsDocument({ vegaVoiceEngine: 'fallback', vegaFallbackVoice: ' Yelda ' })).toEqual({ vegaVoiceEngine: 'fallback', vegaFallbackVoice: 'Yelda' });
+    expect(parseSettingsDocument({ vegaVoiceEngine: 'cloud' })).toEqual({});
+    expect(parseSettingsDocument({ vegaGeminiEndpoint: 'vertex', vegaVertexProject: ' 123456789012 ', vegaVertexRegion: 'us-central1' }))
+      .toEqual({ vegaGeminiEndpoint: 'vertex', vegaVertexProject: '123456789012', vegaVertexRegion: 'us-central1' });
+    expect(parseSettingsDocument({ vegaGeminiEndpoint: 'openai', vegaVertexRegion: 'evil.com/x' })).toEqual({});
+    expect(parseSettingsDocument({ vegaEndOfSpeechMs: 300 })).toEqual({ vegaEndOfSpeechMs: 300 });
+    expect(parseSettingsDocument({ vegaEndOfSpeechMs: 450 })).toEqual({});
+  });
+
   test('reads the removed Sorted chat mode as collapsed activity until the user picks a mode', () => {
     expect(parseSettingsDocument({ chatRenderMode: 'sorted', activityRenderMode: 'summary' }))
       .toEqual({ chatRenderMode: 'sorted', activityRenderMode: 'collapsed' });

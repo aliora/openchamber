@@ -1,0 +1,1753 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { activityKind, activityLabel } from './activity.js';
+import { createApprovalAudit, maskSecrets } from './approval-audit.js';
+import { classifyPermission } from './critical.js';
+import { createAccountTools } from './accounts.js';
+import { KEY_REJECTED_PATTERN, describeFailure, failureDetail } from './errors.js';
+import { GROUNDED_TOOLS, correctionText, systemQuestionLevel } from './grounding.js';
+import { buildHistoryContext } from './history-context.js';
+import { LOCAL_HOST_ID } from './hosts.js';
+import { mediaKindOf, mediaPathsIn, mediaUrl, resolveMediaFile } from './media.js';
+import { createNarrator as createDefaultNarrator } from './narrator.js';
+import { formatAutoApproval, formatAutoApprovalGroup, formatPermission, formatQuestion } from './narrator-phrases.js';
+import { OPENCHAMBER_READ_TOOL_NAMES, OPENCHAMBER_WRITE_TOOL_NAMES, createOpenChamberTools } from './openchamber-tools.js';
+import { compareReading } from './read-drift.js';
+import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
+import { ACK_LINES, sanitizeSpeech, splitReply } from './spoken-reply.js';
+import { EXPLAIN_SYSTEM, VEGA_TOOLS, buildSystemInstruction, explainPrompt } from './tools.js';
+
+// Longer than any end-of-speech pause the voice engines wait for, as 16 kHz PCM16.
+const MUTE_SILENCE = Buffer.alloc(32 * 1000);
+const RECONNECT_DELAYS_MS = [500, 2000, 5000];
+const CLIENT_GONE_GRACE_MS = 10000;
+const VOICE_RETRY_AFTER_MS = 5 * 60 * 1000;
+const GEMINI_RETRY_AFTER_RATE_LIMIT_MS = 10 * 60 * 1000;
+const USER_SPEECH_QUIET_MS = 1500;
+const EARLY_ACK_MIN_SPEECH_MS = 600;
+const NOT_HEARD_LINE = 'Seni duyamadım, tekrar söyler misin?';
+const MAX_BUFFERED_AUDIO_BYTES = 16000 * 2 * 3;
+const MAX_TRANSCRIPT_TURNS = 200;
+const SLEEP_AFTER_TOOL_MS = 1500;
+// The ceiling on "for the whole conversation": after an hour or 200 approvals the grant asks again.
+const GRANT_MAX_MS = 60 * 60 * 1000;
+const GRANT_MAX_APPROVALS = 200;
+const APPROVAL_LINE_WINDOW_MS = 10000;
+const MAX_REMEMBERED_PERMISSIONS = 500;
+const MAX_REMEMBERED_MEDIA = 200;
+const MEDIA_SHOWN_LINE = 'Ekranda açtım.';
+const ACTION_DECLINED_LINE = 'Tamam, yapmıyorum.';
+const PERMISSION_APPROVED_LINE = 'Onayladım.';
+const PERMISSION_DENIED_LINE = 'Reddettim.';
+// Only a clear yes or no decides a permission; anything longer is a request for the brain.
+const SPOKEN_DECISIONS = new Map([
+  ...['evet', 'evet onayla', 'onayla', 'onaylıyorum', 'izin ver', 'evet izin ver'].map((words) => [words, 'approve']),
+  ...['hayır', 'hayır reddet', 'reddet', 'reddediyorum', 'izin verme', 'onaylama'].map((words) => [words, 'deny']),
+]);
+// An action card is no job's question; the client lists it like any pending item without a job.
+const ACTION_CARD_JOB_ID = 'vega';
+const HONESTY_PATTERN = /(^|[\s,.!?])(buldum|sorun yok|hallettim|tamamdır)([\s,.!?]|$)/i;
+// 1007/1008 are setup rejections (unknown model or voice, unsupported field, key refused); retrying cannot fix them.
+const VOICE_UNAVAILABLE_PATTERN =
+  /credit|prepayment|quota|billing|api key|permission denied|unauthorized|resource_exhausted|\b40[123]\b|\b429\b|\(100[78]\)/i;
+const RATE_LIMIT_PATTERN = /\b429\b|resource_exhausted|quota/i;
+export const FALLBACK_SWITCH_LINE = 'Ses bağlantım değişti, yedek sesle devam ediyorum.';
+export const KEY_REJECTED_LINE = "Gemini anahtarı geçersiz, yedek sesle devam ediyorum; Ayarlar › Vega'dan yeni anahtar gir.";
+const KEY_REJECTED_REASON = "Gemini anahtarı geçersiz; yedek ses kullanılıyor. Ayarlar › Vega'dan yeni anahtar gir.";
+const NO_KEY_REASON = 'Ses kapalı: Gemini anahtarı yok';
+const NO_PROJECT = "Vertex proje numarası girilmemiş; Ayarlar › Vega › Gelişmiş'ten gir.";
+const ELSEWHERE = 'başka cihazda';
+// Lines that only say the job is still going; the user is woken for an outcome, a question or a permission.
+const BACKGROUND_LINE_KINDS = new Set(['progress', 'milestone', 'long']);
+
+// A double quote inside the line would end the quoted frame early and the model would read only its tail.
+const NO_LOG = { write() {}, start() {}, end() {}, readHistory: () => ({ lines: [], summary: null }), clear() {} };
+
+const normalizeSpoken = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+
+const narratorLine = (text) =>
+  `[ANLATICI] Yalnız şunu, kelimesi kelimesine ve başka bir şey eklemeden söyle: "${text.replaceAll('"', "'")}"`;
+
+const voiceFailureReason = (message) =>
+  /credit|prepayment|billing/i.test(message) ? 'Ses kapalı: Gemini kredisi yok' : `Ses kapalı: ${message}`;
+
+const formField = (form) => form.fields?.[0];
+
+const permissionDetail = (data) => {
+  const input = data.metadata?.input ?? {};
+  return String(input.command ?? input.file_path ?? input.filePath ?? input.path ?? input.url ?? data.resources?.[0] ?? '');
+};
+
+/**
+ * The voice broker: bridges one active client's microphone to Gemini Live or the fallback engine, runs their
+ * tool calls, turns agent events into narrator lines, and is the only place a spoken line is injected.
+ */
+export function createBroker({
+  createGemini,
+  createFallback,
+  fallbackBrain,
+  brain,
+  speechOut,
+  reader,
+  createNarrator = createDefaultNarrator,
+  jobs,
+  hosts,
+  manager,
+  settings,
+  accountChoice = { get: () => 'default', set: () => {} },
+  vegaHome = { isHome: () => false },
+  getApiKey,
+  getVoiceBlockReason = () => null,
+  notify = () => {},
+  geminiUrl,
+  injectMode = 'clientContent',
+  honestyLogPath,
+  auditLogPath,
+  isConversationGrantAllowed = () => true,
+  conversationLog = NO_LOG,
+  platform = process.platform,
+  now = Date.now,
+  timers = globalThis,
+  logger = console,
+}) {
+  const clients = new Map();
+  let owner = null;
+  let micMuted = false;
+  let state = 'asleep';
+  let voiceAvailable = true;
+  let voiceReason;
+  let voiceRetryAt = 0;
+  let voice = null;
+  let engine = 'gemini';
+  let geminiRetryAt = 0;
+  let fallbackAnnounced = false;
+  let fallbackLine = FALLBACK_SWITCH_LINE;
+  // The key Google refused; held only in memory so a newly saved key is tried again.
+  let rejectedKey = null;
+  let announcementPending = false;
+  let unansweredUserText = '';
+  let resumeHandle;
+  let connecting = null;
+  let reconnectAttempt = 0;
+  let reconnectTimer = null;
+  let modelSpeaking = false;
+  let dropModelAudio = false;
+  let lastUserSpeechAt = -Infinity;
+  let userTurnEndedAt = -Infinity;
+  let sleepTimer = null;
+  let ownerGoneTimer = null;
+  let bufferedAudio = [];
+  const injectQueue = [];
+  let turnRole = 'vega';
+  let turnInjected = false;
+  // One entry per utterance still being turned into text, true when an acknowledgement covered it; lines wait until it is empty.
+  const unheardUtterances = [];
+  // An approval line is said in passing; it must not keep an otherwise idle conversation awake.
+  let turnArmsSleep = true;
+  // Null means the engine answered the turn itself; it is read when the line is shown, after any engine switch.
+  let turnSource = null;
+  // A permission opens to a spoken answer only once its line has been said to the end.
+  let turnKind = null;
+  let turnExpected = null;
+  let turnScreen;
+  let injectedOutput = false;
+  let staleCompleteSkipped = false;
+  let typedUserText = '';
+  let groundedTurn = false;
+  let checkedTurn = false;
+  let ungroundedTurn = false;
+  let weakUngroundedTurn = false;
+  let pendingCorrection = null;
+  let projectNames = [];
+  let projectsCache = {};
+  let turnTranscriptId = null;
+  let turnTranscript = '';
+  let userTranscriptId = null;
+  // Sentences still being said, by the voice line's own number; each keeps its line until the final words arrive.
+  const liveUserLines = new Map();
+  let userTranscript = '';
+  let transcriptCounter = 0;
+  const conversation = [];
+  let lastRead = null;
+  let requestCounter = 0;
+  const requestByJob = new Map();
+  const formsByJob = new Map();
+  const toolNames = new Map();
+  const unsubscribers = [];
+  let conversationId = null;
+  let conversationOwner = null;
+  let grant = null;
+  let grantTimer = null;
+  let sleepToolTimer = null;
+  let approvalWindow = null;
+  let actionCard = null;
+  const handledPermissions = new Set();
+  const mediaByTool = new Map();
+  const shownMedia = new Set();
+  const audit = createApprovalAudit({ logPath: auditLogPath, now, logger });
+
+  const nextId = (prefix) => {
+    transcriptCounter += 1;
+    return `${prefix}-${now()}-${transcriptCounter}`;
+  };
+
+  const send = (ws, message) => {
+    if (ws.readyState === 1) ws.send(JSON.stringify(message));
+  };
+  const broadcast = (message) => {
+    for (const ws of clients.keys()) send(ws, message);
+  };
+
+  const stateFor = (ws) => {
+    const message = {
+      type: 'state',
+      state,
+      voiceAvailable,
+      voiceEngine: engine,
+      grantAvailable: isConversationGrantAllowed(),
+      autoApprove: Boolean(grant),
+    };
+    const reason = owner && ws !== owner ? ELSEWHERE : voiceReason;
+    if (reason) message.reason = reason;
+    if (conversationId && ws === owner) message.conversationId = conversationId;
+    if (grant) {
+      message.autoApproveBy = { platform: grant.platform, method: grant.method };
+      message.autoApproveExpiresInMs = Math.max(0, grant.expiresAt - now());
+    }
+    return message;
+  };
+  const publishState = () => {
+    for (const ws of clients.keys()) send(ws, stateFor(ws));
+  };
+  const setState = (next) => {
+    state = next;
+    publishState();
+  };
+
+  const actionCardItem = () =>
+    actionCard && {
+      id: actionCard.id,
+      jobId: ACTION_CARD_JOB_ID,
+      kind: 'permission',
+      title: actionCard.action.card.title,
+      detail: actionCard.action.card.detail,
+      critical: true,
+      irreversible: Boolean(actionCard.action.irreversible),
+    };
+  const currentPending = () => actionCardItem() ?? jobs.list().find((job) => job.pending)?.pending ?? null;
+  const publishJobs = () => {
+    broadcast({ type: 'jobs', jobs: jobs.list() });
+    broadcast({ type: 'pending', item: currentPending() });
+  };
+
+  const remember = (role, text) => {
+    conversation.push(`${role}: ${text}`);
+    if (conversation.length > MAX_TRANSCRIPT_TURNS) conversation.shift();
+  };
+
+  const transcript = (role, text, final, id = nextId(role), labels = {}) => {
+    broadcast({ type: 'transcript', role, text, final, id, at: now(), ...labels });
+    if (final) {
+      remember(role, text);
+      conversationLog.write('line', { id, role, text, ...labels });
+    }
+    return id;
+  };
+
+  // A history cleared while an older conversation is still being summarised must not get that summary back.
+  let historyEpoch = 0;
+  const historyMessage = () => {
+    try {
+      const lines = conversationLog.readHistory().lines.map(({ id, role, text, source, flags, spoken, at }) => ({ id, role, text, final: true, source, flags: flags ?? [], spoken: Boolean(spoken), at: Date.parse(at) || undefined }));
+      return { type: 'history', lines };
+    } catch (error) {
+      logger.warn('[vega] conversation history read failed:', error.message);
+      return null;
+    }
+  };
+  const historyContext = () => {
+    try {
+      return buildHistoryContext(conversationLog.readHistory());
+    } catch (error) {
+      logger.warn('[vega] conversation history read failed:', error.message);
+      return '';
+    }
+  };
+
+  let honestyLogNarrowed = false;
+  const logHonesty = (text) => {
+    if (!honestyLogPath) return;
+    try {
+      fs.mkdirSync(path.dirname(honestyLogPath), { recursive: true });
+      fs.appendFileSync(honestyLogPath, `${JSON.stringify({ at: new Date(now()).toISOString(), text })}\n`, { mode: 0o600 });
+    } catch (error) {
+      logger.warn('[vega] honesty log write failed:', error.message);
+      return;
+    }
+    if (honestyLogNarrowed) return;
+    honestyLogNarrowed = true;
+    // `mode` applies only when the file is created; one written by an older version may still be world-readable.
+    try {
+      fs.chmodSync(honestyLogPath, 0o600);
+    } catch (error) {
+      logger.warn('[vega] honesty log chmod failed:', error.message);
+    }
+  };
+
+  const dropGrant = (reason) => {
+    if (!grant) return;
+    audit({ event: reason === 'expired' ? 'expired' : 'revoke', reason, conversationId: grant.conversationId, approvals: grant.count });
+    grant = null;
+    timers.clearTimeout(grantTimer);
+    publishState();
+  };
+
+  const startConversation = () => {
+    conversationId = crypto.randomBytes(16).toString('hex');
+    conversationOwner = owner;
+  };
+
+  /** Every way a conversation ends goes through here; the grant and the conversation id end with it. */
+  const endConversation = (reason) => {
+    timers.clearTimeout(sleepToolTimer);
+    dropGrant(reason);
+    conversationId = null;
+    conversationOwner = null;
+    if (actionCard) {
+      actionCard = null;
+      publishJobs();
+    }
+  };
+
+  const grantHolds = () => {
+    if (!grant) return false;
+    if (grant.conversationId !== conversationId || grant.ownerWs !== owner) {
+      dropGrant('stale');
+      return false;
+    }
+    if (now() >= grant.expiresAt || grant.count >= GRANT_MAX_APPROVALS) {
+      dropGrant('expired');
+      return false;
+    }
+    return true;
+  };
+
+  const grantRefusal = (ws, requestedId) => {
+    if (!isConversationGrantAllowed()) return 'Konuşma boyunca onay bu sunucuda kapalı: kimliksiz ağ modu açık.';
+    if (!voiceAvailable || state === 'asleep' || !conversationId) return 'Açık bir sesli konuşma yok.';
+    if (ws !== owner) return 'Yetkiyi yalnız konuşan cihaz verebilir.';
+    if (requestedId !== conversationId) return 'Bu konuşma artık geçerli değil.';
+    return null;
+  };
+
+  /** The client checked the device owner (Face ID) or the user pressed the button; the server cannot verify which. */
+  const grantConversation = (ws, message) => {
+    const refusal = grantRefusal(ws, message.conversationId);
+    if (refusal) {
+      send(ws, { type: 'error', message: refusal });
+      return false;
+    }
+    const client = clients.get(ws) ?? {};
+    const method = message.method === 'faceid' ? 'faceid' : 'button';
+    timers.clearTimeout(grantTimer);
+    grant = { conversationId, ownerWs: ws, expiresAt: now() + GRANT_MAX_MS, count: 0, method, platform: client.platform ?? 'web' };
+    grantTimer = timers.setTimeout(() => dropGrant('expired'), GRANT_MAX_MS);
+    audit({ event: 'grant', conversationId, clientId: client.clientId, platform: grant.platform, method });
+    publishState();
+    return true;
+  };
+
+  const voiceLive = () => Boolean(voice) && state !== 'asleep' && state !== 'connecting';
+  const isQuiet = () => !modelSpeaking && injectQueue.length === 0 && now() - lastUserSpeechAt > USER_SPEECH_QUIET_MS;
+
+  const armSleep = () => {
+    timers.clearTimeout(sleepTimer);
+    if (state === 'asleep') return;
+    sleepTimer = timers.setTimeout(() => {
+      if (modelSpeaking || injectQueue.length > 0 || micMuted) {
+        armSleep();
+        return;
+      }
+      void goToSleep();
+    }, settings().silenceTimeoutSec * 1000);
+  };
+
+  let flushTimer = null;
+  const flushInjections = () => {
+    if (!voiceLive() || modelSpeaking || injectQueue.length === 0) return;
+    if (unheardUtterances.length > 0 && injectQueue[0].source !== 'ack') return;
+    const sinceUserSpoke = now() - lastUserSpeechAt;
+    // A delegate call means Gemini already heard the end of the request; waiting more only delays the start line.
+    const userFinished = injectQueue[0].kind === 'start' && lastUserSpeechAt <= userTurnEndedAt;
+    if (!userFinished && sinceUserSpoke <= USER_SPEECH_QUIET_MS) {
+      timers.clearTimeout(flushTimer);
+      flushTimer = timers.setTimeout(flushInjections, USER_SPEECH_QUIET_MS - sinceUserSpoke + 1);
+      return;
+    }
+    const next = injectQueue.shift();
+    if (next) speakLine(next);
+  };
+
+  const speakLine = ({ text, role, kind, source, screen }) => {
+    turnRole = role;
+    turnScreen = screen;
+    turnArmsSleep = kind !== 'approval';
+    turnInjected = true;
+    turnSource = source;
+    turnKind = kind;
+    turnExpected = text;
+    injectedOutput = false;
+    staleCompleteSkipped = false;
+    modelSpeaking = true;
+    if (engine === 'fallback') voice.speak(text);
+    else voice.sendText(narratorLine(text), injectMode === 'realtime' ? { mode: 'realtime' } : {});
+  };
+
+  /** The one way a spoken line reaches the user: Gemini reads it when voice is live, the transcript shows it otherwise. */
+  const injectText = (rawText, { role = 'narrator', wakes = true, kind, source = role === 'narrator' ? 'narrator' : 'manager', screen } = {}) => {
+    if (!rawText) return;
+    const text = maskSecrets(rawText);
+    conversationLog.write('inject', { text, source });
+    if (wakes && voiceAvailable && owner && state === 'asleep') void wake();
+    if (voiceLive() || connecting) {
+      injectQueue.push({ text, role, kind, source, screen });
+      if (engine === 'fallback' && voiceLive()) voice.prepare?.(text);
+      flushInjections();
+      return;
+    }
+    transcript(role, text, true, undefined, { source, flags: [], ...(screen ? { screen } : {}) });
+  };
+
+  const narrator = createNarrator({
+    now,
+    setTimeout: (fn, ms) => timers.setTimeout(fn, ms),
+    clearTimeout: (timer) => timers.clearTimeout(timer),
+    say: (text, { kind } = {}) => injectText(sanitizeSpeech(text).text, { role: 'narrator', wakes: !BACKGROUND_LINE_KINDS.has(kind), kind }),
+    isQuiet,
+  });
+
+  const finishTurnTranscripts = (flags = []) => {
+    if (turnTranscriptId) {
+      transcript(turnRole, turnTranscript.trim(), true, turnTranscriptId, { source: turnSource ?? engine, flags, ...(turnScreen ? { screen: turnScreen } : {}) });
+      conversationLog.write('said', { text: turnTranscript.trim(), source: turnSource ?? engine, flags });
+    }
+    if (userTranscriptId) {
+      transcript('user', userTranscript.trim(), true, userTranscriptId, { spoken: true });
+      conversationLog.write('user', { text: userTranscript.trim() });
+    }
+    turnTranscriptId = null;
+    turnTranscript = '';
+    userTranscriptId = null;
+    userTranscript = '';
+    typedUserText = '';
+    turnRole = 'vega';
+    turnInjected = false;
+    turnArmsSleep = true;
+    turnSource = null;
+    turnExpected = null;
+    turnScreen = undefined;
+    ungroundedTurn = false;
+    weakUngroundedTurn = false;
+  };
+
+  const groundingFlags = () => (ungroundedTurn ? ['ungrounded'] : weakUngroundedTurn ? ['ungrounded_weak'] : []);
+
+  const groundingContext = () => ({
+    hostLabels: hosts.list().map((host) => host.label),
+    projectNames,
+    jobTitles: jobs.list().map((job) => job.title),
+  });
+
+  const startUserTurn = () => {
+    groundedTurn = false;
+    checkedTurn = false;
+  };
+
+  /**
+   * Gemini began answering the user's question about their own systems without a tool. A sure case is silenced
+   * and sent back once; a likely one only goes to the log, since cutting off small talk costs more.
+   */
+  const checkGrounding = () => {
+    if (engine !== 'gemini' || turnInjected || groundedTurn || checkedTurn) return;
+    const question = userTranscript.trim() || typedUserText;
+    const level = question ? systemQuestionLevel(question, groundingContext()) : null;
+    if (!level) return;
+    checkedTurn = true;
+    if (level === 'weak') {
+      weakUngroundedTurn = true;
+      conversationLog.write('flag', { flag: 'ungrounded_weak', question, said: turnTranscript.trim() });
+      return;
+    }
+    ungroundedTurn = true;
+    pendingCorrection = question;
+    dropModelAudio = true;
+    if (owner) send(owner, { type: 'audio.flush' });
+    logger.info('[vega] Gemini answered a system question without a tool; correcting it');
+    conversationLog.write('flag', { flag: 'ungrounded', question, said: turnTranscript.trim() });
+  };
+
+  const readingFlags = () => {
+    if (!turnInjected || !turnExpected || engine !== 'gemini' || !turnTranscript.trim()) return [];
+    const reading = compareReading(turnExpected, turnTranscript);
+    if (!reading.drift) return [];
+    conversationLog.write('flag', { flag: 'drift', expected: turnExpected, said: turnTranscript.trim(), reasons: reading.reasons });
+    return ['drift'];
+  };
+
+  const disableVoice = (message, retryLater) => {
+    voiceAvailable = false;
+    voiceReason = voiceFailureReason(message);
+    if (retryLater) voiceRetryAt = now() + VOICE_RETRY_AFTER_MS;
+    for (const queued of injectQueue.splice(0)) transcript(queued.role, queued.text, true, undefined, { source: queued.source, flags: [] });
+    closeVoice();
+    endConversation('voice-off');
+    setState('asleep');
+  };
+
+  /** Words shown while they were being said, of a sentence that is not answered: an empty final text removes the line. */
+  const withdrawUserLine = (utterance) => {
+    broadcast({ type: 'transcript', role: 'user', text: '', final: true, id: liveUserLines.get(utterance) });
+    liveUserLines.delete(utterance);
+  };
+
+  const closeVoice = () => {
+    for (const utterance of [...liveUserLines.keys()]) withdrawUserLine(utterance);
+    const session = voice;
+    voice = null;
+    modelSpeaking = false;
+    unheardUtterances.length = 0;
+    session?.close();
+  };
+
+  const scheduleReconnect = () => {
+    if (reconnectAttempt >= RECONNECT_DELAYS_MS.length) {
+      reconnectAttempt = 0;
+      if (canFallBack()) {
+        fallBack('reconnect attempts exhausted');
+        void startConnecting();
+        return;
+      }
+      endConversation('voice-lost');
+      setState('asleep');
+      broadcast({ type: 'error', message: 'Gemini bağlantısı koptu.' });
+      return;
+    }
+    const delay = RECONNECT_DELAYS_MS[reconnectAttempt];
+    reconnectAttempt += 1;
+    setState('connecting');
+    reconnectTimer = timers.setTimeout(() => void connectVoice(), delay);
+  };
+
+  const attachVoice = (session) => {
+    session.on('audio', (chunk) => {
+      if (session !== voice) return;
+      injectedOutput = true;
+      checkGrounding();
+      if (dropModelAudio) return;
+      modelSpeaking = true;
+      if (state !== 'speaking') setState('speaking');
+      if (owner?.readyState === 1) owner.send(chunk);
+      if (turnArmsSleep) armSleep();
+    });
+    session.on('outputTranscript', ({ text }) => {
+      if (session !== voice) return;
+      injectedOutput = true;
+      turnTranscript += text;
+      turnTranscriptId ??= nextId(turnRole);
+      checkGrounding();
+      const flags = groundingFlags();
+      broadcast({ type: 'transcript', role: turnRole, text: turnTranscript, final: false, id: turnTranscriptId, source: turnSource ?? engine, flags });
+      if (turnRole === 'vega' && !turnInjected && HONESTY_PATTERN.test(text)) logHonesty(text);
+    });
+    session.on('inputPartial', ({ text, utterance }) => {
+      if (session !== voice) return;
+      lastUserSpeechAt = now();
+      const id = liveUserLines.get(utterance) ?? nextId('user');
+      liveUserLines.set(utterance, id);
+      if (text) broadcast({ type: 'transcript', role: 'user', text, final: false, id });
+      else withdrawUserLine(utterance);
+      armSleep();
+    });
+    session.on('inputTranscript', ({ text, utterance }) => {
+      if (session !== voice) return;
+      lastUserSpeechAt = now();
+      if (lastRead) lastRead.userSpoke = true;
+      if (!userTranscriptId && !modelSpeaking) startUserTurn();
+      userTranscript += text;
+      userTranscriptId ??= liveUserLines.get(utterance) ?? nextId('user');
+      if (liveUserLines.has(utterance) && liveUserLines.get(utterance) !== userTranscriptId) withdrawUserLine(utterance);
+      liveUserLines.delete(utterance);
+      broadcast({ type: 'transcript', role: 'user', text: userTranscript, final: false, id: userTranscriptId });
+      if (modelSpeaking) checkGrounding();
+      if (state !== 'thinking') setState('thinking');
+      armSleep();
+    });
+    session.on('turnComplete', () => {
+      if (session !== voice) return;
+      // Gemini closes its tool-call turn after the narrator line went out; that end belongs to the earlier turn.
+      if (turnInjected && !injectedOutput && !staleCompleteSkipped) {
+        staleCompleteSkipped = true;
+        return;
+      }
+      modelSpeaking = false;
+      dropModelAudio = false;
+      const armsSleep = turnArmsSleep;
+      if (turnInjected && turnKind === 'permission' && lastRead?.kind === 'permission' && lastRead.saidAt === null) lastRead.saidAt = now();
+      turnKind = null;
+      checkSpokenLine();
+      finishTurnTranscripts([...groundingFlags(), ...readingFlags()]);
+      setState('listening');
+      if (armsSleep) armSleep();
+      if (pendingCorrection) {
+        modelSpeaking = true;
+        session.sendText(correctionText(pendingCorrection), injectMode === 'realtime' ? { mode: 'realtime' } : {});
+        pendingCorrection = null;
+      }
+      flushInjections();
+    });
+    // The local voice pairs each utterance with its words; the brain gets every sentence, also one heard while a line plays.
+    session.on('heard', ({ text }) => {
+      if (session !== voice) return;
+      const { acknowledged, startedAt } = unheardUtterances.shift() ?? { acknowledged: false, startedAt: now() };
+      const sentence = text.trim();
+      if (brain && sentence) void answerOrForward(sentence, { acknowledged }, startedAt);
+      else if (acknowledged) injectText(NOT_HEARD_LINE, { role: 'vega', source: 'system' });
+      flushInjections();
+    });
+    session.on('speechEnded', ({ speechMs }) => {
+      if (session !== voice) return;
+      const acknowledged = Boolean(brain) && speechMs >= EARLY_ACK_MIN_SPEECH_MS;
+      unheardUtterances.push({ acknowledged, startedAt: now() - speechMs });
+      if (!acknowledged) return;
+      // Hearing the words takes 1-3 s; the acknowledgement covers that wait instead of following it.
+      userTurnEndedAt = now();
+      injectAck();
+    });
+    session.on('interrupted', () => {
+      if (session !== voice) return;
+      logger.info('[vega] Gemini cut its reply short: it heard speech from the microphone');
+      modelSpeaking = false;
+      if (owner) send(owner, { type: 'audio.flush' });
+      // The local voice ends a cut line without turnComplete; left open, the words heard next would count as the line's turn.
+      if (engine === 'fallback') finishTurnTranscripts();
+    });
+    session.on('toolCall', (calls) => {
+      if (session !== voice) return;
+      userTurnEndedAt = now();
+      if (calls.some((call) => GROUNDED_TOOLS.has(call.name))) {
+        groundedTurn = true;
+        pendingCorrection = null;
+        ungroundedTurn = false;
+        weakUngroundedTurn = false;
+      }
+      for (const call of calls) conversationLog.write('tool_call', { name: call.name, args: call.args ?? {} });
+      void Promise.all(calls.map(async (call) => {
+        const response = await handleToolCall(call);
+        if (typeof response?.reason === 'string') response.reason = maskSecrets(response.reason);
+        const functionResponse = { id: call.id, name: call.name, response };
+        // The narrator and the manager speak for a delegated job or an explained file, and the broker for shown media and a write that ran; a spoken reply would talk over them.
+        const ranWrite = OPENCHAMBER_WRITE_TOOL_NAMES.has(call.name) && response.ok && !response.unchanged;
+        if (call.name === 'delegate' || call.name === 'explain_file' || (call.name === 'show_media' && response.ok) || ranWrite) functionResponse.scheduling = 'SILENT';
+        session.sendToolResponse([functionResponse]);
+      }));
+    });
+    session.on('goAway', () => {
+      if (session !== voice) return;
+      voice = null;
+      session.close();
+      scheduleReconnect();
+    });
+    session.on('closed', ({ code, reason }) => {
+      if (session !== voice) return;
+      voice = null;
+      modelSpeaking = false;
+      if (VOICE_UNAVAILABLE_PATTERN.test(`(${code}) ${reason}`)) {
+        if (canFallBack(reason)) {
+          fallBack(reason);
+          void startConnecting();
+          return;
+        }
+        disableVoice(reason, true);
+        return;
+      }
+      scheduleReconnect();
+    });
+  };
+
+  // A refused key leaves Gemini nothing to retry, so the fallback takes over even when Gemini was chosen.
+  const canFallBack = (reason = '') =>
+    Boolean(createFallback) && engine === 'gemini' && (settings().voiceEngine === 'auto' || KEY_REJECTED_PATTERN.test(reason));
+
+  /** What Gemini still needs from Settings before it can connect, if anything. */
+  const missingGeminiSetup = () => {
+    if (!getApiKey()) return NO_KEY_REASON;
+    const { geminiEndpoint, vertexProject } = settings();
+    return geminiEndpoint === 'vertex' && !vertexProject ? NO_PROJECT : undefined;
+  };
+
+  const keyRejected = () => Boolean(rejectedKey) && getApiKey() === rejectedKey;
+
+  const pickEngine = () => {
+    const { voiceEngine } = settings();
+    if (!createFallback) return 'gemini';
+    if (brain) return 'fallback';
+    if (keyRejected()) return 'fallback';
+    if (voiceEngine === 'gemini') return 'gemini';
+    if (voiceEngine === 'fallback') return 'fallback';
+    return !missingGeminiSetup() && now() >= geminiRetryAt ? 'gemini' : 'fallback';
+  };
+
+  // Said once per broker, ahead of anything else the fallback says.
+  const announceFallback = () => {
+    if (fallbackAnnounced) return;
+    fallbackAnnounced = true;
+    announcementPending = true;
+  };
+
+  /** Gemini failed in auto mode: the fallback takes over the conversation, the user's unanswered words included. */
+  const fallBack = (reason) => {
+    if (RATE_LIMIT_PATTERN.test(reason)) geminiRetryAt = now() + GEMINI_RETRY_AFTER_RATE_LIMIT_MS;
+    logger.warn(`[vega] Gemini unavailable, switching to the fallback voice: ${reason}`);
+    if (KEY_REJECTED_PATTERN.test(reason)) {
+      rejectedKey = getApiKey();
+      voiceReason = KEY_REJECTED_REASON;
+      fallbackLine = KEY_REJECTED_LINE;
+    }
+    unansweredUserText = userTranscript.trim();
+    timers.clearTimeout(reconnectTimer);
+    reconnectAttempt = 0;
+    closeVoice();
+    finishTurnTranscripts();
+    engine = 'fallback';
+    announceFallback();
+    publishState();
+  };
+
+  const openVoiceSession = (config) => {
+    const hostLabels = hosts.list().map((host) => host.label);
+    if (engine === 'fallback') return createFallback({ voice: config.fallbackVoice, hostLabels });
+    return createGemini({
+      apiKey: getApiKey(),
+      model: config.model,
+      voiceName: config.voice,
+      endpoint: config.geminiEndpoint,
+      vertexProject: config.vertexProject,
+      vertexRegion: config.vertexRegion,
+      endOfSpeechMs: config.endOfSpeechMs,
+      systemInstruction: [buildSystemInstruction({ hostLabels }), historyContext()].filter(Boolean).join('\n\n'),
+      tools: VEGA_TOOLS,
+      resumeHandle,
+      url: geminiUrl,
+    });
+  };
+
+  const connectVoice = async () => {
+    const session = openVoiceSession(settings());
+    session.on('error', () => {});
+    try {
+      await session.connect();
+    } catch (error) {
+      session.close();
+      if (state !== 'asleep' && canFallBack(error.message)) {
+        fallBack(error.message);
+        return connectVoice();
+      }
+      if (VOICE_UNAVAILABLE_PATTERN.test(error.message) || reconnectAttempt === 0) {
+        reconnectAttempt = 0;
+        disableVoice(error.message, false);
+        return false;
+      }
+      scheduleReconnect();
+      return false;
+    }
+    if (state === 'asleep') {
+      session.close();
+      return false;
+    }
+    voice = session;
+    reconnectAttempt = 0;
+    attachVoice(session);
+    conversationLog.start();
+    void refreshProjectNames();
+    if (engine === 'gemini') void reader?.warm({ system: EXPLAIN_SYSTEM }).catch((error) => logger.warn('[vega] reader warm-up failed:', error.message));
+    if (brain) void speechOut?.warm(ACK_LINES).catch((error) => logger.warn('[vega] acknowledgement warm-up failed:', error.message));
+    setState('listening');
+    if (announcementPending && engine === 'fallback') {
+      announcementPending = false;
+      speakLine({ text: fallbackLine, role: 'narrator', source: 'system' });
+    }
+    for (const chunk of bufferedAudio.splice(0)) session.sendAudio(chunk);
+    if (unansweredUserText) session.sendText(unansweredUserText);
+    unansweredUserText = '';
+    armSleep();
+    flushInjections();
+    return true;
+  };
+
+  function startConnecting() {
+    setState('connecting');
+    connecting = connectVoice().finally(() => {
+      connecting = null;
+    });
+    return connecting;
+  }
+
+  async function wake() {
+    timers.clearTimeout(sleepToolTimer);
+    if (voice || connecting) return connecting ?? true;
+    engine = pickEngine();
+    const blocked = getVoiceBlockReason() ?? (engine === 'gemini' ? missingGeminiSetup() : undefined);
+    if (blocked) {
+      voiceAvailable = false;
+      voiceReason = blocked;
+      publishState();
+      return false;
+    }
+    if (engine === 'gemini' && now() < voiceRetryAt) return false;
+    voiceAvailable = true;
+    voiceReason = keyRejected() ? KEY_REJECTED_REASON : undefined;
+    if (engine === 'fallback' && !brain && settings().voiceEngine === 'auto') {
+      if (missingGeminiSetup() === NO_PROJECT) voiceReason = NO_PROJECT;
+      announceFallback();
+    }
+    if (state === 'asleep') startConversation();
+    return startConnecting();
+  }
+
+  async function goToSleep({ remember = true } = {}) {
+    endConversation('sleep');
+    if (brainRequestId) narrator.cancel(brainRequestId);
+    brainRequestId = null;
+    brain?.close();
+    timers.clearTimeout(sleepTimer);
+    timers.clearTimeout(reconnectTimer);
+    reconnectAttempt = 0;
+    resumeHandle = voice?.resumeHandle ?? resumeHandle;
+    closeVoice();
+    bufferedAudio = [];
+    finishTurnTranscripts();
+    pendingCorrection = null;
+    conversationLog.end();
+    setState('asleep');
+    const text = conversation.splice(0).join('\n');
+    if (!remember || !text) return;
+    const epoch = historyEpoch;
+    try {
+      const remembered = await manager.rememberConversation(text);
+      if (remembered?.error) logger.warn('[vega] conversation memory was not written:', remembered.error);
+      if (remembered?.summary && epoch === historyEpoch) conversationLog.write('summary', { text: remembered.summary });
+    } catch (error) {
+      logger.warn('[vega] conversation memory was not written:', error.message);
+    }
+  }
+
+  /** Forgets the conversation history: the log on disk, the summary, Gemini's resumable session and the lines in memory. */
+  const clearHistory = async () => {
+    historyEpoch += 1;
+    if (state !== 'asleep') await goToSleep({ remember: false });
+    conversation.splice(0);
+    resumeHandle = undefined;
+    conversationLog.clear();
+    broadcast({ type: 'history', lines: [] });
+  };
+
+  const projectsByHost = async () => {
+    const entries = await Promise.all(
+      hosts.list().map(async (host) => {
+        try {
+          return [host.id, (await hosts.execute(host.id, 'projects.list')).projects ?? []];
+        } catch {
+          return [host.id, []];
+        }
+      }),
+    );
+    return Object.fromEntries(entries);
+  };
+
+  const refreshProjectNames = async () => {
+    projectsCache = await projectsByHost();
+    projectNames = Object.values(projectsCache)
+      .flat()
+      .flatMap((project) => [project.label, path.basename(project.path ?? '')])
+      .filter(Boolean);
+  };
+
+  const startJob = async (action, requestId) => {
+    const label = hosts.labelOf(action.host);
+    const created = await hosts.createRestrictedSession(action.host, { directory: action.directory, title: action.title });
+    const job = jobs.add({
+      hostId: action.host,
+      hostLabel: label,
+      sessionId: created.sessionId,
+      title: action.title || action.prompt.slice(0, 60),
+      directory: created.directory ?? action.directory,
+    });
+    conversationLog.write('job', { jobId: job.id, hostId: job.hostId, sessionId: job.sessionId, title: job.title });
+    requestByJob.set(job.id, requestId);
+    await hosts.execute(action.host, 'session.send', { sessionId: created.sessionId, prompt: action.prompt });
+  };
+
+  const continueJob = async (action, requestId) => {
+    // Only a session that still asks before every tool may be written to without the gate.
+    if (!(await hosts.sessionAsks(action.host, action.sessionId))) throw new Error('bu işin oturumu artık sormadan çalışıyor; ekrandan yaz');
+    const job = jobs.findBySession(action.host, action.sessionId);
+    requestByJob.set(job.id, requestId);
+    jobs.update(job.id, { status: 'running' });
+    await hosts.execute(action.host, 'session.send', { sessionId: action.sessionId, prompt: action.prompt });
+  };
+
+  /**
+   * A known failure in one sentence (quota with its reset, sign-in, host, timeout), anything else after `prefix`.
+   * Out of quota, it offers another account on that host that still has room; switching is a gated write.
+   */
+  const failureLine = async (message, prefix, hostId = LOCAL_HOST_ID) => {
+    const failure = describeFailure(message, { hostLabel: hosts.labelOf(hostId) });
+    if (failure.kind === 'failed') return `${prefix}: ${failureDetail(message)}.`;
+    if (failure.kind !== 'quota') return failure.line;
+    const other = await accountTools.alternative(hostId);
+    return other ? `${failure.line} ${other.label} hesabında kota var; Vega'yı oraya geçireyim mi?` : failure.line;
+  };
+
+  let brainRequestId = null;
+  let ackIndex = 0;
+  const brainChildren = new Set();
+
+  const injectAck = () => injectText(ACK_LINES[ackIndex++ % ACK_LINES.length], { role: 'vega', source: 'ack', kind: 'start' });
+
+  /** The heard sentence goes to the brain as it is; a cached acknowledgement covers the wait for its reply. */
+  const forwardUserTurn = (sentence, { acknowledged = false } = {}) => {
+    userTurnEndedAt = now();
+    if (!acknowledged) injectAck();
+    if (brainRequestId) narrator.cancel(brainRequestId);
+    const requestId = nextId('brain');
+    brainRequestId = requestId;
+    narrator.requestStarted(requestId, { acknowledged: true });
+    void brain.send(sentence).catch(async (error) => {
+      narrator.cancel(requestId);
+      if (brainRequestId === requestId) brainRequestId = null;
+      injectText(await failureLine(error.message, 'Beyin oturumuna ulaşamadım'), { role: 'vega', source: 'system' });
+    });
+  };
+
+  /** A yes or no to a permission read aloud is decided here; the brain never sees permissions of its sub-sessions. */
+  const answerOrForward = async (sentence, options, startedAt) => {
+    const decision = SPOKEN_DECISIONS.get(sentence.toLocaleLowerCase('tr').replace(/[.,!?]/g, '').trim());
+    // Only the first sentence after a permission is read answers it; a later "evet" may answer the brain instead.
+    // Speech begun before the permission was said to the end answers something else, the brain's question perhaps.
+    const answersPermission = lastRead?.kind === 'permission' && lastRead.voiceAnswerOpen && lastRead.saidAt !== null && startedAt >= lastRead.saidAt;
+    if (lastRead?.saidAt != null && startedAt >= lastRead.saidAt) lastRead.voiceAnswerOpen = false;
+    if (!decision || !answersPermission || approvalTarget().error) {
+      forwardUserTurn(sentence, options);
+      return;
+    }
+    const result = await handleToolCall({ name: 'approve_pending', args: { decision } });
+    if (result.ok) injectText(decision === 'approve' ? PERMISSION_APPROVED_LINE : PERMISSION_DENIED_LINE, { role: 'vega', source: 'system' });
+    else injectText(`İzne cevap veremedim: ${result.reason}.`, { role: 'vega', source: 'system' });
+  };
+
+  const readBrainReply = async (hostId, sessionId) => {
+    if (brainRequestId) narrator.cancel(brainRequestId);
+    brainRequestId = null;
+    try {
+      const messages = await hosts.execute(hostId, 'session.messages', { sessionId, lastAssistant: true });
+      // Sleep closes the brain; a reply read after it must not wake Vega.
+      if (!brain.isBrain(hostId, sessionId)) return;
+      const { speech, screen } = splitReply(messages.messages?.at(-1)?.text ?? '');
+      const spoken = sanitizeSpeech(speech);
+      if (spoken.removed.length) audit({ event: 'speech_sanitized', removed: spoken.removed, before: speech, after: spoken.text });
+      // A question from the brain said after the permission takes the next yes or no.
+      if (spoken.text && lastRead) lastRead.voiceAnswerOpen = false;
+      if (spoken.text) injectText(spoken.text, { role: 'vega', source: 'brain', screen: screen || undefined });
+      else if (screen) transcript('vega', '', true, undefined, { source: 'brain', screen });
+    } catch (error) {
+      logger.warn('[vega] brain reply could not be read:', error.message);
+    }
+  };
+
+  const onBrainEvent = (hostId, event) => {
+    const data = event.data ?? {};
+    const toolKey = `${hostId}:${data.sessionID}:${data.id}`;
+    switch (event.type) {
+      case 'permission.asked':
+        logger.warn(`[vega] brain asked for permission (${data.action}); refused`);
+        void hosts.replyPermission(hostId, data.sessionID, data.id, 'reject').catch(() => {});
+        return;
+      case 'session.tool.input.started':
+        toolNames.set(toolKey, data.name);
+        return;
+      case 'session.tool.called':
+        if (brainRequestId) narrator.observe(brainRequestId, { type: 'tool', toolName: toolNames.get(toolKey), input: data.input });
+        toolNames.delete(toolKey);
+        return;
+      case 'session.step.started':
+        if (brainRequestId) narrator.observe(brainRequestId, { type: 'step' });
+        return;
+      case 'session.execution.interrupted':
+        if (brainRequestId) narrator.cancel(brainRequestId);
+        brainRequestId = null;
+        return;
+      case 'session.execution.failed':
+        if (brainRequestId) narrator.cancel(brainRequestId);
+        brainRequestId = null;
+        void failureLine(data.error?.message ?? '', 'Beyin oturumu hata verdi', hostId).then((line) => injectText(line, { role: 'vega', source: 'system' }));
+        return;
+      case 'session.execution.succeeded':
+        void readBrainReply(hostId, data.sessionID);
+        return;
+      default:
+    }
+  };
+
+  /** A sub-session the brain started is followed like any job; its outcome reaches the user through the brain. */
+  const followBrainChild = (hostId, data) => {
+    const info = data.info ?? {};
+    const sessionId = data.sessionID ?? info.id;
+    if (!sessionId || jobs.findBySession(hostId, sessionId)) return;
+    const job = jobs.add({ hostId, hostLabel: hosts.labelOf(hostId), sessionId, title: info.title || 'Alt oturum', directory: info.directory });
+    brainChildren.add(job.id);
+  };
+
+  /** The fallback voice reports each part it synthesised; anything else than the line it was given is a defect. */
+  const checkSpokenLine = () => {
+    if (!brain || !turnInjected || !turnExpected) return;
+    if (normalizeSpoken(turnTranscript) === normalizeSpoken(turnExpected)) return;
+    audit({ event: 'read_mismatch', expected: turnExpected, spoken: turnTranscript.trim() });
+  };
+
+  const runDelegate = async (request, requestId) => {
+    narrator.requestStarted(requestId, { awaitingManager: true });
+    let decision;
+    try {
+      decision = await manager.decide(request, {
+        hosts: hosts.list(),
+        projectsByHost: await projectsByHost(),
+        jobs: jobs.list(),
+        defaultHostId: defaultHostId(),
+      });
+    } catch (error) {
+      narrator.cancel(requestId);
+      injectText(await failureLine(error.message, 'Yönetici hata verdi'), { role: 'vega', source: 'system' });
+      return;
+    }
+    conversationLog.write('manager', { request, say: decision.say, actions: decision.actions, rejected: decision.rejected });
+    narrator.managerAnswered(requestId, { spoke: Boolean(decision.say) });
+    if (decision.say) injectText(decision.say, { role: 'vega' });
+    for (const { reason } of decision.rejected) injectText(`Bunu yapamam: ${reason}.`, { role: 'vega', source: 'system' });
+    let started = false;
+    for (const action of decision.actions) {
+      try {
+        if (action.type === 'session.create') {
+          await startJob(action, started ? `req-${++requestCounter}` : requestId);
+          started = true;
+        } else if (action.type === 'session.send') {
+          await continueJob(action, requestId);
+          started = true;
+        } else if (action.type === 'status') {
+          injectText(jobs.summary(), { role: 'vega', source: 'system' });
+        }
+      } catch (error) {
+        injectText(await failureLine(error.message, 'Başlatamadım', action.host), { role: 'vega', source: 'system' });
+      }
+    }
+    if (!started) narrator.cancel(requestId);
+  };
+
+  const actionAuditFields = (action, via) => ({
+    conversationId,
+    host: action.hostId,
+    sessionId: action.sessionId,
+    kind: action.kind,
+    target: maskSecrets(`${action.card.title}\n${action.card.detail}`),
+    via,
+  });
+
+  /**
+   * Runs one write Vega makes itself. Called only after the gate: with the conversation grant (counted before the
+   * write is awaited, as G3 counts automatic approvals) or from the owner's approval of its card.
+   */
+  const runWrite = async (action, via) => {
+    const held = via === 'grant' ? grant : null;
+    if (held) held.count += 1;
+    if (action.confirm) injectText(action.confirm, { role: 'narrator' });
+    let done;
+    try {
+      done = await action.run();
+    } catch (error) {
+      if (held) held.count -= 1;
+      const reason = maskSecrets(error.message);
+      audit({ event: 'vega_action', ...actionAuditFields(action, via), outcome: 'failed', reason });
+      if (via === 'card') injectText(`Olmadı: ${reason}.`, { role: 'vega', source: 'system' });
+      return { ok: false, reason };
+    }
+    audit({ event: 'vega_action', ...actionAuditFields(action, via), outcome: 'ok' });
+    if (done?.line) injectText(done.line, { role: 'vega', source: 'system' });
+    if (held && grant === held && held.count >= GRANT_MAX_APPROVALS) dropGrant('expired');
+    return { ok: true };
+  };
+
+  /**
+   * The gate for writes into sessions and settings Vega does not run itself. Its own jobs are left out: they run in a
+   * mode that asks before every tool, so each of their tools already passes the permission gate.
+   */
+  const authorizeWrite = async (action) => {
+    if (!action.irreversible && grantHolds()) return runWrite(action, 'grant');
+    actionCard = { id: nextId('action'), action, conversationId, ownerWs: owner };
+    audit({ event: 'vega_action_card', ...actionAuditFields(action, 'card') });
+    publishJobs();
+    return { ok: false, pending: true, reason: 'ekrandan onay bekliyor' };
+  };
+
+  /** A screen-only line for what a followed job just did; never spoken. */
+  const publishActivity = (job, kind, toolName, input) => {
+    const label = activityLabel({ hostLabel: job.hostLabel, kind, toolName, input });
+    broadcast({ type: 'activity', id: nextId('activity'), jobId: job.id, hostLabel: job.hostLabel, kind, label, at: now() });
+  };
+
+  const localMediaDirs = async (job) => {
+    let projects = [];
+    try {
+      projects = (await hosts.execute(LOCAL_HOST_ID, 'projects.list')).projects ?? [];
+    } catch (error) {
+      logger.warn('[vega] project list for media failed:', error.message);
+    }
+    const jobDirs = job ? [job.directory] : jobs.list().filter((entry) => entry.hostId === LOCAL_HOST_ID).map((entry) => entry.directory);
+    return [...jobDirs, ...projects.map((project) => project.path)].filter(Boolean);
+  };
+
+  const rememberMedia = (key) => {
+    shownMedia.add(key);
+    if (shownMedia.size > MAX_REMEMBERED_MEDIA) shownMedia.delete(shownMedia.values().next().value);
+  };
+
+  /** Opens a picture or clip on the screens; only this server's files, inside its projects or the job's directory. */
+  const offerMedia = async ({ job, hostId, file, caption }) => {
+    if (hostId !== LOCAL_HOST_ID) return { ok: false, reason: 'başka makinedeki dosyayı henüz ekranda açamıyorum' };
+    const resolved = await resolveMediaFile(file, await localMediaDirs(job), { cwd: job?.directory });
+    if (!resolved) return { ok: false, reason: 'bu dosyayı ekranda açamam' };
+    const key = `${job?.id ?? ''}:${resolved.path}`;
+    if (job && shownMedia.has(key)) return { ok: true };
+    rememberMedia(key);
+    broadcast({
+      type: 'media',
+      id: nextId('media'),
+      jobId: job?.id ?? null,
+      kind: resolved.kind,
+      url: mediaUrl(resolved),
+      caption: caption || path.basename(resolved.path),
+    });
+    return { ok: true };
+  };
+
+  const offerMediaIn = async (job, text) => {
+    for (const file of mediaPathsIn(text)) await offerMedia({ job, hostId: job.hostId, file });
+  };
+
+  // The host chosen in Settings, or this machine when that host is no longer configured.
+  const defaultHostId = () => {
+    const chosen = settings().defaultHostId;
+    return hosts.list().some((host) => host.id === chosen) ? chosen : LOCAL_HOST_ID;
+  };
+
+  // Gemini names a machine the way it was told them: by label.
+  const hostIdFor = (name) => {
+    const wanted = String(name ?? '').trim().toLowerCase();
+    if (!wanted) return defaultHostId();
+    return hosts.list().find((host) => host.id.toLowerCase() === wanted || host.label.toLowerCase() === wanted)?.id ?? wanted;
+  };
+
+  const readRootsOf = async (hostId) => {
+    if (!projectsCache[hostId]) await refreshProjectNames();
+    const vaultDir = hostId === LOCAL_HOST_ID ? settings().vaultDir : undefined;
+    return [
+      ...(projectsCache[hostId] ?? []).map(({ label, path: rootPath }) => ({ label, path: rootPath })),
+      ...(vaultDir ? [{ label: 'vault', path: vaultDir }] : []),
+      ...hosts.readRootsOf(hostId).map((rootPath) => ({ label: path.basename(rootPath), path: rootPath })),
+      ...jobs.list().filter((job) => job.hostId === hostId && job.directory).map((job) => ({ label: job.title, path: job.directory })),
+    ];
+  };
+
+  const readTools = createReadTools({ hosts, rootsOf: readRootsOf, platform });
+  const ownSessionIds = () => [manager.sessionId, fallbackBrain?.sessionId, reader?.sessionId].filter(Boolean);
+  const vegaSessionsOn = (hostId) => [
+    ...(hostId === LOCAL_HOST_ID ? ownSessionIds() : []),
+    ...jobs.list().filter((job) => job.hostId === hostId).map((job) => job.sessionId),
+  ];
+  const accountTools = createAccountTools({ hosts, choice: accountChoice, vegaSessions: vegaSessionsOn, now });
+  const openChamber = createOpenChamberTools({
+    hosts,
+    now,
+    accounts: accountTools,
+    isVegaHome: (hostId, sessionId) => vegaHome.isHome(hostId, sessionId),
+    classify: (request) => classifyPermission(request, settings()).tier,
+    isOwnSession: (hostId, sessionId) => hostId === LOCAL_HOST_ID && ownSessionIds().includes(sessionId),
+  });
+  // Empty means every machine for these tools, where hostIdFor would read it as the default host.
+  const toolHostOf = (name) => (String(name ?? '').trim() ? hostIdFor(name) : null);
+
+  /** Reads the file itself, then lets the small-model reader explain it; the answer is spoken like a manager line. */
+  const runExplain = async (args, requestId) => {
+    narrator.requestStarted(requestId, { awaitingManager: true });
+    const from = args.from === 'start' ? 'start' : 'end';
+    const read = await readTools.run('read_file', { path: args.path, from, lines: 40 }, hostIdFor(args.host));
+    conversationLog.write('tool_result', { name: 'explain_file', result: read });
+    let answer;
+    try {
+      if (!read.ok) throw new Error(read.reason);
+      if (!reader) throw new Error('yorumlayıcı kapalı');
+      answer = (await reader.think({ system: EXPLAIN_SYSTEM, text: explainPrompt({ question: String(args.question ?? ''), file: read.path, from, text: read.text }) })).trim();
+    } catch (error) {
+      answer = await failureLine(error.message, 'Okuyamadım');
+    }
+    narrator.cancel(requestId);
+    injectText(answer || 'Bu dosyadan bir cevap çıkaramadım.', { role: 'vega' });
+  };
+
+  const approvalTarget = (jobId) => {
+    if (!lastRead) return { error: 'okunmuş bir izin isteği yok' };
+    if (jobId && jobId !== lastRead.jobId) return { error: 'bu iş için okunmuş bir izin isteği yok' };
+    const job = jobs.get(lastRead.jobId);
+    if (job?.pending?.id !== lastRead.itemId) return { error: 'izin isteği artık geçerli değil' };
+    return { job, pending: job.pending };
+  };
+
+  async function handleToolCall({ name, args = {} }) {
+    if (name === 'delegate') {
+      requestCounter += 1;
+      const requestId = `req-${requestCounter}`;
+      void runDelegate(String(args.request ?? ''), requestId);
+      return { started: true, request_id: requestId };
+    }
+    if (name === 'explain_file') {
+      requestCounter += 1;
+      const requestId = `req-${requestCounter}`;
+      void runExplain(args, requestId);
+      return { started: true, request_id: requestId };
+    }
+    if (READ_TOOL_NAMES.has(name)) {
+      const result = await readTools.run(name, args, hostIdFor(args.host));
+      conversationLog.write('tool_result', { name, result });
+      return result;
+    }
+    if (OPENCHAMBER_READ_TOOL_NAMES.has(name)) {
+      const result = await openChamber.read(name, args, toolHostOf(args.host));
+      conversationLog.write('tool_result', { name, result });
+      return result;
+    }
+    if (OPENCHAMBER_WRITE_TOOL_NAMES.has(name)) {
+      const prepared = await openChamber.prepare(name, args, toolHostOf(args.host));
+      conversationLog.write('tool_result', { name, result: prepared.ok ? { ok: true, card: prepared.action?.card ?? null } : prepared });
+      if (!prepared.ok || !prepared.action) return prepared;
+      return authorizeWrite(prepared.action);
+    }
+    if (name === 'status') return { summary: jobs.summary(), hosts: hosts.list() };
+    if (name === 'show') {
+      const job = jobs.get(args.job_id);
+      if (!job) return { ok: false, reason: 'böyle bir iş yok' };
+      broadcast({ type: 'show', jobId: job.id, sessionId: job.sessionId, hostId: job.hostId });
+      return { ok: true };
+    }
+    if (name === 'show_media') {
+      // The screen showing it is this machine's, so a file without a host is looked for here.
+      const result = await offerMedia({ job: null, hostId: args.host ? hostIdFor(args.host) : LOCAL_HOST_ID, file: args.path });
+      if (result.ok) injectText(MEDIA_SHOWN_LINE, { role: 'vega' });
+      return result;
+    }
+    if (name === 'sleep') {
+      dropGrant('sleep');
+      timers.clearTimeout(sleepToolTimer);
+      sleepToolTimer = timers.setTimeout(() => void goToSleep(), SLEEP_AFTER_TOOL_MS);
+      return { ok: true };
+    }
+    if (name === 'answer_pending' || name === 'approve_pending') {
+      const target = approvalTarget(args.job_id);
+      if (target.error) return { ok: false, reason: target.error };
+      if (!lastRead.userSpoke) return { ok: false, reason: 'kullanıcıdan sesli cevap gelmedi' };
+      if (name === 'answer_pending') {
+        if (target.pending.kind !== 'form') return { ok: false, reason: 'bekleyen bir soru yok' };
+        return replyToPending(target.job, target.pending, { answer: String(args.answer ?? '') });
+      }
+      if (target.pending.kind !== 'permission') return { ok: false, reason: 'bekleyen bir izin yok' };
+      if (target.pending.critical) return { ok: false, reason: 'ekrandan onay gerekiyor' };
+      return replyToPending(target.job, target.pending, { decision: args.decision === 'approve' ? 'once' : 'reject' }, 'voice');
+    }
+    return { ok: false, reason: `bilinmeyen araç: ${name}` };
+  }
+
+  const logApproval = (job, pending, via, decision) => {
+    conversationLog.write('approval', { via, decision, host: job.hostId, jobId: job.id, tool: pending.title, target: pending.detail, irreversible: Boolean(pending.irreversible) });
+  };
+
+  const replyToPending = async (job, pending, reply, via) => {
+    try {
+      if (pending.kind === 'form') {
+        const field = formField(formsByJob.get(job.id) ?? {});
+        await hosts.replyForm(job.hostId, job.sessionId, pending.id, { [field?.key ?? 'answer']: reply.answer });
+      } else {
+        await hosts.replyPermission(job.hostId, job.sessionId, pending.id, reply.decision);
+      }
+    } catch (error) {
+      return { ok: false, reason: failureDetail(error.message) };
+    }
+    jobs.setPending(job.id, null);
+    if (lastRead?.itemId === pending.id) lastRead = null;
+    if (pending.kind === 'permission') logApproval(job, pending, via, reply.decision === 'once' ? 'approve' : 'reject');
+    return { ok: true };
+  };
+
+  const readPendingAloud = (job, pending, line, spoken = {}) => {
+    jobs.setPending(job.id, pending);
+    lastRead = { jobId: job.id, itemId: pending.id, kind: pending.kind, userSpoke: false, voiceAnswerOpen: true, saidAt: null };
+    const requestId = requestByJob.get(job.id);
+    if (requestId) narrator.observe(requestId, { type: pending.kind, title: pending.title, hostLabel: job.hostLabel, ...spoken });
+    else injectText(line, { kind: pending.kind });
+  };
+
+  const rememberPermission = (id) => {
+    handledPermissions.add(id);
+    if (handledPermissions.size > MAX_REMEMBERED_PERMISSIONS) handledPermissions.delete(handledPermissions.values().next().value);
+  };
+
+  const permissionAuditFields = (job, data) => ({
+    conversationId,
+    host: job.hostId,
+    sessionId: job.sessionId,
+    jobId: job.id,
+    requestId: data.id,
+    tool: data.action,
+    target: maskSecrets(permissionDetail(data)),
+  });
+
+  const sayApproval = (text) => injectText(text, { role: 'narrator', wakes: false, kind: 'approval' });
+
+  const openApprovalWindow = () => {
+    approvalWindow = { counts: new Map(), timer: timers.setTimeout(closeApprovalWindow, APPROVAL_LINE_WINDOW_MS) };
+  };
+
+  const closeApprovalWindow = () => {
+    const { counts } = approvalWindow;
+    approvalWindow = null;
+    if (counts.size === 0) return;
+    for (const [hostLabel, count] of counts) sayApproval(formatAutoApprovalGroup({ hostLabel, count }));
+    openApprovalWindow();
+  };
+
+  /** The first approval is said at once; those in the next 10 s are said together, one line per host. */
+  const announceAutoApproval = (hostLabel, action) => {
+    if (approvalWindow) {
+      approvalWindow.counts.set(hostLabel, (approvalWindow.counts.get(hostLabel) ?? 0) + 1);
+      return;
+    }
+    sayApproval(formatAutoApproval({ hostLabel, action }));
+    openApprovalWindow();
+  };
+
+  /**
+   * Said and logged only once the host took the reply; a failed reply leaves the usual card. The approval is
+   * counted before the reply is awaited, so requests arriving together cannot pass the ceiling.
+   */
+  const autoApprove = async (job, data, { pending, line, spoken, rule }) => {
+    const fields = { ...permissionAuditFields(job, data), rule, decision: 'once' };
+    const held = grant;
+    held.count += 1;
+    try {
+      await hosts.replyPermission(job.hostId, job.sessionId, data.id, 'once');
+    } catch (error) {
+      held.count -= 1;
+      logger.warn('[vega] automatic approval failed:', error.message);
+      audit({ event: 'auto_approved', ...fields, outcome: 'reply_failed' });
+      readPendingAloud(job, pending, line, spoken);
+      return;
+    }
+    audit({ event: 'auto_approved', ...fields, outcome: 'ok' });
+    logApproval(job, pending, 'auto', 'approve');
+    if (grant === held && held.count >= GRANT_MAX_APPROVALS) dropGrant('expired');
+    publishActivity(job, 'approval', data.action, data.metadata?.input);
+    announceAutoApproval(job.hostLabel, data.action);
+  };
+
+  const summarizeFinishedJob = async (job, failed, errorText) => {
+    // A quota or sign-in failure would stop the manager's summary too; the sentence already says it all.
+    if (failed && describeFailure(errorText).kind !== 'failed') {
+      injectText(`${job.title}: ${await failureLine(errorText, '', job.hostId)}`, { role: 'vega', source: 'system' });
+      return;
+    }
+    let resultText = errorText ?? '';
+    try {
+      const messages = await hosts.execute(job.hostId, 'session.messages', { sessionId: job.sessionId, lastAssistant: true });
+      resultText = [errorText, messages.messages?.at(-1)?.text].filter(Boolean).join('\n');
+    } catch (error) {
+      resultText ||= error.message;
+    }
+    if (!resultText) return;
+    void offerMediaIn(job, resultText);
+    try {
+      injectText(await manager.summarize(job, resultText), { role: 'vega' });
+    } catch (error) {
+      logger.warn('[vega] job summary failed:', error.message);
+      if (failed) injectText(failureDetail(errorText) || 'Bir hata çıktı.', { role: 'vega', source: 'system' });
+    }
+  };
+
+  const finishJob = async (job, { aborted = false, failed = false, errorText } = {}) => {
+    if (job.status === 'done' || job.status === 'error') return;
+    const fromBrain = brainChildren.delete(job.id);
+    jobs.setPending(job.id, null);
+    jobs.update(job.id, { status: failed ? 'error' : 'done' });
+    if (lastRead?.jobId === job.id) lastRead = null;
+    const requestId = requestByJob.get(job.id);
+    requestByJob.delete(job.id);
+    if (requestId) narrator.requestFinished(requestId, { aborted, failed });
+    else injectText(aborted ? `${job.title} durduruldu.` : `${job.title} bitti.`);
+    if (clients.size === 0) notify('Vega', aborted ? `${job.title} durduruldu` : `${job.title} bitti`);
+    if (!aborted && !fromBrain) await summarizeFinishedJob(job, failed, errorText);
+  };
+
+  const onToolCalled = (job, toolKey, toolName, input) => {
+    const kind = activityKind(toolName);
+    publishActivity(job, kind, toolName, input);
+    const file = input.file_path ?? input.filePath ?? input.path;
+    if (kind === 'write' && mediaKindOf(file)) mediaByTool.set(toolKey, file);
+  };
+
+  /** A picture the job wrote, or one its tool output names, opens once the tool is done. */
+  const onToolSucceeded = (job, toolKey, content) => {
+    const written = mediaByTool.get(toolKey);
+    mediaByTool.delete(toolKey);
+    if (written) void offerMedia({ job, hostId: job.hostId, file: written });
+    const output = Array.isArray(content) ? content.map((part) => part?.text ?? '').join('\n') : '';
+    if (output) void offerMediaIn(job, output);
+  };
+
+  const onHubEvent = (hostId, event) => {
+    const data = event?.data ?? {};
+    const sessionId = data.sessionID ?? data.form?.sessionID;
+    if (event?.type === 'session.created' && brain?.isBrain(hostId, data.info?.parentID ?? data.parentID)) {
+      followBrainChild(hostId, data);
+      return;
+    }
+    if (!sessionId) return;
+    if (brain?.isBrain(hostId, sessionId)) {
+      onBrainEvent(hostId, event);
+      return;
+    }
+    const ownSession =
+      sessionId === manager.sessionId ? 'manager' : sessionId === fallbackBrain?.sessionId ? 'brain' : sessionId === reader?.sessionId ? 'reader' : null;
+    if (hostId === 'local' && ownSession) {
+      if (event.type === 'permission.asked') {
+        logger.warn(`[vega] ${ownSession} asked for permission (${data.action}); refused`);
+        void hosts.replyPermission(hostId, sessionId, data.id, 'reject').catch(() => {});
+      }
+      return;
+    }
+    const job = jobs.findBySession(hostId, sessionId);
+    if (!job) return;
+    const requestId = requestByJob.get(job.id);
+    const toolKey = `${hostId}:${sessionId}:${data.id}`;
+
+    switch (event.type) {
+      case 'session.tool.input.started':
+        toolNames.set(toolKey, data.name);
+        return;
+      case 'session.tool.called': {
+        const toolName = toolNames.get(toolKey);
+        if (requestId) narrator.observe(requestId, { type: 'tool', toolName, input: data.input });
+        toolNames.delete(toolKey);
+        onToolCalled(job, toolKey, toolName, data.input ?? {});
+        return;
+      }
+      case 'session.tool.success':
+        onToolSucceeded(job, toolKey, data.content);
+        return;
+      case 'session.tool.failed':
+        mediaByTool.delete(toolKey);
+        return;
+      case 'session.step.started':
+        if (requestId) narrator.observe(requestId, { type: 'step' });
+        return;
+      case 'form.created': {
+        const form = data.form ?? {};
+        formsByJob.set(job.id, form);
+        const field = formField(form);
+        const title = form.title || field?.description || field?.title || 'Bir sorusu var';
+        const detail = field?.description && field.description !== title ? field.description : '';
+        const pending = { id: form.id, jobId: job.id, kind: 'form', title, detail, critical: false };
+        readPendingAloud(job, pending, formatQuestion(title));
+        return;
+      }
+      case 'permission.asked': {
+        if (handledPermissions.has(data.id) || job.pending?.id === data.id) return;
+        rememberPermission(data.id);
+        const input = data.metadata?.input;
+        const { tier, rule } = classifyPermission({ tool: data.action, input }, settings());
+        const pending = {
+          id: data.id,
+          jobId: job.id,
+          kind: 'permission',
+          title: maskSecrets(data.message || data.action || 'izin'),
+          detail: maskSecrets(permissionDetail(data)),
+          critical: tier !== 'voice',
+          irreversible: tier === 'irreversible',
+        };
+        const spoken = { action: data.action, input };
+        const line = formatPermission({ hostLabel: job.hostLabel, ...spoken });
+        if (grantHolds()) {
+          if (tier !== 'irreversible') {
+            void autoApprove(job, data, { pending, line, spoken, rule });
+            return;
+          }
+          audit({ event: 'irreversible_blocked', rule, ...permissionAuditFields(job, data) });
+        }
+        readPendingAloud(job, pending, line, spoken);
+        return;
+      }
+      case 'permission.replied':
+      case 'form.replied':
+      case 'form.cancelled':
+        if (job.pending?.id === (data.requestID ?? data.id)) jobs.setPending(job.id, null);
+        return;
+      case 'session.execution.succeeded':
+        void finishJob(job);
+        return;
+      case 'session.execution.interrupted':
+        if (data.reason !== 'shutdown') void finishJob(job, { aborted: true });
+        return;
+      case 'session.execution.failed':
+        void finishJob(job, { failed: true, errorText: data.error?.message });
+        return;
+      default:
+    }
+  };
+
+  const refreshHostJobs = async (hostId) => {
+    for (const job of jobs.list()) {
+      if (job.hostId !== hostId || (job.status !== 'running' && job.status !== 'waiting')) continue;
+      try {
+        const status = await hosts.execute(hostId, 'session.status', { sessionId: job.sessionId });
+        if (status.sessionStatus?.type === 'idle') await finishJob(job);
+      } catch (error) {
+        logger.warn(`[vega] could not refresh ${job.title}:`, error.message);
+      }
+    }
+  };
+
+  const handleClientMessage = (ws, message) => {
+    switch (message.type) {
+      case 'hello':
+        clients.set(ws, { clientId: String(message.clientId ?? ''), platform: String(message.platform ?? 'web') });
+        send(ws, stateFor(ws));
+        send(ws, { type: 'jobs', jobs: jobs.list() });
+        send(ws, { type: 'pending', item: currentPending() });
+        return;
+      case 'wake':
+        if (message.rejoin === true && speakingElsewhere(ws)) return;
+        claimOwner(ws);
+        micMuted = false;
+        void wake();
+        return;
+      case 'mic':
+        setMicMuted(ws, message.on === false);
+        return;
+      case 'sleep':
+        if (owner && ws !== owner) {
+          send(ws, { type: 'error', message: 'Konuşmayı yalnız konuşan cihaz kapatabilir.' });
+          return;
+        }
+        void goToSleep();
+        return;
+      case 'grant':
+        grantConversation(ws, message);
+        return;
+      case 'revoke':
+        dropGrant('revoked');
+        return;
+      case 'text':
+        void handleText(ws, String(message.text ?? '').trim());
+        return;
+      case 'interrupt':
+        dropModelAudio = true;
+        modelSpeaking = false;
+        send(ws, { type: 'audio.flush' });
+        return;
+      case 'approve':
+      case 'answer':
+        void handleScreenReply(ws, message);
+        return;
+      default:
+    }
+  };
+
+  // The same device may still own the call through the socket it lost, which closes only later.
+  const speakingElsewhere = (ws) =>
+    Boolean(owner) && owner !== ws && clients.get(owner)?.clientId !== clients.get(ws)?.clientId;
+
+  const claimOwner = (ws) => {
+    if (owner === ws) return;
+    owner = ws;
+    micMuted = false;
+    timers.clearTimeout(ownerGoneTimer);
+    if (conversationId && conversationOwner !== ws) {
+      endConversation('owner-changed');
+      if (state !== 'asleep') startConversation();
+    }
+    publishState();
+  };
+
+  const handleText = async (ws, text) => {
+    if (!text) return;
+    claimOwner(ws);
+    const live = await wake();
+    conversationLog.write('user', { text, typed: true });
+    if (brain) {
+      transcript('user', text, true);
+      forwardUserTurn(text);
+      return;
+    }
+    if (live) {
+      transcript('user', text, true);
+      startUserTurn();
+      typedUserText = text;
+      voice?.sendText(text);
+      setState('thinking');
+      return;
+    }
+    transcript('user', text, true);
+    await handleToolCall({ name: 'delegate', args: { request: text } });
+  };
+
+  const handleScreenReply = async (ws, message) => {
+    if (!owner || ws !== owner) {
+      send(ws, { type: 'error', message: 'Onayı yalnız konuşan cihaz verebilir.' });
+      return;
+    }
+    if (actionCard && message.itemId === actionCard.id) {
+      await handleActionCardReply(ws, message);
+      return;
+    }
+    const job = jobs.get(message.jobId);
+    const pending = job?.pending;
+    if (!pending || pending.id !== message.itemId) {
+      send(ws, { type: 'error', message: 'Bu istek artık geçerli değil.' });
+      return;
+    }
+    // An irreversible card never opens the grant; its scope is ignored and it is approved once.
+    if (message.type === 'approve' && message.scope === 'conversation' && !pending.irreversible) {
+      if (message.decision !== 'approve') {
+        send(ws, { type: 'error', message: 'Konuşma boyunca yalnız onay verilebilir.' });
+        return;
+      }
+      if (!grantConversation(ws, message)) return;
+    }
+    const reply = message.type === 'answer'
+      ? { answer: String(message.answer ?? '') }
+      : { decision: message.decision === 'approve' ? 'once' : 'reject' };
+    const result = await replyToPending(job, pending, reply, 'screen');
+    if (!result.ok) send(ws, { type: 'error', message: result.reason });
+  };
+
+  /** The owner's answer to a card for Vega's own write; the only way such a write runs without the grant. */
+  const cancelActionCard = (reason) => {
+    if (!actionCard) return;
+    audit({ event: 'vega_action', ...actionAuditFields(actionCard.action, 'card'), outcome: 'cancelled', reason });
+    actionCard = null;
+    publishJobs();
+  };
+
+  const handleActionCardReply = async (ws, message) => {
+    const card = actionCard;
+    if (message.type !== 'approve' || card.conversationId !== conversationId || card.ownerWs !== ws) {
+      send(ws, { type: 'error', message: 'Bu istek artık geçerli değil.' });
+      return;
+    }
+    const approved = message.decision === 'approve';
+    if (approved && message.scope === 'conversation' && !card.action.irreversible && !grantConversation(ws, message)) return;
+    actionCard = null;
+    publishJobs();
+    if (!approved) {
+      audit({ event: 'vega_action', ...actionAuditFields(card.action, 'card'), outcome: 'declined' });
+      injectText(ACTION_DECLINED_LINE, { role: 'vega', source: 'system' });
+      return;
+    }
+    await runWrite(card.action, 'card');
+  };
+
+  const handleAudio = (ws, chunk) => {
+    if (owner && ws !== owner) return;
+    claimOwner(ws);
+    if (voice && state !== 'connecting') {
+      voice.sendAudio(chunk);
+      return;
+    }
+    const total = bufferedAudio.reduce((sum, buffered) => sum + buffered.length, 0);
+    if (total + chunk.length <= MAX_BUFFERED_AUDIO_BYTES) bufferedAudio.push(chunk);
+    void wake();
+  };
+
+  /** The call goes on without the microphone: no sleep on silence, and Vega's voice keeps coming. */
+  const setMicMuted = (ws, muted) => {
+    if (ws !== owner) return;
+    micMuted = muted;
+    // A microphone cut mid-sentence leaves no pause, and without one the engine never ends the turn.
+    if (muted && state !== 'asleep') handleAudio(ws, MUTE_SILENCE);
+  };
+
+  for (const host of hosts.list()) {
+    unsubscribers.push(hosts.subscribe(host.id, (event) => onHubEvent(host.id, event)));
+  }
+  unsubscribers.push(jobs.onChange(publishJobs));
+  engine = pickEngine();
+  for (const host of hosts.list()) void refreshHostJobs(host.id);
+
+  return {
+    attachClient(ws) {
+      clients.set(ws, { clientId: '', platform: 'web' });
+      const history = historyMessage();
+      if (history) send(ws, history);
+      ws.on('message', (data, isBinary) => {
+        if (isBinary) {
+          handleAudio(ws, Buffer.from(data));
+          return;
+        }
+        let message;
+        try {
+          message = JSON.parse(data.toString());
+        } catch {
+          return;
+        }
+        handleClientMessage(ws, message);
+      });
+      ws.on('close', () => {
+        clients.delete(ws);
+        if (owner !== ws) return;
+        dropGrant('owner-gone');
+        owner = null;
+        cancelActionCard('owner-gone');
+        publishState();
+        ownerGoneTimer = timers.setTimeout(() => {
+          if (!owner) void goToSleep();
+        }, CLIENT_GONE_GRACE_MS);
+      });
+    },
+    clearHistory,
+    handleToolCall,
+    onHubEvent,
+    refreshHostJobs,
+    injectText,
+    get state() {
+      return state;
+    },
+    async stop() {
+      for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
+      narrator.dispose();
+      timers.clearTimeout(sleepTimer);
+      timers.clearTimeout(ownerGoneTimer);
+      timers.clearTimeout(flushTimer);
+      timers.clearTimeout(reconnectTimer);
+      timers.clearTimeout(sleepToolTimer);
+      timers.clearTimeout(grantTimer);
+      if (approvalWindow) timers.clearTimeout(approvalWindow.timer);
+      closeVoice();
+    },
+  };
+}

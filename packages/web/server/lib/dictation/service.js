@@ -37,6 +37,8 @@ import {
   resolveLocalSttModelId,
 } from './local/model-catalog.js';
 import { ensureLocalSttModel, isLocalSttModelInstalled } from './local/model-downloader.js';
+import { isSherpaRuntimeAvailable } from './local/sherpa-loader.js';
+import { installSherpaRuntime } from './local/sherpa-runtime.js';
 
 const resolveProvider = (provider) =>
   provider === 'openai-compatible' || provider === 'elevenlabs' ? provider : 'local';
@@ -48,8 +50,14 @@ export function createDictationService({
   modelsDir,
   usageFilePath = path.join(path.dirname(modelsDir), 'dictation-usage.json'),
   fetchImpl = fetch,
+  runtimeDir = path.join(path.dirname(modelsDir), 'speech-runtime'),
+  installRuntime = installSherpaRuntime,
 }) {
+  // Read by the sherpa loader here and in the forked worker.
+  process.env.OPENCHAMBER_SPEECH_RUNTIME_DIR = runtimeDir;
   const workerClient = new DictationWorkerClient();
+  /** @type {{ installing: boolean, progress: number | null, error: string | null }} */
+  const runtimeState = { installing: false, progress: null, error: null };
   const usageStore = createDictationUsageStore({ filePath: usageFilePath });
   /** modelId -> 'downloading' | 'error' */
   const downloadStates = new Map();
@@ -232,7 +240,12 @@ export function createDictationService({
    * Readiness snapshot for the status route and UI gating.
    * @param {{ provider?: string, localModel?: string, language?: string }} [options]
    */
-  const getStatus = async (options = {}) => {
+  const getStatus = async (options = {}) => ({
+    ...(await readStatus(options)),
+    runtime: { available: isSherpaRuntimeAvailable(), ...runtimeState },
+  });
+
+  const readStatus = async (options = {}) => {
     const provider = resolveProvider(options.provider);
     const modelId = resolveLocalSttModelId(options.localModel, toSpeechLanguageCode(options.language));
     const cloudUsage = usageStore.readCurrentMonth();
@@ -395,6 +408,35 @@ export function createDictationService({
     return { ok: true };
   };
 
+  /**
+   * Install the sherpa-onnx native platform package on a user's request.
+   * Resolves right away; progress is reported through getStatus().runtime.
+   */
+  const requestRuntimeInstall = () => {
+    if (isSherpaRuntimeAvailable()) {
+      return { ok: true, installed: true };
+    }
+    if (!runtimeState.installing) {
+      Object.assign(runtimeState, { installing: true, progress: null, error: null });
+      installRuntime({
+        runtimeDir: process.env.OPENCHAMBER_SPEECH_RUNTIME_DIR,
+        fetchImpl,
+        onProgress: (downloaded, total) => {
+          runtimeState.progress = total ? Math.round((downloaded / total) * 100) : null;
+        },
+      })
+        // A worker forked before the install kept the old loader path.
+        .then(() => workerClient.shutdown())
+        .catch((error) => {
+          runtimeState.error = error?.message || String(error);
+        })
+        .finally(() => {
+          runtimeState.installing = false;
+        });
+    }
+    return { ok: true, installed: false };
+  };
+
   const shutdown = () => {
     workerClient.shutdown();
   };
@@ -405,6 +447,7 @@ export function createDictationService({
     getStatus,
     requestModelDownload,
     deleteModel,
+    requestRuntimeInstall,
     shutdown,
   };
 }

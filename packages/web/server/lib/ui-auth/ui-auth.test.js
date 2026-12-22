@@ -259,6 +259,11 @@ describe('ui auth client credential seam', () => {
       headers: { upgrade: 'websocket' },
     };
     expect(await auth.ensureSessionToken(dictationWsReq, null)).toBe('client:device-1');
+    expect(await auth.ensureSessionToken({
+      ...dictationWsReq,
+      path: '/api/vega/ws',
+      url: `/api/vega/ws?oc_url_token=${encodeURIComponent(urlToken)}`,
+    }, null)).toBe('client:device-1');
 
     // An extension surface socket takes the session-wide URL token, never a
     // guest-scoped one: it carries the user's pointer and keyboard.

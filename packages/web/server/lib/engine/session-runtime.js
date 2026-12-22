@@ -90,7 +90,8 @@ export class EngineSessionRuntime {
    * tools, and the log says why (never the token).
    */
   grantTools(session) {
-    if (!this.toolServer) return null;
+    // A lean session gets no MCP server; a granted tool server would run without asking.
+    if (!this.toolServer || session.lean === true) return null;
     try {
       return this.toolServer.grant({ sessionId: session.id, directory: session.cwd });
     } catch (error) {
@@ -284,7 +285,9 @@ export class EngineSessionRuntime {
       await this.failTurnBeforeStart({ sessionId, adapter, model, assistantMessageID, failure });
       throw error;
     }
-    this.queueTurn(entry, { adapter, model, assistantMessageID });
+    const inboxIDs = context.map((item) => item.id);
+    if (text || files.length > 0) inboxIDs.push(userMessageID);
+    this.queueTurn(entry, { adapter, model, assistantMessageID, prompt: { messageID: userMessageID, inboxIDs } });
 
     try {
       const promptText = [...context.map((item) => item.text), text].filter(Boolean).join('\n\n');
@@ -302,15 +305,7 @@ export class EngineSessionRuntime {
   }
 
   async failTurnBeforeStart({ sessionId, adapter, model, assistantMessageID, failure }) {
-    const turn = createTurnTranslator({
-      sessionId,
-      assistantMessageID,
-      agent: adapter.id,
-      providerID: adapter.providerID,
-      modelID: model,
-      broadcast: (event) => this.broadcast(sessionId, event),
-      describeToolResult: (name, output) => this.describeToolResult(name, output),
-    });
+    const turn = this.createTurn(sessionId, { adapter, model, assistantMessageID });
     turn.begin();
     this.recordOutcome(sessionId, 'failed');
     const message = turn.finish({ outcome: 'failed', error: failure });
@@ -318,10 +313,8 @@ export class EngineSessionRuntime {
     await this.persist(sessionId, message);
   }
 
-  queueTurn(entry, { adapter, model, assistantMessageID }) {
-    const { sessionId } = entry;
-    this.clearHold(entry);
-    const turn = createTurnTranslator({
+  createTurn(sessionId, { adapter, model, assistantMessageID }) {
+    return createTurnTranslator({
       sessionId,
       assistantMessageID,
       agent: adapter.id,
@@ -330,9 +323,64 @@ export class EngineSessionRuntime {
       broadcast: (event) => this.broadcast(sessionId, event),
       describeToolResult: (name, output) => this.describeToolResult(name, output),
     });
+  }
+
+  queueTurn(entry, { adapter, model, assistantMessageID, prompt }) {
+    const { sessionId } = entry;
+    this.clearHold(entry);
+    const turn = { ...this.createTurn(sessionId, { adapter, model, assistantMessageID }), prompt };
     entry.turns.push(turn);
     this.notifyActivity(sessionId);
     if (entry.turns.length === 1) turn.begin();
+  }
+
+  /**
+   * Begins an assistant message below the `taken` prompts it answers and
+   * above the ones still waiting. The transcript is ordered by creation time,
+   * and all of them were stamped when they were sent, while an earlier answer
+   * was running, so each gets a new time here. Returns the new times by
+   * message id, for the store.
+   */
+  beginBelow(entry, turn, taken) {
+    const stamps = new Map();
+    const nextStamp = () => {
+      entry.lastStamp = Math.max(Date.now(), entry.lastStamp + 1);
+      return entry.lastStamp;
+    };
+    const place = (prompt) => {
+      const created = nextStamp();
+      stamps.set(prompt.messageID, created);
+      for (const inboxID of prompt.inboxIDs) {
+        this.broadcast(entry.sessionId, { type: 'session.inbox.delivered', created, data: { sessionID: entry.sessionId, inboxID } });
+      }
+    };
+    taken.forEach(place);
+    turn.begin(nextStamp());
+    entry.turns.slice(1).forEach(({ prompt }) => place(prompt));
+    return stamps;
+  }
+
+  handleTurnEvent(entry, eventName, payload) {
+    // A call's result belongs to the message that shows the call, so the
+    // answer moves below the prompts it took once no call is open.
+    if (entry.taken.length > 0 && entry.turns[0]?.hasOpenCall() === false) this.continueBelowTaken(entry);
+    entry.turns[0]?.handle(eventName, payload);
+  }
+
+  /** Continues the running answer in a new message, below the prompts the CLI took into it. */
+  continueBelowTaken(entry) {
+    const taken = entry.taken.splice(0);
+    const [turn] = entry.turns;
+    if (turn.isEmpty()) {
+      void this.restampPrompts(entry.sessionId, this.beginBelow(entry, turn, taken));
+      return;
+    }
+    const answered = turn.finish({ outcome: 'continued' });
+    const { adapter, model } = entry;
+    entry.turns[0] = { ...this.createTurn(entry.sessionId, { adapter, model, assistantMessageID: ascendingMessageId() }), prompt: turn.prompt };
+    const stamps = this.beginBelow(entry, entry.turns[0], taken);
+    void this.persist(entry.sessionId, answered);
+    void this.restampPrompts(entry.sessionId, stamps);
   }
 
   openUnpromptedTurn(entry) {
@@ -379,22 +427,24 @@ export class EngineSessionRuntime {
         handoff,
         toolServer: toolGrant?.server,
         toolInstructions,
+        lean: session.lean === true,
+        noTools: session.noTools === true,
       });
     } catch (error) {
       toolGrant?.revoke();
       throw error;
     }
-    const entry = { sessionId: session.id, directory: session.cwd, adapter, accountId, process, model, effort, permissionMode, toolGrant, handoff, turns: [], ended: false, backgroundTasks: [], held: null, settleTimer: null };
+    const entry = { sessionId: session.id, directory: session.cwd, adapter, accountId, process, model, effort, permissionMode, toolGrant, handoff, turns: [], taken: [], lastStamp: 0, ended: false, backgroundTasks: [], held: null, settleTimer: null };
     this.live.set(session.id, entry);
 
     for (const eventName of TURN_EVENTS) {
-      process.on(eventName, (payload) => entry.turns[0]?.handle(eventName, payload));
+      process.on(eventName, (payload) => this.handleTurnEvent(entry, eventName, payload));
     }
     // The CLI answers the next queued prompt inside the running turn, so that
     // prompt gets no turn of its own: one waiting for a result that never
     // comes would keep the session busy and shift every later answer.
     process.on('prompt.merged', () => {
-      entry.turns.splice(1, 1);
+      entry.taken.push(...entry.turns.splice(1, 1).map(({ prompt }) => prompt));
     });
     process.on('turn.started', () => {
       this.openUnpromptedTurn(entry);
@@ -512,18 +562,20 @@ export class EngineSessionRuntime {
   async completeTurn(entry, { outcome, usage, error }) {
     const turn = entry.turns.shift();
     if (!turn) return;
+    entry.taken = [];
     this.recordOutcome(entry.sessionId, outcome);
     const message = turn.finish({ outcome, usage, error });
     const next = entry.turns[0];
+    let stamps = new Map();
     const result = { outcome, error: error ?? engineError('EngineTurnFailed', `${entry.adapter.displayName} ended the turn with an error.`) };
     if (next) {
-      next.begin();
+      stamps = this.beginBelow(entry, next, [next.prompt]);
     } else if (entry.backgroundTasks.length > 0) {
       this.holdExecution(entry, result);
     } else {
       this.finishExecution(entry, result);
     }
-    await this.persist(entry.sessionId, message);
+    await Promise.all([this.persist(entry.sessionId, message), this.restampPrompts(entry.sessionId, stamps)]);
   }
 
   finishExecution(entry, { outcome, error }) {
@@ -621,6 +673,15 @@ export class EngineSessionRuntime {
       await this.store.appendMessage(sessionId, message);
     } catch (error) {
       console.error('[engine] Failed to persist assistant message:', error.message);
+    }
+  }
+
+  async restampPrompts(sessionId, stamps) {
+    if (stamps.size === 0) return;
+    try {
+      await this.store.restampPrompts(sessionId, stamps);
+    } catch (error) {
+      console.error('[engine] Failed to store the order of queued prompts:', error.message);
     }
   }
 

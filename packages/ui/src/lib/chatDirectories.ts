@@ -4,7 +4,7 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import { currentHostKey } from '@/lib/hosts/runtime/host-key';
 
 export const CHAT_DRAFT_PROJECT_ID = 'openchamber:chats';
-type ChatRoots = { configured: string; legacy: string; canonicalConfigured: string; canonicalLegacy: string };
+type ChatRoots = { configured: string; legacy: string; canonicalConfigured: string; canonicalLegacy: string; vega: string[] };
 const chatsRootByRuntime = new Map<string, Promise<ChatRoots>>();
 const chatsRootCacheByRuntime = new Map<string, ChatRoots>();
 const chatsRootListeners = new Set<() => void>();
@@ -40,6 +40,16 @@ export function isChatDirectoryPath(directory: string | null | undefined): boole
   return getChatsRootFromDirectory(directory) !== null;
 }
 
+/** Vega's own root, where its manager, fallback brain and reader run; null on a server without Vega. */
+export function getVegaRoot(): string | null {
+  return cachedRoots()?.vega[0] ?? null;
+}
+
+export function isVegaDirectoryPath(directory: string | null | undefined): boolean {
+  const normalized = normalizePath(directory);
+  return Boolean(normalized && cachedRoots()?.vega.some((root) => isWithinRoot(normalized, root)));
+}
+
 export function isChatDirectoryForHome(directory: string | null | undefined, home: string | null | undefined): boolean {
   if (isChatDirectoryPath(directory)) return true;
   const normalized = normalizePath(directory);
@@ -66,7 +76,7 @@ async function getChatRoots(): Promise<ChatRoots> {
   const runtimeKey = currentHostKey();
   const existing = chatsRootByRuntime.get(runtimeKey);
   if (existing) return existing;
-  const pending = opencodeClient.getFilesystemHomeInfo().then(({ home, chatsRoot, canonicalChatsRoot, canonicalLegacyChatsRoot }) => {
+  const pending = opencodeClient.getFilesystemHomeInfo().then(({ home, chatsRoot, canonicalChatsRoot, canonicalLegacyChatsRoot, vegaRoot, canonicalVegaRoot }) => {
     const legacy = legacyRootForHome(home);
     const configured = normalizePath(chatsRoot) ?? legacy;
     if (!legacy || !configured) throw new Error('Unable to resolve chat directories');
@@ -75,6 +85,7 @@ async function getChatRoots(): Promise<ChatRoots> {
       legacy,
       canonicalConfigured: normalizePath(canonicalChatsRoot) ?? configured,
       canonicalLegacy: normalizePath(canonicalLegacyChatsRoot) ?? legacy,
+      vega: [...new Set([normalizePath(vegaRoot), normalizePath(canonicalVegaRoot)].filter((root): root is string => Boolean(root)))],
     };
     chatsRootCacheByRuntime.set(runtimeKey, roots);
     for (const listener of chatsRootListeners) listener();

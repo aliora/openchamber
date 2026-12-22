@@ -1,0 +1,81 @@
+import { LOCAL_HOST_ID } from './hosts.js';
+
+export const BRAIN_MODELS = { opus: 'anthropic/opus', sonnet: 'anthropic/sonnet' };
+const JOB_MODEL = 'anthropic/opus[200k]';
+
+export const VOICE_BRIEF = [
+  'Bu oturumda kullanıcıyla sesli konuşuyorsun. Cevabının konuşulacak kısmı ses sentezine verilir ve olduğu gibi okunur.',
+  'Konuşulacak kısım düz konuşma cümleleridir: markdown, başlık, madde işareti, tablo, kod bloğu, dosya yolu, URL, commit hash ve emoji yok.',
+  'Sayıları ve kısaltmaları okunduğu gibi yaz: "yüzde 40", "saat on bire çeyrek", "PR dört yüz on sekiz".',
+  'Önce sonucu söyle, gerekirse tek cümle detay ekle; hedef iki ile dört cümle.',
+  'Teknik detay gerekiyorsa (yol, komut, kod, tablo, liste) onu cevabın sonuna <ekran> ile </ekran> arasına yaz; bu kısım okunmaz, ekranda gösterilir. Konuşulacak kısımda "detayı ekrana koydum" de.',
+  `Uzun veya paralel işi OpenChamber session.create ile alt oturumda yap; alt oturum modeli ${JOB_MODEL}.`,
+  'İş durumu sorulunca alt oturumların mesajlarını ayrıntılı okuyabilirsin; ama soru, talimat, dürtme gibi her girdiyi yalnız işin ana oturumuna yaz (parentID zincirinin en üstündeki oturum ya da işin yönetici oturumu). Alt ve işçi oturumlara doğrudan mesaj gönderme.',
+  'Çalışan işleri sayarken alt oturumları ayrı iş gibi söyleme; ana oturumun altında, onun işçileri olarak anlat.',
+  'Kullanıcının ilk cümlesi aşağıda.',
+].join('\n');
+
+const pad = (value) => String(value).padStart(2, '0');
+export const brainTitle = (date) => `Vega · ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+const BRAIN_TITLE = /^Vega · \d\d:\d\d$/;
+export const isBrainTitle = (title) => BRAIN_TITLE.test(title);
+
+/** One ordinary Claude session per call; every sentence the user says goes to it as it is. */
+export function createBrain({ hosts, homeFor, accountFor, directory, now = Date.now, permissionModeFor, brainModel = () => 'opus' }) {
+  let current = null;
+  let opening = null;
+  // Closing while a session opens must win; the session it opened is left unused.
+  let generation = 0;
+
+  const open = async (hostId = LOCAL_HOST_ID) => {
+    const openedIn = generation;
+    const created = await hosts.createBrainSession(hostId, {
+      directory,
+      title: brainTitle(new Date(now())),
+      model: BRAIN_MODELS[brainModel()] ?? BRAIN_MODELS.opus,
+      accountId: await accountFor(hostId),
+      parentID: (await homeFor(hostId, directory)) ?? undefined,
+      ...permissionModeFor(hostId),
+    });
+    if (openedIn === generation) current = { hostId, sessionId: created.sessionId, briefed: false };
+    return created.sessionId;
+  };
+
+  const send = async (text) => {
+    const sentIn = generation;
+    // A sentence said before a close is dropped; one said after it waits out a stale opening and opens a new session.
+    while (!current) {
+      if (generation !== sentIn) return;
+      opening ??= open().finally(() => {
+        opening = null;
+      });
+      await opening;
+    }
+    const target = current;
+    const prompt = target.briefed ? text : `${VOICE_BRIEF}\n\n${text}`;
+    target.briefed = true;
+    try {
+      await hosts.execute(target.hostId, 'session.send', { sessionId: target.sessionId, prompt });
+    } catch (error) {
+      // The brief only counts once the brain has it; the next sentence carries it again.
+      if (prompt !== text) target.briefed = false;
+      throw error;
+    }
+  };
+
+  return {
+    open,
+    send,
+    close: () => {
+      generation += 1;
+      current = null;
+    },
+    get sessionId() {
+      return current?.sessionId ?? null;
+    },
+    get hostId() {
+      return current?.hostId ?? null;
+    },
+    isBrain: (hostId, sessionId) => current?.hostId === hostId && current?.sessionId === sessionId,
+  };
+}

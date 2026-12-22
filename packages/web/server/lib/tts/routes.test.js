@@ -1,9 +1,13 @@
 import { describe, expect, it, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
 
 import { registerTtsRoutes, speechVoiceHeaderValue } from './routes.js';
 import { normalizeCustomOpenAIBaseURL } from './base-url.js';
+import { readVoiceKey } from './voice-keys.js';
 
 const createApp = (sayTTSCapability = null) => {
   const app = express();
@@ -14,6 +18,37 @@ const createApp = (sayTTSCapability = null) => {
   });
   return app;
 };
+
+describe('voice keys route', () => {
+  const KEY = 'sk-route-secret-000000000000wxyz';
+
+  it('keeps a key on an empty value, removes it only on an explicit clear, and logs each change without the key', async () => {
+    const previous = process.env.OPENCHAMBER_DATA_DIR;
+    process.env.OPENCHAMBER_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-voice-route-'));
+    const logged = [];
+    const original = console.log;
+    console.log = (...args) => logged.push(args.map(String).join(' '));
+    try {
+      const app = createApp();
+      await request(app).put('/api/voice/keys').send({ openai: KEY }).expect(200);
+      for (const empty of [null, '']) await request(app).put('/api/voice/keys').send({ openai: empty }).expect(400);
+      expect(readVoiceKey('openai')).toBe(KEY);
+      const cleared = await request(app).put('/api/voice/keys').send({ clear: ['openai'] }).expect(200);
+      expect(cleared.body.openai).toBe(false);
+      expect(readVoiceKey('openai')).toBeUndefined();
+    } finally {
+      console.log = original;
+      fs.rmSync(process.env.OPENCHAMBER_DATA_DIR, { recursive: true, force: true });
+      if (previous === undefined) delete process.env.OPENCHAMBER_DATA_DIR;
+      else process.env.OPENCHAMBER_DATA_DIR = previous;
+    }
+    const lines = logged.filter((line) => line.startsWith('[keys]'));
+    expect(lines.map((line) => line.split(' ').slice(2, 5).join(' '))).toEqual(['set openai client=owner', 'clear openai client=owner']);
+    const text = logged.join('\n');
+    expect(text).not.toContain(KEY);
+    expect(text).not.toContain(KEY.slice(-4));
+  });
+});
 
 describe('tts routes', () => {
   it('waits for the authoritative macOS say capability', async () => {

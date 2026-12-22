@@ -10,6 +10,7 @@ export const ACTIVITY_ICON = {
   pinned: 'pushpin',
   work: 'eye',
   chats: 'chat-4',
+  vega: 'voiceprint',
   scheduled: 'calendar-schedule',
   timeline: 'history',
 } as const satisfies Record<SessionSidebarActivityKey, IconName>;
@@ -19,6 +20,7 @@ export const ACTIVITY_TITLE_KEY = {
   pinned: 'sessions.sidebar.activity.pinnedTitle',
   work: 'sessions.sidebar.work.title',
   chats: 'sessions.sidebar.activity.chatsTitle',
+  vega: 'sessions.sidebar.activity.vegaTitle',
   scheduled: 'sessions.sidebar.activity.scheduledTitle',
   timeline: 'sessions.sidebar.activity.projectsTitle',
 } as const satisfies Record<SessionSidebarActivityKey, string>;

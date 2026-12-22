@@ -31,9 +31,10 @@ type EnginesGridProps = {
   hostPicker: React.ReactNode;
   onSelect: (snapshot: EngineSnapshot) => void;
   onRefresh: () => void;
+  footer?: React.ReactNode;
 };
 
-export const EnginesGrid: React.FC<EnginesGridProps> = ({ snapshots, modelCounts, error, hostPicker, onSelect, onRefresh }) => {
+export const EnginesGrid: React.FC<EnginesGridProps> = ({ snapshots, modelCounts, error, hostPicker, onSelect, onRefresh, footer }) => {
   const { t } = useI18n();
   return (
     <SettingsPageLayout
@@ -75,6 +76,7 @@ export const EnginesGrid: React.FC<EnginesGridProps> = ({ snapshots, modelCounts
           );
         })}
       </div>
+      {footer}
     </SettingsPageLayout>
   );
 };

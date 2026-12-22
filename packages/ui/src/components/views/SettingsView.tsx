@@ -42,6 +42,7 @@ import { GitPage } from '@/components/sections/git-identities/GitPage';
 import { IntegrationsPage } from '@/components/sections/integrations/IntegrationsPage';
 import { RoutingPage } from '@/components/sections/routing/RoutingPage';
 import { ExtensionsPage } from '@/components/sections/extensions/ExtensionsPage';
+import { VegaPage } from '@/components/sections/vega/VegaPage';
 import type { OpenChamberSection } from '@/components/sections/openchamber/types';
 import { OpenChamberPage } from '@/components/sections/openchamber/OpenChamberPage';
 import { AboutSettings } from '@/components/sections/openchamber/AboutSettings';
@@ -124,6 +125,7 @@ const pageOrder: SettingsPageSlug[] = [
   'routing',
   'shortcuts',
   'voice',
+  'vega',
   'integrations',
   'extensions',
   'usage',
@@ -653,6 +655,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
         return <RoutingPage />;
       case 'extensions':
         return <ExtensionsPage />;
+      case 'vega':
+        return <VegaPage />;
       case 'general':
       case 'appearance':
       case 'chat':

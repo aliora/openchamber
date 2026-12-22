@@ -21,6 +21,10 @@ Own filesystem API behavior for the web server runtime, including workspace-boun
     - `POST /api/fs/directory-stats` — the batched form of `directory-stat`:
       one request answers `{ results: [{ path, isDirectory, reason? }] }` for
       many paths with the same reason codes, isolating per-path failures.
+    - `GET /api/fs/realpath?path=...` (repeatable, at most 50) — each path
+      resolved through its symlinks, or `null` when it does not exist:
+      `{ paths: [...] }`. Vega uses it to check a remote host's path against
+      its roots and secret names before reading.
     - `POST /api/fs/preview`
     - `GET /api/fs/preview/:grant/:path(*)`
     - `POST /api/fs/write`

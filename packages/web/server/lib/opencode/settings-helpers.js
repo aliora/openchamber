@@ -6,6 +6,7 @@ import { isWorkflowFeatureAvailable } from '../workflows/feature-flag.js';
 import { isOverviewFeatureAvailable } from '../overview/feature-flag.js';
 import { isPermissionMode } from '../permission-auto-accept/modes.js';
 import { asNonEmptyString } from '../shared/guards.js';
+import { parseLimitFallbackSettings } from '../engine/limit-fallback.js';
 import { idleStopSchema } from '../spaces/idle-stop.js';
 import { sshHostSchema } from '../spaces/places/ssh-host.js';
 
@@ -153,6 +154,25 @@ export const createSettingsHelpers = (dependencies) => {
   const STT_LANGUAGE_MAX_LENGTH = 64;
   const vocabularyTermSchema = z.string().trim().min(1).max(64);
   const STT_VOCABULARY_MAX_TERMS = 200;
+  const VEGA_ID_MAX_LENGTH = 128;
+  const VEGA_VAULT_DIR_MAX_LENGTH = 1024;
+  const VEGA_SILENCE_TIMEOUT_MIN_SEC = 15;
+  const VEGA_SILENCE_TIMEOUT_MAX_SEC = 600;
+  const VEGA_PATTERN_MAX_LENGTH = 80;
+  const VEGA_PATTERNS_MAX = 20;
+  const vegaIdSchema = z.string().trim().max(VEGA_ID_MAX_LENGTH);
+  // Vertex project and region become part of a hostname and a model path; empty means the default.
+  const vegaCloudIdSchema = z.string().trim().regex(/^[a-z0-9-]{0,63}$/);
+  const vegaSilenceTimeoutSchema = z.number().finite().transform((value) => (
+    Math.max(VEGA_SILENCE_TIMEOUT_MIN_SEC, Math.min(VEGA_SILENCE_TIMEOUT_MAX_SEC, Math.round(value)))
+  ));
+  const vegaPatternsSchema = z.array(z.unknown()).transform((entries) => {
+    const patterns = entries.flatMap((entry) => {
+      const parsed = z.string().trim().min(1).max(VEGA_PATTERN_MAX_LENGTH).safeParse(entry);
+      return parsed.success ? [parsed.data] : [];
+    });
+    return [...new Set(patterns)].slice(0, VEGA_PATTERNS_MAX);
+  });
   const VERSION_STRING_MAX_LENGTH = 128;
   const SHORTCUT_OVERRIDE_KEY_MAX_LENGTH = 128;
   const SHORTCUT_OVERRIDE_VALUE_MAX_LENGTH = 128;
@@ -826,6 +846,9 @@ export const createSettingsHelpers = (dependencies) => {
     if (Array.isArray(candidate.accountSwitchProviders)) {
       result.accountSwitchProviders = normalizeStringArray(candidate.accountSwitchProviders);
     }
+    if (candidate.limitFallback !== undefined) {
+      result.limitFallback = parseLimitFallbackSettings(candidate.limitFallback);
+    }
     if (typeof candidate.defaultGitIdentityId === 'string') {
       const trimmed = candidate.defaultGitIdentityId.trim();
       result.defaultGitIdentityId = trimmed.length > 0 ? trimmed : undefined;
@@ -1293,6 +1316,34 @@ export const createSettingsHelpers = (dependencies) => {
         return parsed.success ? [parsed.data] : [];
       });
       result.sttVocabulary = [...new Set(terms)].slice(0, STT_VOCABULARY_MAX_TERMS);
+    }
+
+    const vegaFields = {
+      vegaEnabled: z.boolean(),
+      vegaDefaultHostId: vegaIdSchema,
+      vegaVoice: vegaIdSchema,
+      vegaModel: vegaIdSchema,
+      vegaVaultDir: z.string().trim().max(VEGA_VAULT_DIR_MAX_LENGTH),
+      vegaSilenceTimeoutSec: vegaSilenceTimeoutSchema,
+      vegaCriticalPatterns: vegaPatternsSchema,
+      vegaVoiceApprovable: vegaPatternsSchema,
+      vegaVoiceEngine: z.enum(['auto', 'gemini', 'fallback']),
+      vegaFallbackVoice: vegaIdSchema,
+      vegaBrainModel: z.enum(['opus', 'sonnet']),
+      vegaSttPrimary: z.enum(['gemini-3.5-flash', 'gemini-3.8-flash', 'whisper-base', 'whisper-turbo']),
+      vegaSttFallback: z.enum(['whisper-base', 'text']),
+      vegaSttHints: vegaPatternsSchema,
+      vegaGeminiEndpoint: z.enum(['vertex', 'aistudio']),
+      vegaVertexProject: vegaCloudIdSchema,
+      vegaVertexRegion: vegaCloudIdSchema,
+      vegaEndOfSpeechMs: z.union([z.literal(300), z.literal(500), z.literal(700)]),
+    };
+    for (const [key, schema] of Object.entries(vegaFields)) {
+      if (!(key in candidate)) continue;
+      const parsed = schema.safeParse(candidate[key]);
+      if (parsed.success) {
+        result[key] = parsed.data;
+      }
     }
 
     // The registry is the last word on what a client may persist: a key the

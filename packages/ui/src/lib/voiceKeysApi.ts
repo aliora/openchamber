@@ -11,12 +11,13 @@ const voiceApiKeyStateSchema = z.object({
   openaiCompatible: z.boolean(),
   stt: z.boolean(),
   elevenlabs: z.boolean().default(false),
+  gemini: z.boolean().default(false),
 });
 
 export type VoiceApiKeyState = z.infer<typeof voiceApiKeyStateSchema>;
 export type VoiceApiKeyKind = keyof VoiceApiKeyState;
 
-export const EMPTY_VOICE_API_KEYS = { openai: false, openaiCompatible: false, stt: false, elevenlabs: false } satisfies VoiceApiKeyState;
+export const EMPTY_VOICE_API_KEYS = { openai: false, openaiCompatible: false, stt: false, elevenlabs: false, gemini: false } satisfies VoiceApiKeyState;
 
 const LEGACY_VOICE_API_KEY_KINDS = ['openai', 'openaiCompatible', 'stt'] as const satisfies readonly VoiceApiKeyKind[];
 
@@ -35,14 +36,18 @@ export const fetchVoiceApiKeys = async (): Promise<VoiceApiKeyState> => {
   return voiceApiKeyStateSchema.parse(await response.json());
 };
 
-/** A string stores the key, null removes it. Answers the new state. */
+/** A string stores the key, null removes it: the server removes a key only when `clear` names it. Answers the new state. */
 export const updateVoiceApiKeys = async (
   patch: Partial<Record<VoiceApiKeyKind, string | null>>,
 ): Promise<VoiceApiKeyState> => {
+  const entries = Object.entries(patch);
+  const clear = entries.filter(([, value]) => value === null).map(([kind]) => kind);
+  const body: Record<string, unknown> = Object.fromEntries(entries.filter(([, value]) => value !== null));
+  if (clear.length) body.clear = clear;
   const response = await runtimeFetch('/api/voice/keys', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(patch),
+    body: JSON.stringify(body),
   });
   if (!response.ok) throw new Error(`Failed to save voice keys: ${response.status}`);
   return voiceApiKeyStateSchema.parse(await response.json());
