@@ -185,6 +185,12 @@ class FallbackVoiceSession extends EventEmitter {
     if (!this.#prepared.has(text)) this.#prepared.set(text, this.#synthesizeParts(text));
   }
 
+  /** The user started talking on a client that hears by itself: the line being said, or about to be, ends here. */
+  stopSpeaking() {
+    this.#interrupt();
+    this.#prepared.clear();
+  }
+
   sendToolResponse(responses) {
     for (const { id, response } of responses) {
       this.#toolCalls.get(id)?.(response);
@@ -348,7 +354,7 @@ class FallbackVoiceSession extends EventEmitter {
 
   #startSynthesis(text) {
     const startedAt = this.#deps.now();
-    const pcm = this.#deps.synthesize(text).then((audio) => {
+    const pcm = Promise.resolve(this.#deps.synthesize(text)).then((audio) => {
       this.#log(`tts ${this.#deps.now() - startedAt} ms`);
       return audio;
     });
@@ -370,36 +376,52 @@ class FallbackVoiceSession extends EventEmitter {
     if (!this.#closed) this.emit('turnComplete');
   }
 
-  #stream(pcm) {
+  /** Plays a whole sound or one still being made, never more than the lead ahead, so an interruption stops it at once. */
+  async #stream(sound) {
     const { timers, now } = this.#deps;
     const chunkBytes = OUTPUT_CHUNK_MS * OUTPUT_BYTES_PER_MS;
-    const startedAt = now();
-    let offset = 0;
-    let timer = null;
+    let stopped = false;
+    let resume = () => {};
+    const stop = new Promise((resolve) => {
+      this.#stopPlayback = () => {
+        stopped = true;
+        resume();
+        resolve({ done: true });
+      };
+    });
+    const pause = (ms) =>
+      new Promise((resolve) => {
+        const timer = timers.setTimeout(resolve, ms);
+        resume = () => {
+          timers.clearTimeout(timer);
+          resolve();
+        };
+      });
     this.#playing = true;
     this.#loudMs = 0;
-    return new Promise((resolve) => {
-      const finish = () => {
-        timers.clearTimeout(timer);
-        this.#playing = false;
-        this.#stopPlayback = null;
-        resolve();
-      };
-      this.#stopPlayback = finish;
-      const tick = () => {
-        const elapsed = now() - startedAt;
-        while (offset < pcm.length && offset / OUTPUT_BYTES_PER_MS <= elapsed + PLAYBACK_LEAD_MS) {
-          this.emit('audio', pcm.subarray(offset, offset + chunkBytes));
-          offset += chunkBytes;
+    let startedAt = now();
+    let sentMs = 0;
+    const aheadMs = () => sentMs - (now() - startedAt);
+    const pieces = Buffer.isBuffer(sound) ? [sound].values() : sound;
+    try {
+      while (!stopped) {
+        const { value: pcm, done } = await Promise.race([pieces.next(), stop]);
+        if (done) break;
+        // The sound came later than it was played; the clock starts again from here.
+        if (aheadMs() < 0) startedAt = now() - sentMs;
+        for (let offset = 0; offset < pcm.length && !stopped; offset += chunkBytes) {
+          if (aheadMs() > PLAYBACK_LEAD_MS) await pause(OUTPUT_CHUNK_MS);
+          if (stopped) break;
+          const chunk = pcm.subarray(offset, offset + chunkBytes);
+          this.emit('audio', chunk);
+          sentMs += chunk.length / OUTPUT_BYTES_PER_MS;
         }
-        if (offset < pcm.length) {
-          timer = timers.setTimeout(tick, OUTPUT_CHUNK_MS);
-          return;
-        }
-        timer = timers.setTimeout(finish, Math.max(0, pcm.length / OUTPUT_BYTES_PER_MS - elapsed));
-      };
-      tick();
-    });
+      }
+      if (!stopped) await pause(Math.max(0, aheadMs()));
+    } finally {
+      this.#playing = false;
+      this.#stopPlayback = null;
+    }
   }
 
   #interrupt() {
