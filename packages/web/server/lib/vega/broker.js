@@ -20,6 +20,7 @@ import { isRenderTool, maskPage, pageFromCall, pageProblem, takePage, withPages 
 import { compareReading } from './read-drift.js';
 import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
 import { createSessionWatch } from './session-watch.js';
+import { buildSnapshot } from './snapshot.js';
 import { ACK_LINES, sanitizeSpeech, splitReply } from './spoken-reply.js';
 import { EXPLAIN_SYSTEM, VEGA_TOOLS, buildSystemInstruction, explainPrompt } from './tools.js';
 import { spokenDecision } from './yes-or-no.js';
@@ -63,6 +64,8 @@ const NO_PROJECT = "Vertex proje numarası girilmemiş; Ayarlar › Vega › Gel
 const ELSEWHERE = 'başka cihazda';
 // Lines that only say the job is still going; the user is woken for an outcome, a question or a permission.
 const BACKGROUND_LINE_KINDS = new Set(['progress', 'milestone', 'long']);
+const ACK_AFTER_MS = 1500;
+const MAX_REMEMBERED_UTTERANCES = 100;
 
 // A double quote inside the line would end the quoted frame early and the model would read only its tail.
 const NO_LOG = { write() {}, start() {}, end() {}, readHistory: () => ({ lines: [], summary: null }), writePage: () => null, readPage: () => null, clear() {} };
@@ -94,6 +97,7 @@ export function createBroker({
   createFallback,
   fallbackBrain,
   brain,
+  talker,
   speechOut,
   reader,
   createNarrator = createDefaultNarrator,
@@ -158,6 +162,7 @@ export function createBroker({
   let turnKind = null;
   let turnExpected = null;
   let turnScreen;
+  let turnUtterance;
   let injectedOutput = false;
   let staleCompleteSkipped = false;
   let typedUserText = '';
@@ -188,6 +193,14 @@ export function createBroker({
   let earlierTalk = '';
   let grant = null;
   let grantTimer = null;
+  // Sentences of clients that hear by themselves: what each said and whether Vega has begun to answer it.
+  const utterances = new Map();
+  let latestUtterance = null;
+  let slowAnswerTimer = null;
+  let handedOver = '';
+  let heldTask = null;
+  let lastBrainResult = '';
+  let sessionRows = [];
   let sleepToolTimer = null;
   let approvalWindow = null;
   let actionCard = null;
@@ -454,9 +467,10 @@ export function createBroker({
     if (next) speakLine(next);
   };
 
-  const speakLine = ({ text, role, kind, source, screen }) => {
+  const speakLine = ({ text, role, kind, source, screen, turn }) => {
     turnRole = role;
     turnScreen = screen;
+    turnUtterance = turn;
     turnArmsSleep = kind !== 'approval' && kind !== 'watch';
     // A yes after "Rapor izin bekliyor" must not approve the permission read before it.
     if (kind === 'watch' && lastRead?.saidAt != null) lastRead.voiceAnswerOpen = false;
@@ -472,18 +486,19 @@ export function createBroker({
   };
 
   /** The one way a spoken line reaches the user: Gemini reads it when voice is live, the transcript shows it otherwise. */
-  const injectText = (rawText, { role = 'narrator', wakes = true, kind, source = role === 'narrator' ? 'narrator' : 'manager', screen } = {}) => {
+  const injectText = (rawText, { role = 'narrator', wakes = true, kind, source = role === 'narrator' ? 'narrator' : 'manager', screen, turn } = {}) => {
     if (!rawText) return;
     const text = maskSecrets(rawText);
     conversationLog.write('inject', { text, source });
     if (wakes && voiceAvailable && owner && state === 'asleep') void wake();
     if (voiceLive() || connecting) {
-      injectQueue.push({ text, role, kind, source, screen });
+      injectQueue.push({ text, role, kind, source, screen, turn });
       if (engine === 'fallback' && voiceLive()) voice.prepare?.(text);
       flushInjections();
       return;
     }
-    transcript(role, text, true, undefined, { source, flags: [], ...(screen ? { screen } : {}) });
+    transcript(role, text, true, undefined, { source, flags: [], ...(screen ? { screen } : {}), turn: turn?.id });
+    if (turn) soundBegan(turn, source);
   };
 
   const narrator = createNarrator({
@@ -496,7 +511,12 @@ export function createBroker({
 
   const finishTurnTranscripts = (flags = []) => {
     if (turnTranscriptId) {
-      transcript(turnRole, turnTranscript.trim(), true, turnTranscriptId, { source: turnSource ?? engine, flags, ...(turnScreen ? { screen: turnScreen } : {}) });
+      transcript(turnRole, turnTranscript.trim(), true, turnTranscriptId, {
+        source: turnSource ?? engine,
+        flags,
+        ...(turnScreen ? { screen: turnScreen } : {}),
+        turn: turnUtterance?.id,
+      });
       conversationLog.write('said', { text: turnTranscript.trim(), source: turnSource ?? engine, flags });
     }
     if (userTranscriptId) {
@@ -514,6 +534,7 @@ export function createBroker({
     turnSource = null;
     turnExpected = null;
     turnScreen = undefined;
+    turnUtterance = undefined;
     ungroundedTurn = false;
     weakUngroundedTurn = false;
   };
@@ -566,15 +587,20 @@ export function createBroker({
     voiceAvailable = false;
     voiceReason = voiceFailureReason(message);
     if (retryLater) voiceRetryAt = now() + VOICE_RETRY_AFTER_MS;
-    for (const queued of injectQueue.splice(0)) transcript(queued.role, queued.text, true, undefined, { source: queued.source, flags: [] });
+    for (const queued of injectQueue.splice(0)) {
+      transcript(queued.role, queued.text, true, undefined, { source: queued.source, flags: [] });
+      if (queued.turn) soundBegan(queued.turn, queued.source);
+    }
     closeVoice();
     endConversation('voice-off');
     setState('asleep');
   };
 
   /** Words shown while they were being said, of a sentence that is not answered: an empty final text removes the line. */
+  const withdrawLine = (id) => broadcast({ type: 'transcript', role: 'user', text: '', final: true, id });
+
   const withdrawUserLine = (utterance) => {
-    broadcast({ type: 'transcript', role: 'user', text: '', final: true, id: liveUserLines.get(utterance) });
+    withdrawLine(liveUserLines.get(utterance));
     liveUserLines.delete(utterance);
   };
 
@@ -613,6 +639,7 @@ export function createBroker({
       checkGrounding();
       if (dropModelAudio) return;
       modelSpeaking = true;
+      if (turnUtterance) soundBegan(turnUtterance, turnSource);
       if (state !== 'speaking') setState('speaking');
       if (owner?.readyState === 1) owner.send(chunk);
       if (turnArmsSleep) armSleep();
@@ -663,6 +690,7 @@ export function createBroker({
       if (turnInjected && turnKind === 'permission' && lastRead?.kind === 'permission' && lastRead.saidAt === null) lastRead.saidAt = now();
       turnKind = null;
       checkSpokenLine();
+      if (turnUtterance) soundBegan(turnUtterance, turnSource);
       finishTurnTranscripts([...groundingFlags(), ...readingFlags()]);
       setState('listening');
       if (armsSleep) armSleep();
@@ -697,7 +725,10 @@ export function createBroker({
       modelSpeaking = false;
       if (owner) send(owner, { type: 'audio.flush' });
       // The local voice ends a cut line without turnComplete; left open, the words heard next would count as the line's turn.
-      if (engine === 'fallback') finishTurnTranscripts();
+      if (engine === 'fallback') {
+        if (turnUtterance && !turnUtterance.answered) withdrawUnsaidLine();
+        finishTurnTranscripts();
+      }
     });
     session.on('toolCall', (calls) => {
       if (session !== voice) return;
@@ -838,6 +869,10 @@ export function createBroker({
     conversationLog.start();
     void refreshProjectNames();
     if (engine === 'gemini') void reader?.warm({ system: EXPLAIN_SYSTEM }).catch((error) => logger.warn('[vega] reader warm-up failed:', error.message));
+    if (talker && clients.get(owner)?.hears) {
+      void talker.warm({ history: historyContext }).catch((error) => logger.warn('[vega] fast model warm-up failed:', error.message));
+      void refreshSessionRows();
+    }
     if (brain) void speechOut?.warm(ACK_LINES).catch((error) => logger.warn('[vega] acknowledgement warm-up failed:', error.message));
     setState('listening');
     sessionWatch.wake();
@@ -889,6 +924,7 @@ export function createBroker({
     brainRequestId = null;
     brain?.close();
     earlierTalk = '';
+    stopFastAnswer();
     sessionWatch.sleep();
     timers.clearTimeout(sleepTimer);
     timers.clearTimeout(reconnectTimer);
@@ -919,6 +955,8 @@ export function createBroker({
     conversation.splice(0);
     resumeHandle = undefined;
     conversationLog.clear();
+    lastBrainResult = '';
+    await talker?.forget().catch((error) => logger.warn('[vega] fast model was not reset:', error.message));
     broadcast({ type: 'history', lines: [] });
   };
 
@@ -983,7 +1021,96 @@ export function createBroker({
   let ackIndex = 0;
   const brainChildren = new Set();
 
-  const injectAck = () => injectText(ACK_LINES[ackIndex++ % ACK_LINES.length], { role: 'vega', source: 'ack', kind: 'start' });
+  /** Ends the line being said. Lines said in passing are worth nothing once the user speaks again; questions, permissions and results stay. */
+  const stopTalking = () => {
+    if (modelSpeaking) voice?.stopSpeaking?.();
+    for (let index = injectQueue.length - 1; index >= 0; index -= 1) {
+      const { source, kind } = injectQueue[index];
+      if (source === 'ack' || source === 'talker' || BACKGROUND_LINE_KINDS.has(kind)) injectQueue.splice(index, 1);
+    }
+  };
+
+  const refreshSessionRows = async () => {
+    const lists = await Promise.allSettled(hosts.list().map(async ({ id, label }) => {
+      const { sessions = [] } = (await hosts.getJson(id, '/api/sessions/summary')) ?? {};
+      return sessions.map((row) => ({ ...row, hostLabel: label }));
+    }));
+    sessionRows = lists.flatMap((list) => list.value ?? []);
+  };
+
+  const snapshot = () =>
+    buildSnapshot({
+      hosts: hosts.list(),
+      projectNames,
+      jobs: jobs.list().map((job) => ({ ...job, step: jobSteps.get(job.id) })),
+      sessions: sessionRows,
+      pending: currentPending(),
+      working: brainRequestId ? handedOver : '',
+      lastResult: lastBrainResult,
+    });
+
+  const startHeldTask = (options) => {
+    if (!heldTask) return;
+    const { utterance, task } = heldTask;
+    heldTask = null;
+    utterance.answered = true;
+    handedOver = task;
+    forwardUserTurn(task, options);
+  };
+
+  /**
+   * The user hears something from here on, so the work may start. A sentence said after the answer began is a new
+   * one; after a mere acknowledgement it can still go on.
+   */
+  const soundBegan = (utterance, source) => {
+    utterance.heardBack = true;
+    if (source !== 'ack') utterance.answered = true;
+    if (heldTask?.utterance === utterance) startHeldTask({ acknowledged: true });
+  };
+
+  /** Shown a moment before its sound; nobody heard it, so it leaves the screen as well. */
+  const withdrawUnsaidLine = () => {
+    if (turnTranscriptId) broadcast({ type: 'transcript', role: turnRole, text: '', final: true, id: turnTranscriptId });
+    turnTranscriptId = null;
+    turnTranscript = '';
+  };
+
+  const stopFastAnswer = () => {
+    heldTask = null;
+    timers.clearTimeout(slowAnswerTimer);
+    void talker?.cancel();
+  };
+
+  /** The fast model answers from the snapshot; what it cannot answer goes to the brain, whose result is said when it comes. */
+  const talk = async (utterance) => {
+    userTurnEndedAt = now();
+    let spoken = false;
+    timers.clearTimeout(slowAnswerTimer);
+    slowAnswerTimer = timers.setTimeout(() => {
+      spoken = true;
+      injectAck(utterance);
+    }, ACK_AFTER_MS);
+    const outcome = await talker.say({ text: utterance.text, snapshot: snapshot(), history: historyContext }, (sentence) => {
+      const { text } = sanitizeSpeech(sentence);
+      if (!text || utterance.joined) return;
+      timers.clearTimeout(slowAnswerTimer);
+      spoken = true;
+      injectText(text, { role: 'vega', source: 'talker', kind: 'start', turn: utterance });
+    });
+    // The timer belongs to the newer sentence by now.
+    if (outcome.status === 'replaced' || utterance.joined) return;
+    timers.clearTimeout(slowAnswerTimer);
+    void refreshSessionRows();
+    if (outcome.status !== 'done') logger.warn(`[vega] fast answer ${outcome.status}:`, outcome.error ?? '');
+    const task = outcome.status === 'done' ? outcome.handoff : utterance.text;
+    if (!task) return;
+    // The user may still go on with this sentence; until they hear something of the answer the work waits.
+    heldTask = { utterance, task };
+    if (utterance.heardBack) startHeldTask({ acknowledged: true });
+    else if (!spoken) injectAck(utterance);
+  };
+
+  const injectAck = (turn) => injectText(ACK_LINES[ackIndex++ % ACK_LINES.length], { role: 'vega', source: 'ack', kind: 'start', turn });
 
   /** The heard sentence goes to the brain as it is; a cached acknowledgement covers the wait for its reply. */
   const forwardUserTurn = (sentence, { acknowledged = false } = {}) => {
@@ -1001,14 +1128,14 @@ export function createBroker({
   };
 
   /** A yes or no to a permission read aloud is decided here; the brain never sees permissions of its sub-sessions. */
-  const answerOrForward = async (sentence, options, startedAt) => {
+  const answerOrForward = async (sentence, options, startedAt, forward = () => forwardUserTurn(sentence, options)) => {
     const decision = spokenDecision(sentence);
     // Only the first sentence after a permission is read answers it; a later "evet" may answer the brain instead.
     // Speech begun before the permission was said to the end answers something else, the brain's question perhaps.
     const answersPermission = lastRead?.kind === 'permission' && lastRead.voiceAnswerOpen && lastRead.saidAt !== null && startedAt >= lastRead.saidAt;
     if (lastRead?.saidAt != null && startedAt >= lastRead.saidAt) lastRead.voiceAnswerOpen = false;
     if (!decision || !answersPermission || approvalTarget().error) {
-      forwardUserTurn(sentence, options);
+      forward();
       return;
     }
     const result = await handleToolCall({ name: 'approve_pending', args: { decision } });
@@ -1055,6 +1182,7 @@ export function createBroker({
       const { html, text } = takePage(messages.messages?.at(-1)?.text);
       if (html) showPage({ html, title: '' });
       const { speech, screen } = splitReply(text);
+      lastBrainResult = speech;
       const spoken = sanitizeSpeech(speech);
       if (spoken.removed.length) audit({ event: 'speech_sanitized', removed: spoken.removed, before: speech, after: spoken.text });
       // A question from the brain said after the permission takes the next yes or no.
@@ -1280,7 +1408,7 @@ export function createBroker({
   };
 
   const readTools = createReadTools({ hosts, rootsOf: readRootsOf, platform });
-  const ownSessionIds = () => [manager.sessionId, fallbackBrain?.sessionId, reader?.sessionId].filter(Boolean);
+  const ownSessionIds = () => [manager.sessionId, fallbackBrain?.sessionId, reader?.sessionId, talker?.sessionId].filter(Boolean);
   const vegaSessionsOn = (hostId) => [
     ...(hostId === LOCAL_HOST_ID ? ownSessionIds() : []),
     ...jobs.list().filter((job) => job.hostId === hostId).map((job) => job.sessionId),
@@ -1554,11 +1682,13 @@ export function createBroker({
       return;
     }
     const ownSession =
-      sessionId === manager.sessionId ? 'manager' : sessionId === fallbackBrain?.sessionId ? 'brain' : sessionId === reader?.sessionId ? 'reader' : null;
+      sessionId === manager.sessionId ? 'manager' : sessionId === fallbackBrain?.sessionId ? 'brain' : sessionId === reader?.sessionId ? 'reader' : sessionId === talker?.sessionId ? 'talker' : null;
     if (hostId === 'local' && ownSession) {
       if (event.type === 'permission.asked') {
         logger.warn(`[vega] ${ownSession} asked for permission (${data.action}); refused`);
         void hosts.replyPermission(hostId, sessionId, data.id, 'reject').catch(() => {});
+      } else if (ownSession === 'talker') {
+        talker.onEvent(event);
       }
       return;
     }
@@ -1667,7 +1797,11 @@ export function createBroker({
   const handleClientMessage = (ws, message) => {
     switch (message.type) {
       case 'hello':
-        clients.set(ws, { clientId: String(message.clientId ?? ''), platform: String(message.platform ?? 'web') });
+        clients.set(ws, {
+          clientId: String(message.clientId ?? ''),
+          platform: String(message.platform ?? 'web'),
+          hears: Boolean(talker) && Array.isArray(message.capabilities) && message.capabilities.includes('utterance'),
+        });
         send(ws, stateFor(ws));
         send(ws, jobsMessage());
         send(ws, { type: 'pending', item: currentPending() });
@@ -1697,7 +1831,16 @@ export function createBroker({
       case 'text':
         void handleText(ws, String(message.text ?? '').trim());
         return;
+      case 'utterance':
+        void handleUtterance(ws, message);
+        return;
       case 'interrupt':
+        if (clients.get(ws)?.hears) {
+          stopFastAnswer();
+          stopTalking();
+          flushInjections();
+          return;
+        }
         dropModelAudio = true;
         modelSpeaking = false;
         send(ws, { type: 'audio.flush' });
@@ -1726,6 +1869,55 @@ export function createBroker({
     publishState();
   };
 
+  /** A sentence the client heard itself. It arrives again after a reconnect, so each id is answered once. */
+  const handleUtterance = async (ws, message) => {
+    const id = String(message.id ?? '');
+    const text = String(message.text ?? '').trim();
+    if (!clients.get(ws)?.hears || !id || utterances.has(id)) return;
+    claimOwner(ws);
+    armSleep();
+    const line = `said-${id}`;
+    if (!message.final) {
+      stopTalking();
+      lastUserSpeechAt = now();
+      transcript('user', text, false, line);
+      return;
+    }
+    if (!text) {
+      withdrawLine(line);
+      // Noise ended the line that was to announce the work.
+      startHeldTask();
+      flushInjections();
+      return;
+    }
+    const before = utterances.get(String(message.continues ?? ''));
+    const joins = before === latestUtterance && before?.answered === false;
+    if (joins) {
+      before.joined = true;
+      heldTask = null;
+      withdrawLine(`said-${before.id}`);
+    }
+    const utterance = {
+      id,
+      text: joins ? `${before.text} ${text}` : text,
+      startedAt: joins ? before.startedAt : now() - (Number(message.startedAgoMs) || 0),
+      heardBack: false,
+      answered: false,
+      joined: false,
+    };
+    utterances.set(id, utterance);
+    latestUtterance = utterance;
+    if (utterances.size > MAX_REMEMBERED_UTTERANCES) utterances.delete(utterances.keys().next().value);
+    stopTalking();
+    startHeldTask();
+    if (lastRead) lastRead.userSpoke = true;
+    await wake();
+    if (utterance.joined) return;
+    conversationLog.write('user', { text: utterance.text });
+    transcript('user', utterance.text, true, line);
+    await answerOrForward(utterance.text, {}, utterance.startedAt, () => void talk(utterance));
+  };
+
   const handleText = async (ws, text) => {
     if (!text) return;
     claimOwner(ws);
@@ -1733,7 +1925,8 @@ export function createBroker({
     conversationLog.write('user', { text, typed: true });
     if (brain) {
       transcript('user', text, true);
-      forwardUserTurn(text);
+      if (clients.get(ws)?.hears) void talk({ id: nextId('typed'), text });
+      else forwardUserTurn(text);
       return;
     }
     if (live) {
@@ -1908,6 +2101,7 @@ export function createBroker({
       timers.clearTimeout(sleepToolTimer);
       timers.clearTimeout(grantTimer);
       if (approvalWindow) timers.clearTimeout(approvalWindow.timer);
+      stopFastAnswer();
       closeVoice();
     },
   };

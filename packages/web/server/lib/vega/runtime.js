@@ -18,6 +18,7 @@ import { createBroker } from './broker.js';
 import { resolveGeminiKey } from './config.js';
 import { createConversationLog } from './conversation-log.js';
 import { createFallbackBrain } from './fallback-brain.js';
+import { createFastTalker } from './fast-talker.js';
 import { openVegaTranscriber } from './stt.js';
 import { speakWithSay, synthesizeWithPiper } from './fallback-speech.js';
 import { createFallbackVoiceSession } from './fallback-voice.js';
@@ -159,6 +160,12 @@ export function createVegaRuntime({
       permissionModeFor: () => ({ permissionMode: 'auto' }),
       brainModel: () => settings.brainModel,
     });
+    const talker = createFastTalker({
+      hosts: vegaHosts,
+      directory: vegaDir,
+      stateFile: path.join(vegaDir, 'talker.json'),
+      model: () => settings.talkerModel,
+    });
     routeBrainSend = ({ callerSessionId, sessionId }) =>
       brain.isBrain(LOCAL_HOST_ID, callerSessionId)
         ? mainSessionFor({
@@ -200,6 +207,7 @@ export function createVegaRuntime({
       createFallback,
       fallbackBrain,
       brain,
+      talker,
       speechOut,
       reader,
       jobs: createJobStore({ persistPath: path.join(vegaDir, 'jobs.json') }),
