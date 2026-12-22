@@ -175,6 +175,8 @@ const applyServerMessage = (state: VegaSessionState, message: VegaServerMessage)
       return applyHistory(state, message);
     case 'jobs':
       return { ...state, jobs: message.jobs };
+    case 'job.step':
+      return { ...state, jobs: state.jobs.map((job) => (job.id === message.jobId ? { ...job, step: message.step ?? undefined } : job)) };
     case 'pending':
       return { ...state, pending: message.item };
     case 'show':

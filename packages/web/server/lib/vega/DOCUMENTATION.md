@@ -35,7 +35,8 @@ shows the conversation, the jobs and anything waiting for an answer.
   its prompts, decision parsing and validation, and the companion-memory read
   and write.
 - `hosts.js` reaches OpenChamber hosts, `jobs.js` persists followed jobs,
-  `activity.js` turns a job's tool call into a screen line, `media.js` finds
+  `activity.js` turns a job's tool call into a screen line and a card step,
+  `job-steps.js` holds the step each job is on, `media.js` finds
   picture and clip paths and resolves them inside the allowed directories,
   `critical.js` sorts permission requests into `voice`, `conversation` and
   `irreversible` (`classifyPermission`), `approval-audit.js` writes the
@@ -86,7 +87,11 @@ autoApproveExpiresInMs?}`, `transcript {role, text, final, id, at, source?, flag
 `error {message}`, `audio.flush`,
 `activity {id, jobId, hostLabel, kind, label, at}` (kind: read, write,
 command, search, web, agent, other, approval; label at most 80 characters),
-`media {id, jobId, kind: 'image'|'video', url, caption}`. A pending permission carries `critical`
+`job.step {jobId, step: {kind, detail} | null}` (kind: those of `activity`
+without approval, and test; detail at most 48 characters, empty for test),
+`media {id, jobId, kind: 'image'|'video', url, caption}`. A job in `jobs`
+carries its current `step` too, so a client that connects late has it; a client
+older than the field keeps showing the status word. A pending permission carries `critical`
 (not voice-approvable) and `irreversible` (delete, push to master/main,
 deploy, payment: never approved for the conversation), and `approvalType
 {kind, tool?, rule?, irreversible}`, what `scope: 'always'` on it would cover;
@@ -220,6 +225,11 @@ lines and jobs (`startedAt`) are ordered on one clock.
   'conversation'`; the grant stays for older ones.
 - Activity rows (G4) are screen-only: one per `session.tool.called` of a
   followed job and one per automatic approval. They never reach `injectText`.
+- A job's card names its current step (`job-steps.js`), worded by the client in
+  its language. A step stays at least 2 s, and 4 s after its tool ended; with
+  none, the card says only that the job runs. Of a shell command the step holds
+  the program and its subcommand, never the arguments, which may hold a
+  password in a form `maskSecrets` does not know.
 - Media (G5) opens from `show_media`, from a picture or clip a job's write
   tool produced (sent after `session.tool.success`), and from paths in a
   tool's output or a finished job's last message. Only this server's files

@@ -32,6 +32,12 @@ const pendingItemSchema = z.object({
   approvalType: approvalTypeSchema.optional(),
 });
 
+/** What a job is doing now, worded by the client; a kind a newer server adds reads as no step. */
+const jobStepSchema = z.object({
+  kind: z.enum(['read', 'write', 'command', 'test', 'search', 'web', 'agent', 'other']),
+  detail: z.string(),
+});
+
 const jobSchema = z.object({
   id: z.string(),
   hostId: z.string(),
@@ -42,6 +48,7 @@ const jobSchema = z.object({
   startedAt: z.number(),
   endedAt: z.number().optional(),
   pending: pendingItemSchema.optional(),
+  step: jobStepSchema.optional().catch(undefined),
 });
 
 const transcriptSourceSchema = z.enum(['gemini', 'fallback', 'manager', 'narrator', 'system']);
@@ -110,6 +117,7 @@ const serverMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('history'), lines: z.array(historyLineSchema) }),
   z.object({ type: z.literal('jobs'), jobs: z.array(jobSchema) }),
+  z.object({ type: z.literal('job.step'), jobId: z.string(), step: jobStepSchema.nullable().catch(null) }),
   z.object({ type: z.literal('pending'), item: pendingItemSchema.nullable() }),
   z.object({ type: z.literal('show'), jobId: z.string(), sessionId: z.string(), hostId: z.string() }),
   z.object({ type: z.literal('error'), message: z.string(), itemId: z.string().optional() }),
@@ -123,6 +131,7 @@ export type VegaVoiceEngine = z.infer<typeof voiceEngineSchema>;
 export type VegaTranscriptSource = z.infer<typeof transcriptSourceSchema>;
 export type VegaPendingItem = z.infer<typeof pendingItemSchema>;
 export type VegaJob = z.infer<typeof jobSchema>;
+export type VegaJobStep = z.infer<typeof jobStepSchema>;
 export type VegaServerMessage = z.infer<typeof serverMessageSchema>;
 export type VegaActivity = z.infer<typeof activitySchema>;
 export type VegaMedia = z.infer<typeof mediaSchema>;

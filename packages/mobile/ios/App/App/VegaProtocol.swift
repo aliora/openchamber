@@ -87,6 +87,12 @@ struct VegaPendingItem: Decodable, Equatable, Identifiable {
     }
 }
 
+/// What a job is doing now; the screen words it. `kind` stays text, so one a newer server adds reads as no step.
+struct VegaJobStep: Decodable, Equatable {
+    let kind: String
+    let detail: String
+}
+
 struct VegaJob: Decodable, Equatable, Identifiable {
     let id: String
     let hostId: String
@@ -98,6 +104,7 @@ struct VegaJob: Decodable, Equatable, Identifiable {
     let startedAt: Double?
     let endedAt: Double?
     let pending: VegaPendingItem?
+    var step: VegaJobStep?
 
     var isRunning: Bool { status == "running" || status == "waiting" }
 }
@@ -176,6 +183,7 @@ enum VegaServerMessage {
     case transcript(VegaTranscriptLine)
     case history([VegaTranscriptLine])
     case jobs([VegaJob])
+    case jobStep(jobId: String, VegaJobStep?)
     case pending(VegaPendingItem?)
     case show(VegaShowRequest)
     /// `itemId` names the card whose answer could not be carried out.
@@ -194,6 +202,11 @@ enum VegaServerMessage {
 
     private struct JobsBody: Decodable {
         let jobs: [VegaJob]
+    }
+
+    private struct JobStepBody: Decodable {
+        let jobId: String
+        let step: VegaJobStep?
     }
 
     private struct PendingBody: Decodable {
@@ -215,6 +228,9 @@ enum VegaServerMessage {
             case "transcript": return .transcript(try decoder.decode(VegaTranscriptLine.self, from: data))
             case "history": return .history(try decoder.decode(HistoryBody.self, from: data).lines)
             case "jobs": return .jobs(try decoder.decode(JobsBody.self, from: data).jobs)
+            case "job.step":
+                let body = try decoder.decode(JobStepBody.self, from: data)
+                return .jobStep(jobId: body.jobId, body.step)
             case "pending": return .pending(try decoder.decode(PendingBody.self, from: data).item)
             case "show": return .show(try decoder.decode(VegaShowRequest.self, from: data))
             case "error":

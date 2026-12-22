@@ -114,6 +114,15 @@ describe('vegaSessionReducer', () => {
     expect(revoked).toMatchObject({ conversationId: null, grantAvailable: false, autoApprove: false, autoApproveUntil: null });
   });
 
+  test('sets the step on its own job only, and removes it on null', () => {
+    const step = { kind: 'write', detail: 'backup.yaml' } as const;
+    let state = server(INITIAL_VEGA_SESSION, { type: 'jobs', jobs: [job, { ...job, id: 'j2' }] });
+    state = server(state, { type: 'job.step', jobId: 'j2', step });
+    expect(state.jobs.map((entry) => entry.step)).toEqual([undefined, step]);
+    state = server(state, { type: 'job.step', jobId: 'j2', step: null });
+    expect(state.jobs[1]?.step).toBeUndefined();
+  });
+
   test('replaces jobs and the pending item, and clears the pending item on null', () => {
     const item = { id: 'p1', jobId: 'j1', kind: 'permission' as const, title: 'bash', detail: 'git push', critical: true, irreversible: true };
     let state = server(INITIAL_VEGA_SESSION, { type: 'jobs', jobs: [{ ...job, status: 'waiting', pending: item }] });

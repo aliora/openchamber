@@ -573,17 +573,25 @@ private struct VegaJobRow: View {
                         .labelStyle(.titleAndIcon)
                         .foregroundColor(statusColor)
                         .lineLimit(1)
+                        // The verb stands at the end, so a long name gives way in its middle.
+                        .truncationMode(.middle)
                     TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                        Text(elapsed(now: timeline.date)).monospacedDigit().foregroundColor(.secondary)
+                        Text(elapsed(now: timeline.date)).monospacedDigit().foregroundColor(.secondary).fixedSize()
                     }
                     Spacer(minLength: 4)
-                    if job.pending == nil {
-                        Button("Aç", action: onOpen)
-                        Button("Göster", action: onShow)
-                    }
+                    if job.pending == nil && job.status != "running" { actions }
                 }
                 .font(.caption)
                 .buttonStyle(.borderless)
+                // Next to the buttons a step would be cut to a few letters.
+                if job.status == "running" {
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 4)
+                        actions
+                    }
+                    .font(.caption)
+                    .buttonStyle(.borderless)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -591,6 +599,11 @@ private struct VegaJobRow: View {
             Spacer(minLength: 48)
         }
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button("Aç", action: onOpen)
+        Button("Göster", action: onShow)
     }
 
     private var background: Color {
@@ -603,7 +616,22 @@ private struct VegaJobRow: View {
         case "waiting": return String(localized: "seni bekliyor")
         case "done": return String(localized: "bitti")
         case "error": return String(localized: "hata")
-        default: return String(localized: "çalışıyor")
+        default: return stepText ?? String(localized: "çalışıyor")
+        }
+    }
+
+    private var stepText: String? {
+        guard let step = job.step else { return nil }
+        switch step.kind {
+        case "read": return String(localized: "\(step.detail) okunuyor")
+        case "write": return String(localized: "\(step.detail) düzenleniyor")
+        case "command": return String(localized: "\(step.detail) çalıştırılıyor")
+        case "test": return String(localized: "testler koşuyor")
+        case "search": return String(localized: "\(step.detail) aranıyor")
+        case "web": return String(localized: "\(step.detail) açılıyor")
+        case "agent": return String(localized: "alt ajan: \(step.detail)")
+        case "other": return String(localized: "\(step.detail) kullanılıyor")
+        default: return nil
         }
     }
 

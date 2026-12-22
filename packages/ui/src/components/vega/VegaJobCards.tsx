@@ -7,7 +7,7 @@ import { useI18n } from '@/lib/i18n';
 import type { VegaJob, VegaPendingItem } from '@/lib/vega/vega-client';
 import { cn } from '@/lib/utils';
 
-import { VEGA_JOB_STATUS_KEY, VEGA_JOB_STATUS_TEXT_CLASS } from './vega-display';
+import { VEGA_JOB_STATUS_KEY, VEGA_JOB_STATUS_TEXT_CLASS, VEGA_JOB_STEP_KEY } from './vega-display';
 
 export type VegaJobActions = {
   onOpen: (job: VegaJob) => void;
@@ -35,7 +35,7 @@ const StatusMark: React.FC<{ status: VegaJob['status'] }> = ({ status }) => {
   const blink = useWaitingBlink(status === 'running');
   if (status === 'done') return <Icon name="check" className="size-3.5" />;
   if (status === 'error') return <Icon name="close" className="size-3.5" />;
-  return <span aria-hidden className={cn('size-1.5 rounded-full', status === 'waiting' ? 'bg-[var(--status-warning)]' : 'bg-[var(--status-info)]', blink)} />;
+  return <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', status === 'waiting' ? 'bg-[var(--status-warning)]' : 'bg-[var(--status-info)]', blink)} />;
 };
 
 const pendingBackground = (item: VegaPendingItem): string => (
@@ -83,6 +83,8 @@ const PendingBlock: React.FC<{ item: VegaPendingItem; actions: VegaJobActions }>
 export const VegaJobCard: React.FC<{ job: VegaJob; actions: VegaJobActions }> = ({ job, actions }) => {
   const { t } = useI18n();
   const elapsed = useElapsedLabel(job);
+  const step = job.status === 'running' ? job.step : undefined;
+  const statusLabel = step ? t(VEGA_JOB_STEP_KEY[step.kind], { detail: step.detail }) : t(VEGA_JOB_STATUS_KEY[job.status]);
 
   return (
     <article
@@ -94,12 +96,15 @@ export const VegaJobCard: React.FC<{ job: VegaJob; actions: VegaJobActions }> = 
         <h3 className="min-w-0 flex-1 truncate typography-ui-label font-medium text-foreground" title={job.title}>{job.title}</h3>
         <span className="oc-tile-inset shrink-0 rounded px-1.5 typography-micro text-foreground">{job.hostLabel}</span>
       </div>
-      <div className="flex items-center gap-2 typography-meta">
-        <span className={cn('inline-flex min-w-0 items-center gap-1.5', VEGA_JOB_STATUS_TEXT_CLASS[job.status])}>
-          <StatusMark status={job.status} />
-          <span className="truncate">{t(VEGA_JOB_STATUS_KEY[job.status])}</span>
-        </span>
-        <span className="shrink-0 tabular-nums text-muted-foreground">{elapsed}</span>
+      <div className="flex items-center gap-x-2 gap-y-1 typography-meta max-sm:flex-wrap">
+        {/* A whole row on a phone, where the step would be cut to a few letters next to the buttons. */}
+        <div className={cn('flex min-w-0 items-center gap-2', job.status === 'running' && 'max-sm:basis-full')}>
+          <span className={cn('inline-flex min-w-0 items-center gap-1.5', VEGA_JOB_STATUS_TEXT_CLASS[job.status])}>
+            <StatusMark status={job.status} />
+            <span className="truncate" title={step && statusLabel}>{statusLabel}</span>
+          </span>
+          <span className="shrink-0 tabular-nums text-muted-foreground">{elapsed}</span>
+        </div>
         {job.pending ? null : (
           <span className="ms-auto flex shrink-0 gap-1">
             <Button size="xs" variant="ghost" onClick={() => actions.onOpen(job)}>{t('vega.job.open')}</Button>

@@ -41,6 +41,15 @@ describe('VegaConversation', () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
+  test('names the step a running job is on, and only its status without one or once it ended', () => {
+    const step = { kind: 'write', detail: 'backup.yaml' } as const;
+    expect(render([], [{ ...job, step }])).toContain('editing backup.yaml');
+    expect(render([], [job])).toContain('>running<');
+    const done = render([], [{ ...job, step, status: 'done', endedAt: 30 }]);
+    expect(done).toContain('>done<');
+    expect(done).not.toContain('backup.yaml');
+  });
+
   test('shows saved history in full and starts a live Vega line empty, to reveal it as it comes', () => {
     expect(render([line('v1', 'vega', 'kayıtlı cevap', 10)])).toContain('kayıtlı cevap');
     expect(render([line('v2', 'vega', 'yeni gelen cevap', 10, true)])).not.toContain('yeni gelen cevap');

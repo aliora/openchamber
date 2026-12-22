@@ -1,5 +1,5 @@
 import type { I18nKey } from '@/lib/i18n';
-import type { VegaConnection, VegaJob, VegaVoiceState } from '@/lib/vega/vega-client';
+import type { VegaConnection, VegaJob, VegaJobStep, VegaVoiceState } from '@/lib/vega/vega-client';
 
 import type { VegaActivityRow } from './useVegaSession';
 
@@ -26,6 +26,17 @@ export const VEGA_JOB_STATUS_KEY = {
   done: 'vega.job.status.done',
   error: 'vega.job.status.error',
 } as const satisfies Record<VegaJob['status'], I18nKey>;
+
+export const VEGA_JOB_STEP_KEY = {
+  read: 'vega.job.step.read',
+  write: 'vega.job.step.write',
+  command: 'vega.job.step.command',
+  test: 'vega.job.step.test',
+  search: 'vega.job.step.search',
+  web: 'vega.job.step.web',
+  agent: 'vega.job.step.agent',
+  other: 'vega.job.step.other',
+} as const satisfies Record<VegaJobStep['kind'], I18nKey>;
 
 export const VEGA_JOB_STATUS_TEXT_CLASS = {
   running: 'text-muted-foreground',

@@ -53,4 +53,11 @@ describe('parseVegaServerMessage', () => {
     expect(parseVegaServerMessage(JSON.stringify({ type: 'state', state: 'dancing', voiceAvailable: true }))).toBeNull();
     expect(parseVegaServerMessage(JSON.stringify({ type: 'jobs', jobs: [{ id: 'j', status: 'paused' }] }))).toBeNull();
   });
+
+  test('reads a job step of a kind it does not know as no step, and keeps the job', () => {
+    const job = { id: 'j', hostId: 'local', hostLabel: 'Mac', sessionId: 's', title: 't', status: 'running', startedAt: 1 };
+    const step = { kind: 'dance', detail: 'x' };
+    expect(parseVegaServerMessage(JSON.stringify({ type: 'jobs', jobs: [{ ...job, step }] }))).toMatchObject({ jobs: [job] });
+    expect(parseVegaServerMessage(JSON.stringify({ type: 'job.step', jobId: 'j', step }))).toEqual({ type: 'job.step', jobId: 'j', step: null });
+  });
 });

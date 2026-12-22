@@ -305,6 +305,9 @@ final class VegaCallModel: ObservableObject {
             applyHistory(lines)
         case .jobs(let next):
             jobs = next
+        case .jobStep(let jobId, let step):
+            guard let index = jobs.firstIndex(where: { $0.id == jobId }) else { return }
+            jobs[index].step = step
         case .pending(let item):
             pending = item
             pendingChanged(item)

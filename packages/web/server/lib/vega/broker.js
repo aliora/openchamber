@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { activityKind, activityLabel } from './activity.js';
+import { activityKind, activityLabel, jobStep } from './activity.js';
 import { createApprovalAudit, maskSecrets } from './approval-audit.js';
 import { approvalTypeOf, permissionType } from './always-approvals.js';
 import { classifyPermission } from './critical.js';
@@ -11,6 +11,7 @@ import { KEY_REJECTED_PATTERN, describeFailure, failureDetail } from './errors.j
 import { GROUNDED_TOOLS, correctionText, systemQuestionLevel } from './grounding.js';
 import { buildHistoryContext } from './history-context.js';
 import { LOCAL_HOST_ID } from './hosts.js';
+import { createJobSteps } from './job-steps.js';
 import { mediaKindOf, mediaPathsIn, mediaUrl, resolveMediaFile } from './media.js';
 import { createNarrator as createDefaultNarrator } from './narrator.js';
 import { formatAutoApproval, formatAutoApprovalGroup, formatPermission, formatQuestion } from './narrator-phrases.js';
@@ -255,8 +256,14 @@ export function createBroker({
       approvalType: actionType(actionCard.action) ?? undefined,
     };
   const currentPending = () => actionCardItem() ?? jobs.list().find((job) => job.pending)?.pending ?? null;
+  const jobSteps = createJobSteps({
+    now,
+    timers,
+    publish: (jobId, step) => broadcast({ type: 'job.step', jobId, step }),
+  });
+  const jobsMessage = () => ({ type: 'jobs', jobs: jobs.list().map((job) => ({ ...job, step: jobSteps.get(job.id) ?? undefined })) });
   const publishJobs = () => {
-    broadcast({ type: 'jobs', jobs: jobs.list() });
+    broadcast(jobsMessage());
     broadcast({ type: 'pending', item: currentPending() });
   };
 
@@ -1505,6 +1512,7 @@ export function createBroker({
   const finishJob = async (job, { aborted = false, failed = false, errorText } = {}) => {
     if (job.status === 'done' || job.status === 'error') return;
     const fromBrain = brainChildren.delete(job.id);
+    jobSteps.clear(job.id);
     jobs.setPending(job.id, null);
     jobs.update(job.id, { status: failed ? 'error' : 'done' });
     if (lastRead?.jobId === job.id) lastRead = null;
@@ -1519,6 +1527,7 @@ export function createBroker({
   const onToolCalled = (job, toolKey, toolName, input) => {
     const kind = activityKind(toolName);
     publishActivity(job, kind, toolName, input);
+    jobSteps.started(job.id, toolKey, jobStep(toolName, input));
     const file = input.file_path ?? input.filePath ?? input.path;
     if (kind === 'write' && mediaKindOf(file)) mediaByTool.set(toolKey, file);
   };
@@ -1573,12 +1582,15 @@ export function createBroker({
         return;
       }
       case 'session.tool.success':
+        jobSteps.finished(job.id, toolKey);
         onToolSucceeded(job, toolKey, data.content);
         return;
       case 'session.tool.failed':
+        jobSteps.finished(job.id, toolKey);
         mediaByTool.delete(toolKey);
         return;
       case 'session.step.started':
+        jobSteps.allFinished(job.id);
         if (requestId) narrator.observe(requestId, { type: 'step' });
         return;
       case 'form.created': {
@@ -1657,7 +1669,7 @@ export function createBroker({
       case 'hello':
         clients.set(ws, { clientId: String(message.clientId ?? ''), platform: String(message.platform ?? 'web') });
         send(ws, stateFor(ws));
-        send(ws, { type: 'jobs', jobs: jobs.list() });
+        send(ws, jobsMessage());
         send(ws, { type: 'pending', item: currentPending() });
         return;
       case 'wake':
@@ -1887,6 +1899,7 @@ export function createBroker({
     async stop() {
       for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
       narrator.dispose();
+      jobSteps.dispose();
       sessionWatch.sleep();
       timers.clearTimeout(sleepTimer);
       timers.clearTimeout(ownerGoneTimer);

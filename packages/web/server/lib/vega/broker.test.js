@@ -1459,6 +1459,25 @@ describe('activity feed', () => {
     expect(injected(env.fake).some((line) => line.includes('journalctl'))).toBe(false);
   });
 
+  it('tells the clients the step of a job on another host, also one that connects later, until the job ends', async () => {
+    const env = await setup();
+    const client = await wakeWith(env);
+    const job = await startJob(env);
+
+    env.hosts.emit('pi5', 'session.tool.input.started', { id: 't-1', name: 'edit' });
+    env.hosts.emit('pi5', 'session.tool.called', { id: 't-1', input: { file_path: '/srv/gate/backup.yaml' } });
+
+    const step = { kind: 'write', detail: 'backup.yaml' };
+    await waitFor(() => client.of('job.step').length === 1);
+    expect(client.of('job.step')[0]).toEqual({ type: 'job.step', jobId: job.id, step });
+    expect(env.connect().of('jobs')[0].jobs.find((entry) => entry.id === job.id).step).toEqual(step);
+    expect(env.jobs.get(job.id).step).toBeUndefined();
+
+    env.hosts.emit('pi5', 'session.execution.succeeded', {});
+    await waitFor(() => client.of('jobs').at(-1).jobs.find((entry) => entry.id === job.id).status === 'done');
+    expect(client.of('jobs').at(-1).jobs.find((entry) => entry.id === job.id).step).toBeUndefined();
+  });
+
   it('adds an approval row for each automatic approval', async () => {
     const env = await setup();
     const client = await wakeWith(env);
