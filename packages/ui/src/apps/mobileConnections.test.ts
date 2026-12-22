@@ -4,7 +4,7 @@ import { adoptRelayTunnel, getActiveRelayTunnel } from '@/lib/relay/runtime-tunn
 import type { RelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { getRuntimeApiBaseUrl, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
-import { autoConnectLastInstance, buildMobilePasswordLoginBody, connectSavedMobileConnection, createMobilePasswordOperationTracker, editedConnectionCandidates, refreshedConnectionCandidates, isActiveRuntimeConnection, loadMobileConnections, migrateLegacyInlineTokenRecords, mobileLoginNeedsTotp, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
+import { autoConnectLastInstance, buildMobilePasswordLoginBody, connectSavedMobileConnection, createMobilePasswordOperationTracker, editedConnectionCandidates, refreshedConnectionCandidates, isActiveRuntimeConnection, loadMobileConnections, migrateLegacyInlineTokenRecords, readMobileLoginFailure, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
 
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;
@@ -756,8 +756,10 @@ describe('mobile password login with an authenticator code', () => {
   });
 
   test('tells a code request apart from a wrong password', async () => {
-    expect(await mobileLoginNeedsTotp(Response.json({ error: 'Invalid credentials', totpRequired: true }, { status: 401 }))).toBe(true);
-    expect(await mobileLoginNeedsTotp(Response.json({ error: 'Invalid credentials' }, { status: 401 }))).toBe(false);
-    expect(await mobileLoginNeedsTotp(new Response('rate limited', { status: 429 }))).toBe(false);
+    expect(await readMobileLoginFailure(Response.json({ error: 'Invalid credentials', totpRequired: true, attemptsRemaining: 1 }, { status: 401 })))
+      .toEqual({ totpRequired: true, attemptsRemaining: 1 });
+    expect(await readMobileLoginFailure(Response.json({ error: 'Invalid credentials' }, { status: 401 }))).toEqual({});
+    expect(await readMobileLoginFailure(Response.json({ error: 'Too many', retryAfter: 300 }, { status: 429 }))).toEqual({ retryAfter: 300 });
+    expect(await readMobileLoginFailure(new Response('rate limited', { status: 429 }))).toEqual({});
   });
 });

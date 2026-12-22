@@ -41,9 +41,19 @@ The engines run inside this server, so "the OpenCode server" that background run
 - Accepting: `hasInternalCredential(req)` compares SHA-256 digests with `timingSafeEqual` and also requires the TCP peer (`req.socket.remoteAddress`, never `req.ip` or `X-Forwarded-For`) to be loopback. The secret is the gate; behind a reverse proxy every peer is loopback, so the loopback check only stops a leaked value from being replayed from the LAN when the server listens there directly.
 - Scope: `requireAuth` (HTTP and SSE under `/api`, both with a UI password and with `requireClientAuth`) and `ensureSessionToken`, which returns `internal:server` so WebSocket upgrades behave the same. `requireSessionAuth` and `resolveAuthContext` ignore it, so it cannot manage clients or passkeys, reset auth, or mint URL tokens.
 
+## Login lockout (login-lockout.js)
+
+Off by default. `OPENCHAMBER_LOGIN_LOCKOUT_MINUTES=1,5,15,60` replaces the plain rate limit with router-style locks for a server reachable from the internet: `OPENCHAMBER_RATE_LIMIT_MAX_ATTEMPTS` wrong tries in a row lock one client, each further lock uses the next length, and the last one repeats.
+
+- Budget: password, authenticator code, recovery code and passkey attempts of one client (`req.ip`, an IPv6 address by its /64) share it. An attempt is charged before it is checked, so parallel requests cannot exceed it. A sign-in without a code while TOTP is on checks nothing and costs nothing.
+- Reset: only a completed sign-in, or 24 hours without an attempt.
+- Answers: a wrong try returns `attemptsRemaining`; the one that locks already returns 429 with `retryAfter` (seconds).
+- Store: `ui-login-lockout.json` in the data dir (0600), addresses and counters only. It survives a restart. It is re-read on every attempt, so deleting the file or one entry unlocks a running server. While it is damaged or cannot be written, the last known state in memory counts.
+- Pairing (`/api/client-auth/pairing/redeem`) keeps its own limit: its secret is 32 random bytes and works once.
+
 ## Public exports (ui-auth.js)
 - `readSessionTtlMs(raw, unitMs, fallbackMs)`: parses a positive session lifetime from an environment value, else the fallback. Defaults come from `OPENCHAMBER_UI_SESSION_TTL_HOURS` (12) and `OPENCHAMBER_UI_TRUSTED_SESSION_TTL_DAYS` (7, used when the user ticks "trust this device").
-- `createUiAuth({ password, cookieName, sessionTtlMs, trustedSessionTtlMs, readSettingsFromDiskMigrated, totpController })`: creates UI auth controller with methods:
+- `createUiAuth({ password, cookieName, sessionTtlMs, trustedSessionTtlMs, readSettingsFromDiskMigrated, totpController, loginLockoutController })`: creates UI auth controller with methods:
   - `enabled`
   - `requireAuth(req, res, next)`
   - `handleSessionStatus(req, res)`

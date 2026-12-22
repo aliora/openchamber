@@ -3052,6 +3052,7 @@ export const dict = {
   'sessionAuth.error.retry': 'إعادة المحاولة',
   'sessionAuth.error.passkeySetupFailed': 'تعذّر إعداد مفتاح المرور.',
   'sessionAuth.error.incorrectPassword': 'كلمة المرور غير صحيحة. حاول مجددًا.',
+  'sessionAuth.error.attemptsRemaining': 'المحاولات المتبقية: {count}.',
   'sessionAuth.error.unexpectedResponse': 'رد غير متوقع من الخادم.',
   'sessionAuth.error.networkRetry': 'خطأ في الشبكة. تحقق من الاتصال وأعد المحاولة.',
   'sessionAuth.error.passkeySignInCanceled': 'تم إلغاء تسجيل الدخول بمفتاح المرور.',

@@ -84,11 +84,15 @@ export const buildMobilePasswordLoginBody = (password: string, totpCode: string)
   });
 };
 
-const totpChallengeSchema = z.object({ totpRequired: z.literal(true) });
+const loginFailureSchema = z.object({
+  totpRequired: z.boolean().optional(),
+  attemptsRemaining: z.number().optional(),
+  retryAfter: z.number().optional(),
+});
 
-export const mobileLoginNeedsTotp = async (response: Pick<Response, 'json'>): Promise<boolean> => {
+export const readMobileLoginFailure = async (response: Pick<Response, 'json'>): Promise<z.infer<typeof loginFailureSchema>> => {
   const body: unknown = await response.json().catch(() => null);
-  return totpChallengeSchema.safeParse(body).success;
+  return loginFailureSchema.safeParse(body).data ?? {};
 };
 const MOBILE_CONNECTIONS_LIMIT = 12;
 const MOBILE_CONNECT_TIMEOUT_MS = 8000;
@@ -1899,15 +1903,25 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
       if (!isCurrentOperation()) return;
       logConnect('password:done', { ok: response?.ok === true, status: response?.status ?? null, error: login.failure });
       if (!response?.ok) {
-        const needsTotp = response ? await mobileLoginNeedsTotp(response) : false;
+        const failure = response ? await readMobileLoginFailure(response) : {};
         if (!isCurrentOperation()) return;
-        if (!needsTotp) {
-          setError(t('mobile.connect.error.passwordFailed'));
+        if (response?.status === 429) {
+          const minutes = Math.max(1, Math.ceil((failure.retryAfter ?? 0) / 60));
+          setError(`${t('sessionAuth.error.rateLimitTitle')}. ${t(minutes > 1
+            ? 'sessionAuth.error.rateLimitDescriptionPlural'
+            : 'sessionAuth.error.rateLimitDescriptionSingle', { minutes })}`);
+          return;
+        }
+        const attemptsLeft = failure.attemptsRemaining === undefined
+          ? ''
+          : ` ${t('sessionAuth.error.attemptsRemaining', { count: failure.attemptsRemaining })}`;
+        if (!failure.totpRequired) {
+          setError(t('mobile.connect.error.passwordFailed') + attemptsLeft);
           return;
         }
         // The first answer only says a code is needed; it is not a failed attempt.
         setTotpRequired(true);
-        if (totpCode.trim()) setError(t('sessionAuth.totp.error.invalid'));
+        if (totpCode.trim()) setError(t('sessionAuth.totp.error.invalid') + attemptsLeft);
         return;
       }
       const body = await response.json().catch(() => null) as { clientToken?: unknown } | null;

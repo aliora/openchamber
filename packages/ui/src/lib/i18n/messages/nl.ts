@@ -3140,6 +3140,7 @@ export const dict = {
   'sessionAuth.error.retry': 'Opnieuw proberen',
   'sessionAuth.error.passkeySetupFailed': 'Instellen van passkey mislukt.',
   'sessionAuth.error.incorrectPassword': 'Onjuist wachtwoord. Probeer het opnieuw.',
+  'sessionAuth.error.attemptsRemaining': 'Resterende pogingen: {count}.',
   'sessionAuth.error.unexpectedResponse': 'Onverwacht antwoord van de server.',
   'sessionAuth.error.networkRetry': 'Netwerkfout. Controleer de verbinding en probeer het opnieuw.',
   'sessionAuth.error.passkeySignInCanceled': 'Aanmelden met passkey is geannuleerd.',

@@ -11,6 +11,7 @@ import path from 'path';
 import os from 'os';
 import { createUiPasskeys } from './ui-passkeys.js';
 import { createUiTotp } from './ui-totp.js';
+import { createLoginLockout, lockoutClientKey, parseLockoutSteps } from './login-lockout.js';
 import { sessionCookieNameForRequest } from './session-cookie.js';
 import { hasInternalCredential } from './internal-credential.js';
 import { sourceControlProviderDescriptors } from '../source-control/provider-descriptors.js';
@@ -39,6 +40,12 @@ const RATE_LIMIT_MAX_ATTEMPTS = Number(process.env.OPENCHAMBER_RATE_LIMIT_MAX_AT
 const RATE_LIMIT_LOCKOUT_MS = 15 * 60 * 1000;
 const RATE_LIMIT_CLEANUP_MS = 60 * 60 * 1000;
 const RATE_LIMIT_NO_IP_MAX_ATTEMPTS = Number(process.env.OPENCHAMBER_RATE_LIMIT_NO_IP_MAX_ATTEMPTS) || 3;
+
+// Opt-in: a client that keeps retrying a stale password would lock its owner out on 3 tries.
+const createConfiguredLoginLockout = () => {
+  const stepsMs = parseLockoutSteps(process.env.OPENCHAMBER_LOGIN_LOCKOUT_MINUTES);
+  return stepsMs ? createLoginLockout({ stepsMs, maxAttempts: RATE_LIMIT_MAX_ATTEMPTS }) : null;
+};
 
 const loginRateLimiter = new Map();
 let rateLimitCleanupTimer = null;
@@ -471,6 +478,7 @@ export const createUiAuth = ({
   clientAuthController = null,
   requireClientAuth = false,
   totpController = null,
+  loginLockoutController = null,
 } = {}) => {
   const normalizedPassword = normalizePassword(password);
   const urlAuthTokens = new Map();
@@ -707,6 +715,7 @@ export const createUiAuth = ({
     readSettingsFromDiskMigrated,
   });
   const totp = totpController || createUiTotp();
+  const loginLockout = loginLockoutController || createConfiguredLoginLockout();
 
   const rebuildPasskeyController = () => {
     passkeyController.dispose();
@@ -910,35 +919,65 @@ export const createUiAuth = ({
     return res.json(issueUrlAuthTokenForSession(sessionToken, scope));
   };
 
-  // Password and passkey sign-in share one attempt budget per client.
-  const admitLoginAttempt = async (req, res) => {
-    const rateLimitResult = await checkRateLimit(req);
+  // Password, code and passkey sign-in share one attempt budget per client.
+  const admitLoginAttempt = async (req, res, { costsAttempt = true } = {}) => {
+    let rateLimitResult;
+    if (loginLockout) {
+      const key = lockoutClientKey(getRateLimitKey(req));
+      rateLimitResult = costsAttempt ? loginLockout.charge(key) : loginLockout.check(key);
+    } else {
+      rateLimitResult = await checkRateLimit(req);
+    }
 
     res.setHeader('X-RateLimit-Limit', rateLimitResult.limit);
     res.setHeader('X-RateLimit-Remaining', rateLimitResult.remaining);
     res.setHeader('X-RateLimit-Reset', rateLimitResult.reset);
 
     if (!rateLimitResult.allowed) {
-      res.setHeader('Retry-After', rateLimitResult.retryAfter);
-      res.status(429).json({
-        error: 'Too many login attempts, please try again later',
-        retryAfter: rateLimitResult.retryAfter,
-      });
+      respondTooManyAttempts(res, rateLimitResult.retryAfter);
       return false;
     }
     return true;
   };
 
-  const handleSessionCreate = async (req, res) => {
-    if (!(await admitLoginAttempt(req, res))) {
+  const respondTooManyAttempts = (res, retryAfter) => {
+    res.setHeader('Retry-After', retryAfter);
+    res.status(429).json({ error: 'Too many login attempts, please try again later', retryAfter });
+  };
+
+  const acceptLoginAttempt = async (req) => {
+    if (loginLockout) {
+      loginLockout.clear(lockoutClientKey(getRateLimitKey(req)));
       return;
     }
+    await clearRateLimit(req);
+  };
 
+  /** Answers a wrong credential; with the lockout on, the answer that locks already says for how long. */
+  const rejectLoginAttempt = async (req, res, { statusCode = 401, body = { error: 'Invalid credentials' } } = {}) => {
+    if (!loginLockout) {
+      await recordFailedAttempt(req);
+      res.status(statusCode).json(body);
+      return;
+    }
+    const { allowed, remaining, retryAfter } = loginLockout.check(lockoutClientKey(getRateLimitKey(req)));
+    if (!allowed) {
+      respondTooManyAttempts(res, retryAfter);
+      return;
+    }
+    res.status(statusCode).json({ ...body, attemptsRemaining: remaining });
+  };
+
+  const handleSessionCreate = async (req, res) => {
     const totpEnabled = totp.isEnabled();
     const totpCode = typeof req.body?.totpCode === 'string' ? req.body.totpCode : '';
     // Without a code the password is not checked at all, so this answer says
     // nothing about it and costs no attempt.
-    if (totpEnabled && !totpCode) {
+    const isCodeMissing = totpEnabled && !totpCode;
+    if (!(await admitLoginAttempt(req, res, { costsAttempt: !isCodeMissing }))) {
+      return;
+    }
+    if (isCodeMissing) {
       clearSessionCookie(req, res);
       res.status(401).json({ error: 'Invalid credentials', totpRequired: true });
       return;
@@ -948,15 +987,14 @@ export const createUiAuth = ({
     const passwordValid = verifyPassword(candidate);
     const codeValid = !totpEnabled || totp.verify(totpCode, { commit: passwordValid });
     if (!passwordValid || !codeValid) {
-      await recordFailedAttempt(req);
       clearSessionCookie(req, res);
       const body = { error: 'Invalid credentials' };
       if (totpEnabled) body.totpRequired = true;
-      res.status(401).json(body);
+      await rejectLoginAttempt(req, res, { body });
       return;
     }
 
-    await clearRateLimit(req);
+    await acceptLoginAttempt(req);
 
     const trustDevice = isTrustedDeviceRequest(req.body?.trustDevice);
     const ttlMs = resolveSessionTtlMs(trustDevice);
@@ -982,9 +1020,14 @@ export const createUiAuth = ({
     });
   };
 
+  const passkeyErrorResponse = (error) => ({
+    statusCode: typeof error?.statusCode === 'number' ? error.statusCode : 400,
+    body: { error: error?.message || 'Passkey request failed' },
+  });
+
   const respondPasskeyError = (res, error) => {
-    const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
-    res.status(statusCode).json({ error: error?.message || 'Passkey request failed' });
+    const { statusCode, body } = passkeyErrorResponse(error);
+    res.status(statusCode).json(body);
   };
 
   const handlePasskeyStatus = (req, res) => {
@@ -1033,11 +1076,10 @@ export const createUiAuth = ({
     try {
       await passkeyController.finishAuthentication(req.body);
     } catch (error) {
-      await recordFailedAttempt(req);
-      respondPasskeyError(res, error);
+      await rejectLoginAttempt(req, res, passkeyErrorResponse(error));
       return;
     }
-    await clearRateLimit(req);
+    await acceptLoginAttempt(req);
 
     try {
       const trustDevice = isTrustedDeviceRequest(req.body?.trustDevice);
@@ -1109,11 +1151,6 @@ export const createUiAuth = ({
     }
   };
 
-  const respondInvalidCredentials = async (req, res) => {
-    await recordFailedAttempt(req);
-    res.status(401).json({ error: 'Invalid credentials' });
-  };
-
   const readBodyString = (req, key) => (typeof req.body?.[key] === 'string' ? req.body[key] : '');
 
   const handleTotpStatus = (_req, res) => {
@@ -1122,16 +1159,16 @@ export const createUiAuth = ({
   };
 
   const handleTotpSetup = async (req, res) => {
-    if (!(await admitLoginAttempt(req, res))) return;
+    if (!(await admitLoginAttempt(req, res, { costsAttempt: !totp.isEnabled() }))) return;
     if (totp.isEnabled()) {
       res.status(409).json({ error: 'Two-factor authentication is already enabled' });
       return;
     }
     if (!verifyPassword(readBodyString(req, 'password'))) {
-      await respondInvalidCredentials(req, res);
+      await rejectLoginAttempt(req, res);
       return;
     }
-    await clearRateLimit(req);
+    await acceptLoginAttempt(req);
     res.setHeader('Cache-Control', 'no-store');
     res.json(totp.beginSetup());
   };
@@ -1140,10 +1177,10 @@ export const createUiAuth = ({
     if (!(await admitLoginAttempt(req, res))) return;
     const recoveryCodes = totp.finishSetup(readBodyString(req, 'setupId'), readBodyString(req, 'code'));
     if (!recoveryCodes) {
-      await respondInvalidCredentials(req, res);
+      await rejectLoginAttempt(req, res);
       return;
     }
-    await clearRateLimit(req);
+    await acceptLoginAttempt(req);
     // Every other browser session drops on the next request; this one just
     // proved the new factor, so it is reissued instead of signed out.
     const claims = await readSessionClaims(getTokenFromRequest(req));
@@ -1159,31 +1196,31 @@ export const createUiAuth = ({
   };
 
   const handleTotpDisable = async (req, res) => {
-    if (!(await admitLoginAttempt(req, res))) return;
+    if (!(await admitLoginAttempt(req, res, { costsAttempt: totp.isEnabled() }))) return;
     if (!totp.isEnabled()) {
       res.json({ enabled: false });
       return;
     }
     if (!verifyPasswordAndCode(req)) {
-      await respondInvalidCredentials(req, res);
+      await rejectLoginAttempt(req, res);
       return;
     }
-    await clearRateLimit(req);
+    await acceptLoginAttempt(req);
     totp.disable();
     res.json({ enabled: false });
   };
 
   const handleTotpRecoveryCodes = async (req, res) => {
-    if (!(await admitLoginAttempt(req, res))) return;
+    if (!(await admitLoginAttempt(req, res, { costsAttempt: totp.isEnabled() }))) return;
     if (!totp.isEnabled()) {
       res.status(409).json({ error: 'Two-factor authentication is not enabled' });
       return;
     }
     if (!verifyPasswordAndCode(req)) {
-      await respondInvalidCredentials(req, res);
+      await rejectLoginAttempt(req, res);
       return;
     }
-    await clearRateLimit(req);
+    await acceptLoginAttempt(req);
     res.setHeader('Cache-Control', 'no-store');
     res.json({ recoveryCodes: totp.regenerateRecoveryCodes() });
   };

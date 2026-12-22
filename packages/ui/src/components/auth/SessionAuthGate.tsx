@@ -186,6 +186,8 @@ type DesktopPasswordLoginResult = {
   token: string;
   status?: number;
   totpRequired?: boolean;
+  attemptsRemaining?: number;
+  retryAfter?: number;
 };
 
 const issueDesktopClientTokenViaShell = async (
@@ -208,11 +210,15 @@ const issueDesktopClientTokenViaShell = async (
   if (!response || typeof response !== 'object') {
     return null;
   }
-  const { token, status, totpRequired } = response as { token?: unknown; status?: unknown; totpRequired?: unknown };
+  const { token, status, totpRequired, attemptsRemaining, retryAfter } = response as {
+    token?: unknown; status?: unknown; totpRequired?: unknown; attemptsRemaining?: unknown; retryAfter?: unknown;
+  };
   return {
     token: typeof token === 'string' ? token.trim() : '',
     ...(typeof status === 'number' ? { status } : {}),
     totpRequired: totpRequired === true,
+    ...(typeof attemptsRemaining === 'number' ? { attemptsRemaining } : {}),
+    ...(typeof retryAfter === 'number' ? { retryAfter } : {}),
   };
 };
 
@@ -728,7 +734,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
     setIsSubmitting(true);
     setErrorMessage('');
 
-    const rejectCredentials = (needsTotp: boolean) => {
+    const rejectCredentials = (needsTotp: boolean, attemptsRemaining?: unknown) => {
       setIsTunnelLocked(false);
       setState('locked');
       if (needsTotp && !isTotpStep) {
@@ -737,7 +743,10 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
         return;
       }
       setTotpCode('');
-      setErrorMessage(t(isTotpStep ? 'sessionAuth.totp.error.invalid' : 'sessionAuth.error.incorrectPassword'));
+      const message = t(isTotpStep ? 'sessionAuth.totp.error.invalid' : 'sessionAuth.error.incorrectPassword');
+      setErrorMessage(typeof attemptsRemaining === 'number'
+        ? `${message} ${t('sessionAuth.error.attemptsRemaining', { count: attemptsRemaining })}`
+        : message);
     };
 
     try {
@@ -752,11 +761,11 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
           return;
         }
         if (shellLogin?.status === 401) {
-          rejectCredentials(shellLogin.totpRequired === true);
+          rejectCredentials(shellLogin.totpRequired === true, shellLogin.attemptsRemaining);
           return;
         }
         if (shellLogin?.status === 429) {
-          setRetryAfter(undefined);
+          setRetryAfter(shellLogin.retryAfter);
           setIsTunnelLocked(false);
           setState('rate-limited');
           return;
@@ -809,10 +818,10 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       }
 
       if (response.status === 401) {
-        // SAFETY: the one field read is compared to `true`, so any other body shape is a plain wrong password.
-        const data = await response.json().catch(() => ({})) as { totpRequired?: unknown };
+        // SAFETY: each field is type-checked before use, so any other body shape is a plain wrong password.
+        const data = await response.json().catch(() => ({})) as { totpRequired?: unknown; attemptsRemaining?: unknown };
         if (!isRuntimeIdentityActive(runtime)) return;
-        rejectCredentials(data.totpRequired === true);
+        rejectCredentials(data.totpRequired === true, data.attemptsRemaining);
         return;
       }
 
@@ -842,11 +851,11 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
         return;
       }
       if (shellLogin?.status === 401) {
-        rejectCredentials(shellLogin.totpRequired === true);
+        rejectCredentials(shellLogin.totpRequired === true, shellLogin.attemptsRemaining);
         return;
       }
       if (shellLogin?.status === 429) {
-        setRetryAfter(undefined);
+        setRetryAfter(shellLogin.retryAfter);
         setIsTunnelLocked(false);
         setState('rate-limited');
         return;

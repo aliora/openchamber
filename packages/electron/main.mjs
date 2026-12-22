@@ -2019,7 +2019,13 @@ const loginRemoteAndIssueClientToken = async ({ url, password, totpCode, trustDe
   });
   if (!loginResponse.ok) {
     const failure = await loginResponse.json().catch(() => null);
-    return { ok: false, status: loginResponse.status, totpRequired: failure?.totpRequired === true };
+    return {
+      ok: false,
+      status: loginResponse.status,
+      totpRequired: failure?.totpRequired === true,
+      attemptsRemaining: failure?.attemptsRemaining,
+      retryAfter: failure?.retryAfter,
+    };
   }
 
   const loginPayload = await loginResponse.json().catch(() => null);
