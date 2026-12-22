@@ -240,7 +240,8 @@ test('opens Claude Code for the shown account and reads usage again once it clos
   await press('Open in terminal');
   expect(sent).toHaveLength(1);
   expect(sent[0].url).toContain('/api/quota/claude/limit-reset/terminal-command?accountId=work');
-  expect(runs).toEqual([{ command: 'claude-for-work', ownerId: expect.stringMatching(/^limit-reset-work-[\da-f-]{36}$/), label: 'Claude (Work)' }]);
+  expect(runs).toEqual([{ command: 'claude-for-work', ownerId: runs[0]?.ownerId, label: 'Claude (Work)' }]);
+  expect(/^limit-reset-work-[\da-f-]{36}$/.test(runs[0]?.ownerId ?? '')).toBe(true);
   expect(dialogText()).toBe('');
   expect(refreshed).toEqual([]);
   await exit();
