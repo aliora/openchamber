@@ -17,6 +17,7 @@ import { formatAutoApproval, formatAutoApprovalGroup, formatPermission, formatQu
 import { OPENCHAMBER_READ_TOOL_NAMES, OPENCHAMBER_WRITE_TOOL_NAMES, createOpenChamberTools } from './openchamber-tools.js';
 import { compareReading } from './read-drift.js';
 import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
+import { createSessionWatch } from './session-watch.js';
 import { ACK_LINES, sanitizeSpeech, splitReply } from './spoken-reply.js';
 import { EXPLAIN_SYSTEM, VEGA_TOOLS, buildSystemInstruction, explainPrompt } from './tools.js';
 import { spokenDecision } from './yes-or-no.js';
@@ -145,7 +146,7 @@ export function createBroker({
   let turnInjected = false;
   // One entry per utterance still being turned into text, true when an acknowledgement covered it; lines wait until it is empty.
   const unheardUtterances = [];
-  // An approval line is said in passing; it must not keep an otherwise idle conversation awake.
+  // An approval or watch line is said in passing; it must not keep an otherwise idle conversation awake.
   let turnArmsSleep = true;
   // Null means the engine answered the turn itself; it is read when the line is shown, after any engine switch.
   let turnSource = null;
@@ -179,6 +180,8 @@ export function createBroker({
   const unsubscribers = [];
   let conversationId = null;
   let conversationOwner = null;
+  // Read when a conversation starts, so its own sentences are not in it.
+  let earlierTalk = '';
   let grant = null;
   let grantTimer = null;
   let sleepToolTimer = null;
@@ -319,6 +322,7 @@ export function createBroker({
   const startConversation = () => {
     conversationId = crypto.randomBytes(16).toString('hex');
     conversationOwner = owner;
+    if (brain) earlierTalk = historyContext();
   };
 
   /** Every way a conversation ends goes through here; the grant and the conversation id end with it. */
@@ -429,7 +433,9 @@ export function createBroker({
   const speakLine = ({ text, role, kind, source, screen }) => {
     turnRole = role;
     turnScreen = screen;
-    turnArmsSleep = kind !== 'approval';
+    turnArmsSleep = kind !== 'approval' && kind !== 'watch';
+    // A yes after "Rapor izin bekliyor" must not approve the permission read before it.
+    if (kind === 'watch' && lastRead?.saidAt != null) lastRead.voiceAnswerOpen = false;
     turnInjected = true;
     turnSource = source;
     turnKind = kind;
@@ -810,6 +816,7 @@ export function createBroker({
     if (engine === 'gemini') void reader?.warm({ system: EXPLAIN_SYSTEM }).catch((error) => logger.warn('[vega] reader warm-up failed:', error.message));
     if (brain) void speechOut?.warm(ACK_LINES).catch((error) => logger.warn('[vega] acknowledgement warm-up failed:', error.message));
     setState('listening');
+    sessionWatch.wake();
     if (announcementPending && engine === 'fallback') {
       announcementPending = false;
       speakLine({ text: fallbackLine, role: 'narrator', source: 'system' });
@@ -857,6 +864,8 @@ export function createBroker({
     if (brainRequestId) narrator.cancel(brainRequestId);
     brainRequestId = null;
     brain?.close();
+    earlierTalk = '';
+    sessionWatch.sleep();
     timers.clearTimeout(sleepTimer);
     timers.clearTimeout(reconnectTimer);
     reconnectAttempt = 0;
@@ -960,7 +969,7 @@ export function createBroker({
     const requestId = nextId('brain');
     brainRequestId = requestId;
     narrator.requestStarted(requestId, { acknowledged: true });
-    void brain.send(sentence).catch(async (error) => {
+    void brain.send(sentence, { history: earlierTalk }).catch(async (error) => {
       narrator.cancel(requestId);
       if (brainRequestId === requestId) brainRequestId = null;
       injectText(await failureLine(error.message, 'Beyin oturumuna ulaşamadım'), { role: 'vega', source: 'system' });
@@ -1211,6 +1220,14 @@ export function createBroker({
     ...(hostId === LOCAL_HOST_ID ? ownSessionIds() : []),
     ...jobs.list().filter((job) => job.hostId === hostId).map((job) => job.sessionId),
   ];
+  const sessionWatch = createSessionWatch({
+    hosts,
+    isVegaSession: (hostId, sessionId) => vegaHome.isHome(hostId, sessionId) || vegaSessionsOn(hostId).includes(sessionId) || Boolean(brain?.isBrain(hostId, sessionId)),
+    say: (text) => injectText(sanitizeSpeech(text).text, { role: 'narrator', wakes: false, kind: 'watch' }),
+    now,
+    timers,
+    logger,
+  });
   const accountTools = createAccountTools({ hosts, choice: accountChoice, vegaSessions: vegaSessionsOn, now });
   const openChamber = createOpenChamberTools({
     hosts,
@@ -1479,7 +1496,10 @@ export function createBroker({
       return;
     }
     const job = jobs.findBySession(hostId, sessionId);
-    if (!job) return;
+    if (!job) {
+      sessionWatch.onEvent(hostId, event);
+      return;
+    }
     const requestId = requestByJob.get(job.id);
     const toolKey = `${hostId}:${sessionId}:${data.id}`;
 
@@ -1809,6 +1829,7 @@ export function createBroker({
     async stop() {
       for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
       narrator.dispose();
+      sessionWatch.sleep();
       timers.clearTimeout(sleepTimer);
       timers.clearTimeout(ownerGoneTimer);
       timers.clearTimeout(flushTimer);

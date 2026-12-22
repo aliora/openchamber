@@ -2224,15 +2224,21 @@ const flush = async () => {
   for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
 };
 
-const startBrokerWithBrain = async ({ send, createFallback } = {}) => {
+const startBrokerWithBrain = async ({ send, createFallback, sessions, ...options } = {}) => {
   const clock = manualClock();
   const voice = new FakeLocalVoice();
   const brain = {
     sent: [],
+    histories: [],
     closed: 0,
     sessionId: 'ses_b1',
     hostId: 'local',
-    send: send ?? (async (text) => brain.sent.push(text)),
+    send:
+      send ??
+      (async (text, { history }) => {
+        brain.sent.push(text);
+        brain.histories.push(history);
+      }),
     close: () => {
       brain.closed += 1;
     },
@@ -2243,7 +2249,9 @@ const startBrokerWithBrain = async ({ send, createFallback } = {}) => {
   hosts.messagesReply = { messages: [{ text: 'Tamam.' }] };
   const execute = hosts.execute.getMockImplementation();
   hosts.execute.mockImplementation(async (hostId, action, args) => (action === 'session.messages' ? hosts.messagesReply : execute(hostId, action, args)));
+  if (sessions) hosts.getJson = vi.fn(async (hostId) => ({ sessions: hostId === 'local' ? sessions : [] }));
   const env = await setup({
+    ...options,
     hosts,
     brain,
     speechOut,
@@ -2729,5 +2737,118 @@ describe('brain forwarding', () => {
     await hear(voice, 'bir');
     ws.say({ type: 'sleep' });
     await waitFor(() => brain.closed === 1);
+  });
+});
+
+describe('earlier conversation for the brain', () => {
+  const type = async ({ ws }, text) => {
+    ws.say({ type: 'text', text });
+    await flush();
+  };
+  const sleep = async ({ ws }) => {
+    ws.say({ type: 'sleep' });
+    await waitFor(() => ws.lastState().state === 'asleep');
+  };
+
+  it('gives a new call the talk before it, masked and without its own sentence', async () => {
+    const env = await startBrokerWithBrain({ logConversation: true });
+    await type(env, 'raporu özetle password=hunter2secret');
+    await sleep(env);
+    await type(env, 'ona devam et');
+    const [first, second] = env.brain.histories;
+    expect(first).toBe('');
+    expect(second).toContain('raporu özetle password=***');
+    expect(second).not.toContain('ona devam et\n');
+    expect(second).not.toContain('hunter2secret');
+  });
+
+  it('gives nothing after the history was cleared', async () => {
+    const env = await startBrokerWithBrain({ logConversation: true });
+    await type(env, 'raporu özetle');
+    await env.broker.clearHistory();
+    await type(env, 'merhaba');
+    expect(env.brain.histories).toEqual(['', '']);
+  });
+});
+
+describe('main session watch', () => {
+  // Waking, a 20 s turn and the grouping pause must fit in the 30 s before Vega falls asleep.
+  const settle = async ({ clock }, ms = 4000) => {
+    await flush();
+    clock.advance(ms);
+    await flush();
+  };
+  const finish = async (env, sessionID) => {
+    env.hub.emit('local', { type: 'session.execution.started', data: { sessionID } });
+    env.clock.advance(20_000);
+    env.hub.emit('local', { type: 'session.execution.succeeded', data: { sessionID } });
+    await settle(env);
+  };
+
+  it('says that a session Vega did not open finished, without a path in its title', async () => {
+    const env = await startBrokerWithBrain({ sessions: [{ id: 'm1', title: 'Rapor /srv/gizli/rapor.md', state: 'idle' }] });
+    await settle(env);
+    await finish(env, 'm1');
+    expect(env.voice.spoken).toHaveLength(1);
+    expect(env.voice.spoken[0]).toMatch(/^Rapor .*bitti\.$/);
+    expect(env.voice.spoken[0]).not.toContain('/srv');
+  });
+
+  it('leaves the brain and the jobs of Vega to their own lines', async () => {
+    const sessions = [{ id: 'ses_b1', title: 'Vega', state: 'idle' }, { id: 's-job', title: 'İş', state: 'waiting-input' }];
+    const env = await startBrokerWithBrain({ sessions });
+    env.jobs.add({ hostId: 'local', hostLabel: 'Mac', sessionId: 's-job', title: 'İş' });
+    await settle(env);
+    await finish(env, 'ses_b1');
+    expect(env.voice.spoken).toEqual(['Tamam.']);
+  });
+
+  it('stays asleep for a session that finishes and tells it on the next wake', async () => {
+    const env = await startBrokerWithBrain({ sessions: [{ id: 'm1', title: 'Rapor', state: 'idle' }] });
+    await settle(env);
+    env.ws.say({ type: 'sleep' });
+    await waitFor(() => env.ws.lastState().state === 'asleep');
+    await finish(env, 'm1');
+    expect(env.ws.lastState().state).toBe('asleep');
+    expect(env.voice.spoken).toEqual([]);
+    env.ws.say({ type: 'wake' });
+    await waitFor(() => env.ws.lastState().state === 'listening');
+    await settle(env);
+    expect(env.voice.spoken).toEqual(['Sen yokken Rapor bitti.']);
+  });
+
+  it('sends a yes said after a watch line to the brain, not to the permission read before it', async () => {
+    const env = await startBrokerWithBrain({ sessions: [{ id: 'm1', title: 'Rapor', state: 'idle' }] });
+    await settle(env);
+    const finishLine = async () => {
+      env.voice.emit('outputTranscript', { text: env.voice.spoken.at(-1) });
+      env.voice.emit('turnComplete');
+      await flush();
+    };
+    env.hub.emit('local', { type: 'session.created', data: { sessionID: 'ses_child', info: { parentID: 'ses_b1', title: 'Pixel' } } });
+    env.hub.emit('local', { type: 'permission.asked', data: { sessionID: 'ses_child', id: 'p-1', action: 'bash', metadata: { input: { command: 'ls' } }, message: 'bash: ls' } });
+    await settle(env, 2000);
+    expect(env.voice.spoken.at(-1)).toMatch(/Onaylıyor musun\?$/);
+    await finishLine();
+    env.hub.emit('local', { type: 'session.execution.failed', data: { sessionID: 'm1' } });
+    await settle(env);
+    expect(env.voice.spoken.at(-1)).toBe('Rapor hata verdi.');
+    await finishLine();
+    env.voice.emit('inputTranscript', { text: 'evet' });
+    env.voice.emit('heard', { text: 'evet' });
+    env.voice.emit('turnComplete');
+    await flush();
+    expect(env.hosts.replyPermission).not.toHaveBeenCalled();
+    expect(env.brain.sent).toEqual(['evet']);
+  });
+
+  it('does not put off sleep with a watch line', async () => {
+    const env = await startBrokerWithBrain({ sessions: [{ id: 'm1', title: 'Rapor', state: 'idle' }] });
+    await settle(env);
+    await finish(env, 'm1');
+    expect(env.voice.spoken).toEqual(['Rapor bitti.']);
+    expect(env.ws.lastState().state).toBe('listening');
+    await settle(env, 2000);
+    expect(env.ws.lastState().state).toBe('asleep');
   });
 });

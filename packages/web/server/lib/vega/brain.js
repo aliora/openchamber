@@ -41,7 +41,8 @@ export function createBrain({ hosts, homeFor, accountFor, directory, now = Date.
     return created.sessionId;
   };
 
-  const send = async (text) => {
+  /** `history` is the earlier conversation; it goes only with the brief, before the first sentence. */
+  const send = async (text, { history } = {}) => {
     const sentIn = generation;
     // A sentence said before a close is dropped; one said after it waits out a stale opening and opens a new session.
     while (!current) {
@@ -52,7 +53,7 @@ export function createBrain({ hosts, homeFor, accountFor, directory, now = Date.
       await opening;
     }
     const target = current;
-    const prompt = target.briefed ? text : `${VOICE_BRIEF}\n\n${text}`;
+    const prompt = target.briefed ? text : [history, VOICE_BRIEF, text].filter(Boolean).join('\n\n');
     target.briefed = true;
     try {
       await hosts.execute(target.hostId, 'session.send', { sessionId: target.sessionId, prompt });

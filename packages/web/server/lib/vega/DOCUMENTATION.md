@@ -358,6 +358,18 @@ lines and jobs (`startedAt`) are ordered on one clock.
   to the main session of its target (`main-session.js`), except for the
   brain's own sub-sessions. Sleep closes the brain; a reply read after it is
   dropped. The older fallback brain below is removed in G23c.
+- A new brain session gets the earlier conversation (`history-context.js`:
+  the last summary and the newest lines, masked) once, with the voice brief
+  before its first sentence. It is read when the conversation starts, and
+  nothing is passed after the history was cleared.
+- Main sessions Vega did not open are watched too (`session-watch.js`): one
+  that finishes a turn of 20 s or more, fails, or waits for an answer or a
+  permission is said in one line, grouped over 4 s. Sub-sessions, Vega's own
+  sessions, stopped turns and a manager whose workers still run or wait say
+  nothing. A yes said after the line goes to the brain, not to a permission
+  read before it.
+  The line never wakes Vega or keeps it awake. What happens while it sleeps
+  is said after the next wake, with the sessions waiting at that moment.
 - The fallback runs `say` with an argument list and the text on stdin, never
   through a shell. Speech never leaves the machine; only the transcribed
   turn goes to the brain session, and the last 10 lines go with it when the

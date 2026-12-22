@@ -50,6 +50,14 @@ describe('brain', () => {
     expect(brain.isBrain('pi5', brain.sessionId)).toBe(false);
   });
 
+  it('puts the earlier conversation before the brief of the first sentence only', async () => {
+    const hosts = fakeHosts();
+    const brain = makeBrain(hosts);
+    await brain.send('bir', { history: 'ÖNCEKİ' });
+    await brain.send('iki', { history: 'ÖNCEKİ' });
+    expect(hosts.sent.map((input) => input.prompt)).toEqual([`ÖNCEKİ\n\n${VOICE_BRIEF}\n\nbir`, 'iki']);
+  });
+
   it('uses the brain model chosen in the settings and falls back to Opus for an unknown one', async () => {
     const hosts = fakeHosts();
     await makeBrain(hosts, { brainModel: () => 'sonnet' }).send('merhaba');
