@@ -8,6 +8,9 @@ type ClientOptions = { isConversationActive: () => boolean; onConnection: (conne
 let clientOptions: ClientOptions | null = null;
 let sent: VegaClientMessage[] = [];
 let micAllowed = false;
+let audioSent = 0;
+let onPcmSegment: (pcm: Int16Array) => void = () => undefined;
+let recorderStopped: Promise<void> = Promise.resolve();
 
 mock.module('@/lib/vega/vega-client', () => ({
   VegaClient: class {
@@ -19,17 +22,22 @@ mock.module('@/lib/vega/vega-client', () => ({
     send(message: VegaClientMessage) {
       sent.push(message);
     }
-    sendAudio() {}
+    sendAudio() {
+      audioSent += 1;
+    }
   },
 }));
 
 mock.module('@/lib/dictation/use-dictation-audio-source', () => ({
-  useDictationAudioSource: () => ({
+  useDictationAudioSource: (options: { onPcmSegment: (pcm: Int16Array) => void }) => ({
     start: async () => {
       if (!micAllowed) throw new Error('denied');
     },
-    stop: async () => undefined,
-    subscribeLevel: () => () => undefined,
+    stop: () => recorderStopped,
+    subscribeLevel: () => {
+      onPcmSegment = options.onPcmSegment;
+      return () => undefined;
+    },
   }),
 }));
 
@@ -117,6 +125,51 @@ describe('useVegaSession microphone', () => {
     expect(session!.callActive).toBe(false);
     expect(clientOptions!.isConversationActive()).toBe(false);
     expect(sent).toEqual([{ type: 'sleep' }]);
+    act(() => root.unmount());
+  });
+
+  test('sends no audio and no wake once muted, not even while the recorder is still stopping', async () => {
+    micAllowed = true;
+    const { useVegaSession } = await import('./useVegaSession');
+    const { createRoot } = await import('react-dom/client');
+    let session: ReturnType<typeof useVegaSession> | null = null;
+    const Probe = () => {
+      session = useVegaSession();
+      session.subscribeLevel(() => undefined);
+      return null;
+    };
+    const setVoiceState = (state: 'listening' | 'asleep' | 'connecting') => act(async () => clientOptions!.onMessage({ type: 'state', state, voiceAvailable: true }));
+    const loud = new Int16Array(1600).fill(12000);
+    const root = createRoot(document.createElement('div'));
+    await act(async () => root.render(<Probe />));
+    await act(async () => session!.pressMic());
+    await setVoiceState('listening');
+    audioSent = 0;
+    onPcmSegment(loud);
+    expect(audioSent).toBe(1);
+
+    await setVoiceState('connecting');
+    onPcmSegment(loud);
+    let finishStop = () => {};
+    recorderStopped = new Promise((resolve) => (finishStop = resolve));
+    audioSent = 0;
+    sent = [];
+    let muting: Promise<void> = Promise.resolve();
+    await act(async () => {
+      muting = session!.pressMic();
+    });
+    expect(sent).toEqual([{ type: 'mic', on: false }]);
+    await setVoiceState('listening');
+    for (let i = 0; i < 5; i += 1) onPcmSegment(loud);
+    await setVoiceState('asleep');
+    for (let i = 0; i < 5; i += 1) onPcmSegment(loud);
+    await act(async () => {
+      finishStop();
+      await muting;
+    });
+    await setVoiceState('listening');
+    expect(audioSent).toBe(0);
+    expect(sent).toEqual([{ type: 'mic', on: false }]);
     act(() => root.unmount());
   });
 });

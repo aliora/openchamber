@@ -18,6 +18,7 @@ import { compareReading } from './read-drift.js';
 import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
 import { ACK_LINES, sanitizeSpeech, splitReply } from './spoken-reply.js';
 import { EXPLAIN_SYSTEM, VEGA_TOOLS, buildSystemInstruction, explainPrompt } from './tools.js';
+import { spokenDecision } from './yes-or-no.js';
 
 // Longer than any end-of-speech pause the voice engines wait for, as 16 kHz PCM16.
 const MUTE_SILENCE = Buffer.alloc(32 * 1000);
@@ -41,11 +42,6 @@ const MEDIA_SHOWN_LINE = 'Ekranda açtım.';
 const ACTION_DECLINED_LINE = 'Tamam, yapmıyorum.';
 const PERMISSION_APPROVED_LINE = 'Onayladım.';
 const PERMISSION_DENIED_LINE = 'Reddettim.';
-// Only a clear yes or no decides a permission; anything longer is a request for the brain.
-const SPOKEN_DECISIONS = new Map([
-  ...['evet', 'evet onayla', 'onayla', 'onaylıyorum', 'izin ver', 'evet izin ver'].map((words) => [words, 'approve']),
-  ...['hayır', 'hayır reddet', 'reddet', 'reddediyorum', 'izin verme', 'onaylama'].map((words) => [words, 'deny']),
-]);
 // An action card is no job's question; the client lists it like any pending item without a job.
 const ACTION_CARD_JOB_ID = 'vega';
 const HONESTY_PATTERN = /(^|[\s,.!?])(buldum|sorun yok|hallettim|tamamdır)([\s,.!?]|$)/i;
@@ -933,7 +929,7 @@ export function createBroker({
 
   /** A yes or no to a permission read aloud is decided here; the brain never sees permissions of its sub-sessions. */
   const answerOrForward = async (sentence, options, startedAt) => {
-    const decision = SPOKEN_DECISIONS.get(sentence.toLocaleLowerCase('tr').replace(/[.,!?]/g, '').trim());
+    const decision = spokenDecision(sentence);
     // Only the first sentence after a permission is read answers it; a later "evet" may answer the brain instead.
     // Speech begun before the permission was said to the end answers something else, the brain's question perhaps.
     const answersPermission = lastRead?.kind === 'permission' && lastRead.voiceAnswerOpen && lastRead.saidAt !== null && startedAt >= lastRead.saidAt;
@@ -1674,6 +1670,8 @@ export function createBroker({
 
   const handleAudio = (ws, chunk) => {
     if (owner && ws !== owner) return;
+    // Audio already on its way when the microphone was muted.
+    if (ws === owner && micMuted) return;
     claimOwner(ws);
     if (voice && state !== 'connecting') {
       voice.sendAudio(chunk);
@@ -1688,8 +1686,17 @@ export function createBroker({
   const setMicMuted = (ws, muted) => {
     if (ws !== owner) return;
     micMuted = muted;
-    // A microphone cut mid-sentence leaves no pause, and without one the engine never ends the turn.
-    if (muted && state !== 'asleep') handleAudio(ws, MUTE_SILENCE);
+    if (!muted) return;
+    bufferedAudio = [];
+    if (!voiceLive()) return;
+    if (!voice.discardInput) {
+      // Gemini cannot take back audio it has, and a microphone cut mid-sentence leaves it no pause to end the turn on.
+      voice.sendAudio(MUTE_SILENCE);
+      return;
+    }
+    // The dropped words were not misheard, so nobody is asked to repeat them.
+    for (const utterance of unheardUtterances) utterance.acknowledged = false;
+    voice.discardInput();
   };
 
   for (const host of hosts.list()) {

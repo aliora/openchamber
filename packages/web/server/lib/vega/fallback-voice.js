@@ -94,6 +94,7 @@ class FallbackVoiceSession extends EventEmitter {
   #closed = false;
   #preRoll = [];
   #utterance = null;
+  #unheard = new Set();
   #playing = false;
   #loudMs = 0;
   #stopPlayback = null;
@@ -152,6 +153,18 @@ class FallbackVoiceSession extends EventEmitter {
     }
     if (utterance.silenceMs >= END_OF_SPEECH_SILENCE_MS || utterance.ms >= MAX_UTTERANCE_MS) this.#endUtterance();
     else this.#hearSoFar(utterance);
+  }
+
+  /** Drops what was said but not turned into words yet: the microphone was muted, and nothing may follow from it. */
+  discardInput() {
+    this.#preRoll = [];
+    this.#loudMs = 0;
+    const dropped = [...this.#unheard, ...(this.#utterance ? [this.#utterance] : [])];
+    this.#utterance = null;
+    for (const utterance of dropped) {
+      utterance.settled = true;
+      this.#withdrawPartial(utterance);
+    }
   }
 
   /** A typed message, or the words of a turn the previous engine never answered. */
@@ -237,21 +250,29 @@ class FallbackVoiceSession extends EventEmitter {
     this.emit('inputPartial', { text: words.join(' '), utterance: utterance.id });
   }
 
+  #withdrawPartial(utterance) {
+    if (!utterance.partialWords) return;
+    utterance.partialWords = 0;
+    this.emit('inputPartial', { text: '', utterance: utterance.id });
+  }
+
   #endUtterance() {
     const utterance = this.#utterance;
     this.#utterance = null;
     if (utterance.speechMs < MIN_SPEECH_MS) return;
     const endedAt = this.#deps.now();
     const text = this.#transcribe(Buffer.concat(utterance.chunks));
+    this.#unheard.add(utterance);
     // Listeners may speak right away; their line queues ahead of the transcript and plays while it is heard.
     this.emit('speechEnded', { speechMs: utterance.speechMs });
     this.#enqueue(async () => {
-      const heard = await text;
+      const words = await text.finally(() => this.#unheard.delete(utterance));
+      const heard = utterance.settled ? '' : words;
       utterance.settled = true;
       if (this.#closed) return;
       // Every utterance answers its speechEnded, even without words, so a listener can pair them one to one.
       if (!heard) {
-        if (utterance.partialWords) this.emit('inputPartial', { text: '', utterance: utterance.id });
+        this.#withdrawPartial(utterance);
         this.emit('heard', { text: '' });
         this.emit('turnComplete');
         return;

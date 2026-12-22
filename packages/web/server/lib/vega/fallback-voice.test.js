@@ -115,6 +115,37 @@ describe('fallback voice session', () => {
     expect(env.events[2]).toEqual({ name: 'inputTranscript', payload: { text: 'gate loglarına bak', utterance: 1 } });
   });
 
+  it('drops the open sentence on mute, takes back its live words and hears the next one normally', async () => {
+    const env = setup({ heard: ['evet'], partials: ['sil', 'sil'] });
+    await env.session.connect();
+    env.session.sendAudio(loud(400));
+    await tick();
+    env.session.sendAudio(loud(400));
+    await waitFor(() => env.events.length === 1);
+    env.session.discardInput();
+    expect(env.events[1]).toEqual({ name: 'inputPartial', payload: { text: '', utterance: 1 } });
+    env.session.sendAudio(silence(1000));
+    await tick();
+    expect(env.transcriber.received).toHaveLength(0);
+
+    env.speakUtterance();
+    await waitFor(() => env.events.some((event) => event.name === 'inputTranscript'));
+    expect(env.events[2].payload).toEqual({ text: 'evet', utterance: 2 });
+  });
+
+  it('drops a finished sentence whose words are still being recognised, and still answers its speechEnded', async () => {
+    const env = setup({ heard: ['her şeyi sil', 'evet'] });
+    const heard = [];
+    env.session.on('heard', ({ text }) => heard.push(text));
+    await env.session.connect();
+    env.speakUtterance();
+    env.session.discardInput();
+    env.speakUtterance();
+    await waitFor(() => heard.length === 2);
+    expect(heard).toEqual(['', 'evet']);
+    expect(env.think).toHaveBeenCalledTimes(1);
+  });
+
   it('takes back the words it showed when the finished sentence turns out to be nothing', async () => {
     const env = setup({ heard: [''], partials: ['hım', 'hım'] });
     await env.session.connect();

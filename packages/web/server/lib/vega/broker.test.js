@@ -14,6 +14,7 @@ import { createJobStore } from './jobs.js';
 import { createNarrator } from './narrator.js';
 import { PHRASES } from './narrator-phrases.js';
 import { ACK_LINES } from './spoken-reply.js';
+import { createVegaTranscriber, spokenWords } from './stt.js';
 
 class FakeClient extends EventEmitter {
   readyState = 1;
@@ -30,7 +31,11 @@ class FakeClient extends EventEmitter {
   }
 
   speak(bytes = 320) {
-    this.emit('message', Buffer.alloc(bytes), true);
+    this.audioFrame(Buffer.alloc(bytes));
+  }
+
+  audioFrame(pcm) {
+    this.emit('message', pcm, true);
   }
 
   of(type) {
@@ -474,6 +479,13 @@ describe('createBroker', () => {
     const silence = Buffer.from(sentAudio()[0].realtimeInput.audio.data, 'base64');
     expect(silence.length).toBe(32000);
     expect(silence.every((byte) => byte === 0)).toBe(true);
+
+    client.speak();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sentAudio()).toHaveLength(1);
+    client.say({ type: 'mic', on: true });
+    client.speak();
+    await waitFor(() => sentAudio().length > 1);
   });
 
   it('stays asleep when told to sleep while a reconnect is pending', async () => {
@@ -2167,6 +2179,99 @@ describe('brain forwarding', () => {
     expect(voice.spoken).toHaveLength(1);
     expect(ACK_LINES).toContain(voice.spoken[0]);
     expect(speechOut.warmed).toEqual(ACK_LINES);
+  });
+
+  describe('with the real local voice', () => {
+    const tone = (ms) => {
+      const pcm = Buffer.alloc(ms * 32);
+      for (let offset = 0; offset < pcm.length; offset += 2) pcm.writeInt16LE(10000, offset);
+      return pcm;
+    };
+    const startListening = async () => {
+      const recognitions = [];
+      const primary = { transcribe: () => new Promise((resolve) => recognitions.push(resolve)) };
+      const env = await startBrokerWithBrain({
+        createFallback: () =>
+          createFallbackVoiceSession({
+            openTranscriber: async () => {
+              const transcriber = createVegaTranscriber({ primary, fallback: null });
+              transcriber.partial = undefined;
+              return transcriber;
+            },
+            synthesize: async () => Buffer.alloc(0),
+            logger: { info() {}, warn() {} },
+          }),
+      });
+      const userLines = () => env.ws.of('transcript').filter((message) => message.role === 'user' && message.final && message.text);
+      const sayAloud = (ms) => {
+        env.ws.audioFrame(tone(ms));
+        for (let i = 0; i < 7; i += 1) env.ws.audioFrame(Buffer.alloc(3200));
+      };
+      return { ...env, recognitions, userLines, sayAloud };
+    };
+
+    it('answers neither the sentence a mute cut off nor one still being recognised, and hears again once unmuted', async () => {
+      const env = await startListening();
+      env.sayAloud(400);
+      await waitFor(() => env.recognitions.length === 1);
+      env.ws.audioFrame(tone(400));
+      env.ws.say({ type: 'mic', on: false });
+      env.sayAloud(400);
+      env.recognitions[0]('her şeyi sil');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(env.recognitions).toHaveLength(1);
+      expect(env.userLines()).toEqual([]);
+      expect(env.brain.sent).toEqual([]);
+
+      env.ws.say({ type: 'mic', on: true });
+      env.sayAloud(400);
+      await waitFor(() => env.recognitions.length === 2);
+      env.recognitions[1]('evet');
+      await waitFor(() => env.brain.sent.length === 1);
+      expect(env.brain.sent).toEqual(['evet']);
+      expect(env.userLines().map((message) => message.text)).toEqual(['evet']);
+    });
+
+    it('takes a noise for no line and no answer', async () => {
+      const env = await startListening();
+      env.sayAloud(400);
+      await waitFor(() => env.recognitions.length === 1);
+      env.recognitions[0]('(Gerilim müziği)');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(env.userLines()).toEqual([]);
+      expect(env.brain.sent).toEqual([]);
+    });
+
+    it('still sends a typed message while muted', async () => {
+      const env = await startListening();
+      env.ws.say({ type: 'mic', on: false });
+      env.ws.say({ type: 'text', text: 'durum ne' });
+      await waitFor(() => env.brain.sent.length === 1);
+      expect(env.brain.sent).toEqual(['durum ne']);
+    });
+  });
+
+  it('leaves a permission unanswered on a noise, and takes the yes said after it', async () => {
+    const env = await startBrokerWithBrain();
+    const finishLine = async () => {
+      await flush();
+      env.clock.advance(2000);
+      await flush();
+      env.voice.emit('outputTranscript', { text: env.voice.spoken.at(-1) });
+      env.voice.emit('turnComplete');
+      await flush();
+    };
+    env.hub.emit('local', { type: 'session.created', data: { sessionID: 'ses_child', info: { parentID: 'ses_b1', title: 'Pixel logları' } } });
+    env.hub.emit('local', { type: 'permission.asked', data: { sessionID: 'ses_child', id: 'p-1', action: 'bash', metadata: { input: { command: 'ls' } }, message: 'bash: ls' } });
+    await finishLine();
+    env.voice.emit('speechEnded', { speechMs: 400 });
+    env.voice.emit('heard', { text: spokenWords('[Müzik çalıyor]') });
+    env.voice.emit('turnComplete');
+    await flush();
+    expect(env.hosts.replyPermission).not.toHaveBeenCalled();
+    await hear(env.voice, 'evet');
+    await finishLine();
+    expect(env.hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_child', 'p-1', 'once');
   });
 
   it('says the acknowledgement once speech ends, before the words are heard, and not again after', async () => {

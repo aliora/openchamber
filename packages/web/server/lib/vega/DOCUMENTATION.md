@@ -91,8 +91,10 @@ only to the client that holds the voice. `voiceEngine` is `gemini` or
 transcript carries `source` (`gemini`, `manager`, `narrator`, `system`) and
 `flags` (`ungrounded`, `ungrounded_weak`, `drift`); both are optional for older servers.
 `mic {on: false}` mutes the microphone of the client that holds the voice and
-nothing else: the server ends the cut sentence with a second of silence and does
-not go to sleep on silence until `mic {on: true}` or the next `wake`.
+nothing else: the server drops audio that still arrives from it, the sentence
+the mute cut off and sentences not yet recognised, and does not go to sleep on
+silence until `mic {on: true}` or the next `wake`. Gemini Live cannot take audio
+back, so there a second of silence ends the cut sentence instead.
 A client coming back after a drop sends `wake {rejoin: true}`, which never
 takes the call from another device.
 A `transcript` with `final: false` carries the whole text so far under its `id`,
@@ -451,6 +453,19 @@ needs its end after about 600 ms of silence. The fallback scores each 100 ms
 microphone frame by peak, keeps 300 ms of pre-roll, and sends the whole
 utterance to Whisper as one segment, which is how the local sessions decode
 best.
+
+### Why the words of an utterance pass through `spokenWords`
+
+A peak above the speech threshold can also be a fan, a keyboard or music, and
+the engines then write something: Whisper a label such as "[Müzik çalıyor]" or a
+subtitle closing line, Gemini "00:00". `spokenWords` empties those, so they
+become no user line; a sentence that merely contains such words is kept.
+
+Gemini also writes a lone name from the hints ("MSI" for a keyboard) or "Evet".
+Only for such an answer, or another yes or no that could decide a permission, a
+second request asks whether anyone spoke. On 2026-12-22 that request caught 13 of
+13 noises and lost no yes or no. Asked with every sentence it lost short words
+such as "tamam", so the usual prompt stays as it is.
 
 ### Why the fallback decides with its own haiku session and not the manager
 

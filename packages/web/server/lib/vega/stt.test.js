@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createGeminiStt, createLocalStt, googleTimeoutFor, createVegaTranscriber, DEFAULT_STT_HINTS, openVegaTranscriber, TEXT_MODE_LINE } from './stt.js';
+import { createGeminiStt, createLocalStt, googleTimeoutFor, createVegaTranscriber, DEFAULT_STT_HINTS, openVegaTranscriber, spokenWords, TEXT_MODE_LINE } from './stt.js';
 
 const okResponse = (text) => ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }) });
 const pcm = Buffer.alloc(3200);
@@ -28,6 +28,20 @@ describe('createGeminiStt', () => {
     expect(prompt.text).toMatch(/özel isimler.*: Gate, Vega\.$/);
   });
 
+  it.each(['MSI', 'Vega.', 'Evet', 'Onayla'])('listens again before it believes a lone %s, which a noise can also produce', async (text) => {
+    const answering = (check) => vi.fn().mockResolvedValueOnce(okResponse(text)).mockResolvedValueOnce(okResponse(check));
+    const noise = answering('[KONUŞMA YOK]');
+    expect(await createGeminiStt({ apiKey: 'k', model: 'gemini-3.5-flash', fetchImpl: noise }).transcribe(pcm)).toBe('');
+    expect(JSON.parse(noise.mock.calls[1][1].body).contents[0].parts[1].text).not.toContain('Vega');
+    expect(await createGeminiStt({ apiKey: 'k', model: 'gemini-3.5-flash', fetchImpl: answering('evet') }).transcribe(pcm)).toBe(text);
+  });
+
+  it('asks only once for any other sentence', async () => {
+    const fetchImpl = vi.fn(async () => okResponse('Tamam, MSI loglarına bak'));
+    expect(await createGeminiStt({ apiKey: 'k', model: 'gemini-3.5-flash', fetchImpl }).transcribe(pcm)).toBe('Tamam, MSI loglarına bak');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it('waits longer on Google for a long sentence than for a short one', () => {
     const seconds = (sec) => sec * 32000;
     expect(googleTimeoutFor(seconds(1))).toBe(1500);
@@ -52,7 +66,30 @@ describe('createGeminiStt', () => {
   });
 });
 
+describe('spokenWords', () => {
+  it.each(['(Gerilim)', '[Gerilim müziği]', '[...müzik çalıyor...]', '[MÜZİK ÇALIY', '*öksürük*', '00:00', '00:00:00', '...', 'İzlediğiniz için teşekkür ederim.', 'Altyazı M.K.', 'Bu videonun', '[KONUŞMA YOK]'])('hears nobody in %s', (transcript) => {
+    expect(spokenWords(transcript)).toBe('');
+  });
+
+  it.each(['Evet.', 'dur', 'Hayır', 'MSI', 'saat 10:30', 'İzlediğiniz için teşekkürler yazısını kaldır'])('keeps %s', (transcript) => {
+    expect(spokenWords(transcript)).toBe(transcript);
+  });
+
+  it('keeps the words said next to a sound label', () => {
+    expect(spokenWords('[müzik] evet, (öksürük) başla')).toBe('evet, başla');
+  });
+});
+
 describe('createVegaTranscriber', () => {
+  it('passes on no made-up words from either engine, finished or partial', async () => {
+    const labels = { transcribe: async () => '(Gerilim müziği)' };
+    const primaryOnly = createVegaTranscriber({ primary: labels, fallback: null });
+    expect(await heard(primaryOnly)).toBe('');
+    expect(await primaryOnly.partial(pcm)).toBe('');
+    const down = { transcribe: async () => Promise.reject(new Error('timed out')) };
+    expect(await heard(createVegaTranscriber({ primary: down, fallback: labels, logger: { warn: vi.fn() } }))).toBe('');
+  });
+
   it('hears through the primary engine', async () => {
     const transcriber = createVegaTranscriber({ primary: { transcribe: async () => 'merhaba' }, fallback: { transcribe: async () => 'yedek' } });
     expect(await heard(transcriber)).toBe('merhaba');

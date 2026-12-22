@@ -283,7 +283,8 @@ export const useVegaSession = () => {
 
   const handleSegment = React.useCallback((pcm: Int16Array) => {
     const client = clientRef.current;
-    if (!client) return;
+    // The recorder still delivers audio while it stops.
+    if (!client || !micOnRef.current) return;
     const current = useVegaSessionStore.getState().voiceState;
     // The server's state flips back to listening before the queued voice has finished playing, so the
     // speaker itself decides: its echo must not reach Gemini as the user cutting in.
@@ -309,13 +310,14 @@ export const useVegaSession = () => {
     playerRef.current?.prepare();
     setMicStatus('starting');
     detectorRef.current.reset();
+    micOnRef.current = true;
     try {
       await microphone.start();
     } catch {
+      micOnRef.current = false;
       setMicStatus('denied');
       return;
     }
-    micOnRef.current = true;
     callActiveRef.current = true;
     setMicStatus('on');
     setCallActive(true);
@@ -328,9 +330,9 @@ export const useVegaSession = () => {
 
   const stopMic = React.useCallback(async () => {
     micOnRef.current = false;
-    await microphone.stop();
     preRollRef.current.drain();
     wakingRef.current = false;
+    await microphone.stop();
     setMicStatus('off');
   }, [microphone]);
 
@@ -341,9 +343,10 @@ export const useVegaSession = () => {
       await startMic();
       return;
     }
-    await stopMic();
-    // Only after the recorder stopped: the server ends the cut sentence here, and later audio would open a new one.
+    const stopped = stopMic();
+    // Before the recorder has stopped: until then the server could still answer a sentence the mute cut off.
     clientRef.current?.send({ type: 'mic', on: false });
+    await stopped;
   }, [micStatus, startMic, stopMic]);
 
   /** Cuts Vega off mid-sentence. */

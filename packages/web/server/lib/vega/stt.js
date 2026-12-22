@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { pcm16ToWav } from '../dictation/audio.js';
+import { spokenDecision } from './yes-or-no.js';
 
 export const STT_PRIMARY_ENGINES = ['gemini-3.5-flash', 'gemini-3.8-flash', 'whisper-base', 'whisper-turbo'];
 export const STT_FALLBACK_ENGINES = ['whisper-base', 'text'];
@@ -18,7 +19,32 @@ const GOOGLE_PARTIALS_AT_ONCE = 3;
 const SAMPLE_RATE = 16000;
 const PCM16_BYTES_PER_SEC = SAMPLE_RATE * 2;
 const PROMPT = 'Bu ses kaydını Türkçe olarak kelimesi kelimesine yazıya dök. Yalnız konuşulan metni yaz, başka hiçbir şey ekleme.';
+// Not in PROMPT: asked on every sentence, it lost a clearly spoken "tamam" and "başla" (measured 2026-12-22).
+const SPEECH_CHECK_PROMPT = `${PROMPT} Tek bir kısa kelime de konuşmadır, onu yaz. Kayıtta hiç insan sesi yoksa yalnız [KONUŞMA YOK] yaz.`;
 export const TEXT_MODE_LINE = 'Sesini şu an yazıya çeviremiyorum. Yazarak devam edebilirsin.';
+
+// Whisper and Gemini describe a noise instead of staying silent: "[Müzik çalıyor]", "(Gerilim)", at times cut before the bracket closes.
+const SOUND_LABEL = /\[[^\]]*(?:\]|$)|\([^)]*(?:\)|$)|\*[^*]+\*/g;
+// What they write for a noise without a label: the start of a subtitle file, or a line video subtitles end with.
+const SUBTITLE_START = /^(?:00:)?00:\d\d$/;
+const SUBTITLE_LINES = new Set([
+  'izlediğiniz için teşekkürler',
+  'izlediğiniz için teşekkür ederim',
+  'izlediğiniz için teşekkür ederiz',
+  'beni izlediğiniz için teşekkür ederim',
+  'altyazı mk',
+  'abone olmayı unutmayın',
+  'bu videonun',
+]);
+
+const bareWords = (text) => text.toLocaleLowerCase('tr').replace(/[^\p{L}\p{N}\s]/gu, '').trim();
+
+/** The words a person said in a transcript; '' when the engine only described or made up a sound. */
+export function spokenWords(transcript) {
+  const words = transcript.replace(SOUND_LABEL, ' ').replace(/\s+/g, ' ').trim();
+  const bare = bareWords(words);
+  return !bare || SUBTITLE_START.test(words) || SUBTITLE_LINES.has(bare) ? '' : words;
+}
 
 export const generateContentUrl = (endpoint, model) =>
   endpoint === 'aistudio'
@@ -38,21 +64,28 @@ export const googleTimeoutFor = (pcmBytes) =>
 export function createGeminiStt({ apiKey, model, endpoint = 'vertex', hints = DEFAULT_STT_HINTS, fetchImpl = fetch }) {
   const url = `${generateContentUrl(endpoint, model)}?key=${encodeURIComponent(apiKey)}`;
   const prompt = sttPrompt(hints);
+  const names = new Set(hints.map(bareWords));
+  const ask = async (pcm, text, timeout) => {
+    const response = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: pcm16ToWav(pcm, SAMPLE_RATE).toString('base64') } }, { text }] }],
+        generationConfig: { temperature: 0, thinkingConfig: { thinkingBudget: 0 } },
+      }),
+      signal: AbortSignal.timeout(timeout),
+    });
+    if (!response.ok) throw new Error(`Gemini STT HTTP ${response.status}`);
+    const json = await response.json();
+    return (json.candidates?.[0]?.content?.parts ?? []).map((part) => part.text ?? '').join('').trim();
+  };
   return {
     partialsAtOnce: GOOGLE_PARTIALS_AT_ONCE,
     async transcribe(pcm, timeout = googleTimeoutFor(pcm.length)) {
-      const response = await fetchImpl(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: pcm16ToWav(pcm, SAMPLE_RATE).toString('base64') } }, { text: prompt }] }],
-          generationConfig: { temperature: 0, thinkingConfig: { thinkingBudget: 0 } },
-        }),
-        signal: AbortSignal.timeout(timeout),
-      });
-      if (!response.ok) throw new Error(`Gemini STT HTTP ${response.status}`);
-      const json = await response.json();
-      return (json.candidates?.[0]?.content?.parts ?? []).map((part) => part.text ?? '').join('').trim();
+      const text = await ask(pcm, prompt, timeout);
+      // For a keyboard or a beep Gemini writes a lone name from the hints, or "Evet", which would approve a permission.
+      const doubtful = names.has(bareWords(text)) || spokenDecision(text);
+      return doubtful && !spokenWords(await ask(pcm, SPEECH_CHECK_PROMPT, timeout)) ? '' : text;
     },
   };
 }
@@ -121,13 +154,13 @@ export function createVegaTranscriber({ primary, fallback, logger = console }) {
     try {
       const text = await primary.transcribe(audio);
       working = primary;
-      return text;
+      return spokenWords(text);
     } catch (error) {
       logger.warn('[vega] speech recognition failed:', error.message);
       if (!fallback) throw error;
       working = fallback;
     }
-    return fallback.transcribe(audio);
+    return spokenWords(await fallback.transcribe(audio));
   };
 
   return Object.assign(emitter, {
@@ -139,7 +172,7 @@ export function createVegaTranscriber({ primary, fallback, logger = console }) {
     },
     /** The words of an unfinished sentence, from the engine that heard the last one; '' when it fails, as the final request reports it. */
     partial(audio) {
-      return working.transcribe(audio, GOOGLE_PARTIAL_TIMEOUT_MS).catch((error) => {
+      return working.transcribe(audio, GOOGLE_PARTIAL_TIMEOUT_MS).then(spokenWords).catch((error) => {
         logger.warn('[vega] interim speech recognition failed:', error.message);
         return '';
       });
