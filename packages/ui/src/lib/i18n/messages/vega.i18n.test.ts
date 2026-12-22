@@ -4,7 +4,7 @@ import { vegaI18n } from './vega.i18n';
 
 const locales = ['en', 'de', 'fr', 'nl', 'es', 'ja', 'pt-BR', 'uk', 'ko', 'pl', 'zh-CN', 'zh-TW', 'tr', 'ar', 'he'] as const;
 
-// Units, the name "Vega" and the words "Host", "Name", "Token", "Online" and "Offline" are spelled as in English in several languages.
+// Units, the name "Vega" and the words "Host", "Name", "Token", "Online", "Offline" and "subagent" are spelled as in English in several languages.
 const MAY_MATCH_ENGLISH = new Set([
   'settings.page.vega.title',
   'settings.vega.host.online',
@@ -16,6 +16,7 @@ const MAY_MATCH_ENGLISH = new Set([
   'vega.state.offline',
   'vega.engine.gemini',
   'vega.header.host',
+  'vega.job.step.agent',
   'vega.duration.seconds',
   'vega.duration.minutes',
   'vega.duration.minutesSeconds',
