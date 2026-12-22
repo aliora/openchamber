@@ -5,6 +5,10 @@ import { takeSessionActionFailure } from '@/sync/session-action-failures';
 import { describeSessionActionError } from '../sessions/sessionActionError';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import type { SessionFolder } from '@/stores/useSessionFoldersStore';
+import { readGlobalSessionLineage } from '@/stores/sessionLineage';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { getSessionTurnActivity } from '@/sync/global-session-status';
+import { planBulkSessionAction, type BulkSessionPlan } from './bulkSessionPlan';
 import { deriveSessionRowBulkSelectAll, deriveSessionRowSelectionArchived, useSessionRowOrderRegistry } from '../sessions/sessionRowOrder';
 import type { BulkDeleteSessionsConfirmState } from '../shell/ConfirmDialogs';
 
@@ -41,23 +45,31 @@ export const resolveSelectionFolderScopes = (
     : [selectionScope];
 };
 
+const planFromStores = (selectedIds: readonly string[], hardDelete: boolean): BulkSessionPlan => planBulkSessionAction(
+  selectedIds,
+  hardDelete,
+  readGlobalSessionLineage(),
+  (id) => getSessionTurnActivity(id) !== null,
+);
+
 export const resolveBulkDeleteConfirmation = (
   value: NonNullable<BulkDeleteSessionsConfirmState>,
   sessionsById: ReadonlyMap<string, { time?: { archived?: number | null } }>,
+  plan: (selectedIds: readonly string[], hardDelete: boolean) => BulkSessionPlan,
 ): { ready: true; value: NonNullable<BulkDeleteSessionsConfirmState> }
   | { ready: false; value: NonNullable<BulkDeleteSessionsConfirmState> | null } => {
-  const sessionIds = value.sessionIds.filter((id) => sessionsById.has(id));
-  if (sessionIds.length === 0) return { ready: false, value: null };
+  const selectedIds = value.selectedIds.filter((id) => sessionsById.has(id));
+  if (selectedIds.length === 0) return { ready: false, value: null };
   // `archivedBucket` names the action (true = permanent delete). A requested
   // delete stays a delete; a requested archive turns into a delete only when
   // every remaining session is already archived and cannot be archived again.
   const archivedBucket = value.archivedBucket
-    || deriveSessionRowSelectionArchived(new Set(sessionIds), sessionsById);
-  const next = { sessionIds, sessionCount: sessionIds.length, archivedBucket };
-  return {
-    ready: sessionIds.length === value.sessionIds.length && archivedBucket === value.archivedBucket,
-    value: next,
-  };
+    || deriveSessionRowSelectionArchived(new Set(selectedIds), sessionsById);
+  const next = { selectedIds, archivedBucket, ...plan(selectedIds, archivedBucket) };
+  if (next.sessionIds.length === 0) return { ready: false, value: null };
+  const confirmed = new Set(value.sessionIds);
+  const unchanged = next.sessionIds.length === confirmed.size && next.sessionIds.every((id) => confirmed.has(id));
+  return { ready: unchanged && archivedBucket === value.archivedBucket, value: next };
 };
 
 /**
@@ -76,10 +88,15 @@ export const resolveBulkDeleteConfirmation = (
  */
 export const useSidebarBulkActions = (args: Args) => {
   const { t } = useI18n();
-  const failureDescription = React.useCallback((ids: readonly string[]): { description: string } | undefined => {
-    const error = takeSessionActionFailure(ids);
-    return error ? { description: describeSessionActionError(error, t) } : undefined;
+  const sessionTitles = React.useCallback((ids: readonly string[]): string => {
+    const { entityById } = useGlobalSessionsStore.getState();
+    return ids.map((id) => entityById.get(id)?.title?.trim() || t('sessions.sidebar.session.untitled')).join(', ');
   }, [t]);
+  const failureDescription = React.useCallback((ids: readonly string[]): { description: string } => {
+    const error = takeSessionActionFailure(ids);
+    const titles = sessionTitles(ids);
+    return { description: error ? `${titles}: ${describeSessionActionError(error, t)}` : titles };
+  }, [sessionTitles, t]);
   const {
     isInlineEditing,
     showDeletionDialog,
@@ -215,13 +232,20 @@ export const useSidebarBulkActions = (args: Args) => {
 
   const requestBulkDestructive = React.useCallback((hardDelete: boolean) => {
     if (!hasSelection) return;
-    const sessionIds = Array.from(selectedIds);
-    if (!showDeletionDialog) {
-      void executeBulkDelete(sessionIds, hardDelete);
+    const ids = Array.from(selectedIds);
+    const plan = planFromStores(ids, hardDelete);
+    if (plan.sessionIds.length === 0) {
+      toast.info(t('sessions.sidebar.dialogs.bulk.runningSkipped', { titles: sessionTitles(plan.runningIds) }));
       return;
     }
-    setBulkDeleteConfirm({ sessionIds, sessionCount: sessionIds.length, archivedBucket: hardDelete });
-  }, [executeBulkDelete, selectedIds, showDeletionDialog, setBulkDeleteConfirm, hasSelection]);
+    // Deleting cannot be undone and a skipped session would go unnoticed, so
+    // both ask even when the user turned the question off.
+    if (!showDeletionDialog && !hardDelete && plan.runningIds.length === 0) {
+      void executeBulkDelete(plan.sessionIds, hardDelete);
+      return;
+    }
+    setBulkDeleteConfirm({ selectedIds: ids, archivedBucket: hardDelete, ...plan });
+  }, [executeBulkDelete, selectedIds, sessionTitles, showDeletionDialog, setBulkDeleteConfirm, hasSelection, t]);
   /** Archive active sessions; already-archived ones can only be deleted. */
   const handleBulkDelete = React.useCallback(() => requestBulkDestructive(bulkScopeIsArchived), [bulkScopeIsArchived, requestBulkDestructive]);
   const handleBulkArchive = React.useCallback(() => requestBulkDestructive(false), [requestBulkDestructive]);
@@ -247,7 +271,7 @@ export const useSidebarBulkActions = (args: Args) => {
   const confirmBulkDelete = React.useCallback(async () => {
     if (!bulkDeleteConfirm) return;
     const sessionsById = rowOrderRegistry?.getSessionsById() ?? EMPTY_SESSIONS_BY_ID;
-    const resolution = resolveBulkDeleteConfirmation(bulkDeleteConfirm, sessionsById);
+    const resolution = resolveBulkDeleteConfirmation(bulkDeleteConfirm, sessionsById, planFromStores);
     if (!resolution.ready) {
       setBulkDeleteConfirm(resolution.value);
       return;
@@ -255,6 +279,14 @@ export const useSidebarBulkActions = (args: Args) => {
     setBulkDeleteConfirm(null);
     await executeBulkDelete(resolution.value.sessionIds, resolution.value.archivedBucket);
   }, [bulkDeleteConfirm, executeBulkDelete, rowOrderRegistry, setBulkDeleteConfirm]);
+
+  const handleSelectAll = React.useCallback(() => {
+    const selection = deriveSessionRowBulkSelectAll(
+      rowOrderRegistry?.getEntries() ?? [],
+      rowOrderRegistry?.getDescendantIds() ?? [],
+    );
+    if (selection) useSessionMultiSelectStore.getState().replaceAll(selection.ids, selection.scopeKey);
+  }, [rowOrderRegistry]);
 
   React.useEffect(() => {
     if (!selectionModeEnabled) return;
@@ -278,19 +310,13 @@ export const useSidebarBulkActions = (args: Args) => {
         return;
       }
       if (modifier && (event.key === 'a' || event.key === 'A')) {
-        const selection = deriveSessionRowBulkSelectAll(
-          rowOrderRegistry?.getEntries() ?? [],
-          rowOrderRegistry?.getDescendantIds() ?? [],
-          useSessionMultiSelectStore.getState().scopeKey,
-        );
-        if (!selection) return;
         event.preventDefault();
-        useSessionMultiSelectStore.getState().replaceAll(selection.ids, selection.scopeKey);
+        handleSelectAll();
       }
     };
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
-  }, [bulkDeleteConfirm, handleBulkDelete, isInlineEditing, rowOrderRegistry, selectionModeEnabled]);
+  }, [bulkDeleteConfirm, handleBulkDelete, handleSelectAll, isInlineEditing, selectionModeEnabled]);
 
   return {
     selectionModeEnabled,
@@ -302,6 +328,8 @@ export const useSidebarBulkActions = (args: Args) => {
     bulkCanRemoveFromFolder,
     handleToggleSelectionMode,
     handleExitSelectionMode,
+    handleSelectAll,
+    sessionTitles,
     handleBulkMoveToFolder,
     handleBulkCreateFolderAndMove,
     handleBulkRemoveFromFolder,

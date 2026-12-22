@@ -3,6 +3,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Icon } from "@/components/icon/Icon";
 import type { Session } from '@/lib/opencode/model';
 import { useI18n } from '@/lib/i18n';
+import type { BulkSessionPlan } from '../folders/bulkSessionPlan';
 
 export type DeleteSessionConfirmState = {
   session: Session;
@@ -95,22 +96,22 @@ export function SessionDeleteConfirmDialog(props: {
 }
 
 export type BulkDeleteSessionsConfirmState = {
-  sessionIds: string[];
-  sessionCount: number;
+  selectedIds: string[];
   archivedBucket: boolean;
-} | null;
+} & BulkSessionPlan | null;
 
 export function BulkSessionDeleteConfirmDialog(props: {
   value: BulkDeleteSessionsConfirmState;
   setValue: (next: BulkDeleteSessionsConfirmState) => void;
+  sessionTitles: (ids: readonly string[]) => string;
   showDeletionDialog: boolean;
   setShowDeletionDialog: (next: boolean) => void;
   onConfirm: () => Promise<void> | void;
 }): React.ReactNode {
   const { t } = useI18n();
-  const { value, setValue, showDeletionDialog, setShowDeletionDialog, onConfirm } = props;
+  const { value, setValue, sessionTitles, showDeletionDialog, setShowDeletionDialog, onConfirm } = props;
   const archived = value?.archivedBucket === true;
-  const n = value?.sessionCount ?? 0;
+  const n = value?.sessionIds.length ?? 0;
   const title = archived
     ? (n === 1
       ? t('sessions.sidebar.dialogs.deleteSession.title')
@@ -131,18 +132,30 @@ export function BulkSessionDeleteConfirmDialog(props: {
       <DialogContent showCloseButton={false} className="max-w-sm gap-5">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          <DialogDescription>
+            {description}
+            {value && value.subtaskCount > 0 ? ` ${t(value.subtaskCount === 1
+              ? 'sessions.sidebar.dialogs.bulk.withOneSubtask'
+              : 'sessions.sidebar.dialogs.bulk.withManySubtasks', { count: value.subtaskCount })}` : null}
+          </DialogDescription>
+          {value && value.runningIds.length > 0 ? (
+            <p className="max-h-32 overflow-y-auto typography-meta text-status-warning">
+              {t('sessions.sidebar.dialogs.bulk.runningSkipped', { titles: sessionTitles(value.runningIds) })}
+            </p>
+          ) : null}
         </DialogHeader>
         <DialogFooter className="w-full sm:items-center sm:justify-between">
-          <button
-            type="button"
-            onClick={() => setShowDeletionDialog(!showDeletionDialog)}
-            className="inline-flex items-center gap-1.5 typography-ui-label text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            aria-pressed={!showDeletionDialog}
-          >
-            {!showDeletionDialog ? <Icon name="checkbox" className="h-4 w-4 text-primary" /> : <Icon name="checkbox-blank" className="h-4 w-4" />}
-            {t('sessions.sidebar.dialogs.neverAsk')}
-          </button>
+          {archived ? <span /> : (
+            <button
+              type="button"
+              onClick={() => setShowDeletionDialog(!showDeletionDialog)}
+              className="inline-flex items-center gap-1.5 typography-ui-label text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              aria-pressed={!showDeletionDialog}
+            >
+              {!showDeletionDialog ? <Icon name="checkbox" className="h-4 w-4 text-primary" /> : <Icon name="checkbox-blank" className="h-4 w-4" />}
+              {t('sessions.sidebar.dialogs.neverAsk')}
+            </button>
+          )}
           <div className="flex items-center gap-2">
             <button
               type="button"

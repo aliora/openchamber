@@ -61,6 +61,7 @@ export function SessionBulkActions({ getFolderScopesForProject, isInlineEditing,
     <BulkSessionDeleteConfirmDialog
       value={bulkDeleteConfirm}
       setValue={setBulkDeleteConfirm}
+      sessionTitles={bulk.sessionTitles}
       showDeletionDialog={showDeletionDialog}
       setShowDeletionDialog={setShowDeletionDialog}
       onConfirm={bulk.confirmBulkDelete}

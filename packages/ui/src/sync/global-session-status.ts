@@ -156,6 +156,17 @@ export const resolveSessionTurnActivity = (
   return status ?? (waitingOnShell ? 'shell' : null);
 };
 
+/** `useSessionTurnActivity`, read once when the user acts. */
+export const getSessionTurnActivity = (sessionId: string): SessionTurnActivity | null => {
+  const { activeSessionIds } = useGlobalSessionStatusStore.getState();
+  const status = activeSessionIds.has(sessionId) ? 'running' : hasActiveSubagent(sessionId, activeSessionIds) ? 'subagent' : null;
+  return resolveSessionTurnActivity(
+    status,
+    useWorkflowActivityStore.getState().runningSessionIds.has(sessionId),
+    useBackgroundShellsStore.getState().sessionIds.has(sessionId),
+  );
+};
+
 export const useSessionTurnActivity = (sessionId: string): SessionTurnActivity | null => {
   const status = useGlobalSessionStatusStore((state): 'running' | 'subagent' | null => {
     if (state.activeSessionIds.has(sessionId)) return 'running';

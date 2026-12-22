@@ -44,4 +44,14 @@ describe('useSessionMultiSelectStore logical ranges', () => {
     expect([...useSessionMultiSelectStore.getState().selectedIds]).toEqual(['session-a']);
     expect(useSessionMultiSelectStore.getState().anchorRowKey).toBe('project:session-a');
   });
+
+  test('keeps the selection across projects and drops the shared scope', () => {
+    const store = useSessionMultiSelectStore.getState();
+    store.toggleSelected('session-a', 'project-a', [], 'project:session-a');
+    expect(useSessionMultiSelectStore.getState().scopeKey).toBe('project-a');
+    store.toggleSelected('session-c', 'project-b', [], 'other:session-c');
+
+    expect([...useSessionMultiSelectStore.getState().selectedIds]).toEqual(['session-a', 'session-c']);
+    expect(useSessionMultiSelectStore.getState().scopeKey).toBeNull();
+  });
 });

@@ -9,8 +9,8 @@ const entries: SessionRowOrderEntry[] = [
 ];
 
 describe('session row order authority', () => {
-  test('deduplicates API IDs while preserving model order and scope', () => {
-    expect(deriveSessionRowBulkSelectAll(entries, [], 'project-a')).toEqual({ ids: ['duplicate', 'other'], scopeKey: 'project-a' });
+  test('selects every shown session once, in model order, across projects', () => {
+    expect(deriveSessionRowBulkSelectAll(entries, [])).toEqual({ ids: ['duplicate', 'other', 'outside'], scopeKey: null });
   });
 
   test('includes hidden descendants from the shared preorder pool', () => {
@@ -18,7 +18,7 @@ describe('session row order authority', () => {
       { id: 'parent', rowKey: 'project:parent', scopeKey: 'project-a', archived: false, descendantRange: [0, 2] },
     ];
 
-    expect(deriveSessionRowBulkSelectAll(parentEntries, ['child', 'grandchild'], 'project-a')).toEqual({
+    expect(deriveSessionRowBulkSelectAll(parentEntries, ['child', 'grandchild'])).toEqual({
       ids: ['parent', 'child', 'grandchild'],
       scopeKey: 'project-a',
     });

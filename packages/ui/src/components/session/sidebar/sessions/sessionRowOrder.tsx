@@ -47,15 +47,13 @@ export const useSessionRowOrderRegistry = (): SessionRowOrderRegistry | null => 
 export const deriveSessionRowBulkSelectAll = (
   entries: readonly SessionRowOrderEntry[],
   descendantIds: readonly string[],
-  currentScopeKey: string | null,
 ): { ids: string[]; scopeKey: string | null } | null => {
   const first = entries[0];
   if (!first) return null;
-  const scopeKey = currentScopeKey ?? first.scopeKey;
+  const scopeKey = entries.every((entry) => entry.scopeKey === first.scopeKey) ? first.scopeKey : null;
   const ids: string[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
-    if (scopeKey && entry.scopeKey !== scopeKey) continue;
     const range = entry.descendantRange;
     const entryIds = range ? [entry.id, ...descendantIds.slice(range[0], range[1])] : [entry.id];
     for (const id of entryIds) {
@@ -64,7 +62,7 @@ export const deriveSessionRowBulkSelectAll = (
       ids.push(id);
     }
   }
-  return ids.length > 0 ? { ids, scopeKey } : null;
+  return { ids, scopeKey };
 };
 
 export const deriveSessionRowSelectionArchived = (

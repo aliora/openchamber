@@ -5,6 +5,7 @@ import type { SessionRowOrderEntry } from '@/components/session/sidebar/sessions
 interface SessionMultiSelectState {
   enabled: boolean;
   selectedIds: Set<string>;
+  /** The project every selected session belongs to; null once the selection spans several. */
   scopeKey: string | null;
   anchorId: string | null;
   anchorRowKey: string | null;
@@ -46,6 +47,10 @@ const expandWithDescendants = (ids: Iterable<string>, descendantsById?: Map<stri
   return out;
 };
 
+const mergeScope = (state: SessionMultiSelectState, scope: string | null): string | null => (
+  state.selectedIds.size === 0 || state.scopeKey === scope ? scope : null
+);
+
 export const useSessionMultiSelectStore = create<SessionMultiSelectStore>()((set, get) => ({
   enabled: false,
   selectedIds: new Set<string>(),
@@ -73,19 +78,9 @@ export const useSessionMultiSelectStore = create<SessionMultiSelectStore>()((set
   toggleSelected: (id, scope, descendants, rowKey) => {
     const state = get();
     const nextIds = new Set(state.selectedIds);
-    let nextScope = state.scopeKey;
+    const nextScope = mergeScope(state, scope);
     let nextAnchor = state.anchorId;
     let nextAnchorRowKey = state.anchorRowKey;
-
-    const scopeChanged = scope !== null && state.scopeKey !== null && scope !== state.scopeKey;
-    if (scopeChanged) {
-      nextIds.clear();
-      nextScope = scope;
-      nextAnchor = null;
-      nextAnchorRowKey = null;
-    } else if (nextScope === null && scope !== null) {
-      nextScope = scope;
-    }
 
     const toToggle = descendants && descendants.length > 0 ? [id, ...descendants] : [id];
     const isCurrentlySelected = nextIds.has(id);
@@ -131,15 +126,14 @@ export const useSessionMultiSelectStore = create<SessionMultiSelectStore>()((set
     });
     const expanded = expandWithDescendants(slice, descendantsById);
 
-    const scopeChanged = scope !== null && state.scopeKey !== null && scope !== state.scopeKey;
-    const baseIds = scopeChanged ? new Set<string>() : new Set(state.selectedIds);
+    const baseIds = new Set(state.selectedIds);
     for (const id of expanded) {
       baseIds.add(id);
     }
 
     set({
       selectedIds: baseIds,
-      scopeKey: scope ?? state.scopeKey,
+      scopeKey: mergeScope(state, scope),
       anchorId: scopedEntries[start]?.id ?? state.anchorId,
       anchorRowKey: effectiveFrom,
     });
