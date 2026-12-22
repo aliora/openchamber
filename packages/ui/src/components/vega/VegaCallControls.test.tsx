@@ -9,7 +9,7 @@ import { VegaCallToggles } from './VegaCallControls';
 
 const render = (micStatus: VegaMicStatus, callActive: boolean, speakerMuted = false) => renderToStaticMarkup(
   <I18nProvider>
-    <VegaCallToggles micStatus={micStatus} callActive={callActive} speakerMuted={speakerMuted} onPressMic={() => undefined} onToggleSpeaker={() => undefined} />
+    <VegaCallToggles micStatus={micStatus} callActive={callActive} speakerMuted={speakerMuted} onPressMic={() => undefined} onToggleSpeaker={() => undefined}>cube</VegaCallToggles>
   </I18nProvider>,
 );
 

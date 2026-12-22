@@ -18,10 +18,9 @@ import { VEGA_DEFAULTS } from '@/lib/vega/vega-settings';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useUIStore } from '@/stores/useUIStore';
 
-import { VegaActivityFeed } from './VegaActivityFeed';
 import { VegaApprovalSheet } from './VegaApprovalSheet';
 import { VegaAvatar } from './VegaAvatar';
-import { VegaCallControls, VegaCallToggles } from './VegaCallControls';
+import { VegaCallEnd, VegaCallToggles } from './VegaCallControls';
 import { VegaConversation } from './VegaConversation';
 import { VegaCubeStatus } from './VegaCubeStatus';
 import type { VegaJobActions } from './VegaJobCards';
@@ -329,45 +328,39 @@ const WebVegaView: React.FC<VegaViewProps> = ({ onClose, onLeave, callRequested,
           </>
         )}
         renderDock={(jumpButton) => (
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pb-[calc(1rem+var(--oc-safe-area-bottom,0px))] pt-2">
-            <VegaActivityFeed rows={activity} />
-            <div className="relative">
+          <div className="relative mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 pb-[calc(0.75rem+var(--oc-safe-area-bottom,0px))] pt-1">
+            <div className="absolute bottom-full end-4">{jumpButton}</div>
+            <VegaCallToggles {...toggles}>
               <VegaCubeStatus state={displayState} activity={activity}>
-                <VegaAvatar state={displayState} subscribeLevel={avatarLevel} className="size-12 shrink-0" />
+                <VegaAvatar state={displayState} subscribeLevel={avatarLevel} className="size-12" />
               </VegaCubeStatus>
-              <div className="absolute end-0 top-1/2 -translate-y-1/2">{jumpButton}</div>
-            </div>
+            </VegaCallToggles>
             {callMode ? (
-              <VegaCallControls {...toggles} onEnd={endCall} />
+              <VegaCallEnd onEnd={endCall} />
             ) : (
-              <>
-                <div className="flex justify-center gap-4">
-                  <VegaCallToggles {...toggles} />
-                </div>
-                <form
-                  className="pointer-events-auto flex items-center gap-3"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    submitDraft();
-                  }}
-                >
-                  {voiceState === 'speaking' ? (
-                    <Button type="button" size="icon" variant="ghost" onClick={session.interrupt} aria-label={t('vega.mic.interrupt')} title={t('vega.mic.interrupt')}>
-                      <Icon name="stop" className="size-4" />
-                    </Button>
-                  ) : null}
-                  <input
-                    value={draft}
-                    onChange={(event) => setDraft(event.target.value)}
-                    placeholder={t('vega.composer.placeholder')}
-                    aria-label={t('vega.composer.placeholder')}
-                    className="oc-raised oc-field h-10 min-w-0 flex-1 rounded-lg bg-surface-elevated px-3 typography-ui-label text-foreground placeholder:text-muted-foreground focus:outline-none"
-                  />
-                  <Button type="submit" size="icon" variant="ghost" disabled={!draft.trim()} aria-label={t('vega.composer.send')}>
-                    <Icon name="send-plane-2" className="size-4" />
+              <form
+                className="pointer-events-auto flex items-center gap-3"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  submitDraft();
+                }}
+              >
+                {voiceState === 'speaking' ? (
+                  <Button type="button" size="icon" variant="ghost" onClick={session.interrupt} aria-label={t('vega.mic.interrupt')} title={t('vega.mic.interrupt')}>
+                    <Icon name="stop" className="size-4" />
                   </Button>
-                </form>
-              </>
+                ) : null}
+                <input
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  placeholder={t('vega.composer.placeholder')}
+                  aria-label={t('vega.composer.placeholder')}
+                  className="oc-raised oc-field h-10 min-w-0 flex-1 rounded-lg bg-surface-elevated px-3 typography-ui-label text-foreground placeholder:text-muted-foreground focus:outline-none"
+                />
+                <Button type="submit" size="icon" variant="ghost" disabled={!draft.trim()} aria-label={t('vega.composer.send')}>
+                  <Icon name="send-plane-2" className="size-4" />
+                </Button>
+              </form>
             )}
           </div>
         )}
@@ -447,8 +440,8 @@ const NativeVegaShell: React.FC<VegaViewProps> = ({ onClose, onLeave, callReques
 /**
  * The Vega tab, one layout at every width: the saved conversation fills the
  * page and runs behind the close button at the top right and, at the bottom,
- * a small cube over the microphone, the speaker and the text field (during a
- * phone call, the call controls). All of it lies on the page's own background,
+ * one row with the microphone, a small cube and the speaker over the text
+ * field (during a phone call, the clock and the end button). All of it lies on the page's own background,
  * with no panel or tint between the parts. `onClose` is the close button
  * (closing mid-call ends the call first); `onLeave` closes the surface before
  * a session opens. `callRequested` (the iOS "Call Vega" shortcut) opens the

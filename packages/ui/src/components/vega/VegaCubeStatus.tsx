@@ -3,30 +3,36 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
-import { type I18nKey, useI18n } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n';
+import type { VegaActivity } from '@/lib/vega/vega-client';
 
 import type { VegaActivityRow } from './useVegaSession';
-import { ACTIVITY_VISIBLE_MS, type VegaDisplayState } from './vega-display';
-import { deriveActivityStatus, type VegaActivityStatus } from './vega-timeline';
+import { ACTIVITY_VISIBLE_MS, liveStep, VEGA_STATE_LABEL_KEY, type VegaDisplayState } from './vega-display';
 
-const STATUS_ICON = {
+const STATE_ICON = {
   listening: 'voiceprint',
   thinking: 'brain',
-  writing: 'quill-pen',
-  command: 'command',
   speaking: 'volume-up',
-} as const satisfies Record<VegaActivityStatus, IconName>;
+} as const satisfies Partial<Record<VegaDisplayState, IconName>>;
 
-const STATUS_LABEL_KEY = {
-  listening: 'vega.state.listening',
-  thinking: 'vega.state.thinking',
-  writing: 'vega.activity.writing',
-  command: 'vega.activity.command',
-  speaking: 'vega.state.speaking',
-} as const satisfies Record<VegaActivityStatus, I18nKey>;
+/** The states worth a line under the cube; the header already names the others. */
+const shownState = (state: VegaDisplayState): keyof typeof STATE_ICON | null => (
+  state === 'listening' || state === 'thinking' || state === 'speaking' ? state : null
+);
 
-/** The status for now, recomputed when the latest activity row runs out. */
-const useActivityStatus = (state: VegaDisplayState, activity: VegaActivityRow[]): VegaActivityStatus | null => {
+const STEP_ICON = {
+  read: 'file-text',
+  write: 'file-edit',
+  command: 'terminal',
+  search: 'search',
+  web: 'global',
+  agent: 'robot',
+  other: 'tools',
+  approval: 'shield-check',
+} as const satisfies Record<VegaActivity['kind'], IconName>;
+
+/** The newest job step, until it has been on screen long enough. */
+const useLiveStep = (activity: VegaActivityRow[]): VegaActivityRow | null => {
   const [now, setNow] = React.useState(() => Date.now());
   const latestAt = activity.at(-1)?.receivedAt;
 
@@ -38,41 +44,40 @@ const useActivityStatus = (state: VegaDisplayState, activity: VegaActivityRow[])
     return () => clearTimeout(timer);
   }, [latestAt]);
 
-  return deriveActivityStatus(state, activity, Math.max(now, Date.now()));
+  return liveStep(activity, Math.max(now, Date.now()));
 };
 
-const Fade: React.FC<{ id: string; reduceMotion: boolean; children: React.ReactNode }> = ({ id, reduceMotion, children }) => (
-  <AnimatePresence mode="wait" initial={false}>
-    <motion.span
-      key={id}
-      className="flex items-center justify-center"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: reduceMotion ? 0 : 0.18 }}
-    >
-      {children}
-    </motion.span>
-  </AnimatePresence>
-);
-
-/** The cube with what Vega is doing: an icon above it and a short label below, both from live events. */
+/**
+ * The cube and one line under it: the newest job step for a few seconds, otherwise what Vega is doing. The line
+ * keeps its height while empty, so the dock never grows. Only the state is announced to screen readers; a job can
+ * take a step every second.
+ */
 export const VegaCubeStatus: React.FC<{ state: VegaDisplayState; activity: VegaActivityRow[]; children: React.ReactNode }> = ({ state, activity, children }) => {
   const { t } = useI18n();
   const reduceMotion = useReducedMotion() ?? false;
-  const status = useActivityStatus(state, activity);
-  const label = status ? t(STATUS_LABEL_KEY[status]) : '';
+  const latestStep = useLiveStep(activity);
+  const step = state === 'offline' ? null : latestStep;
+  const shown = shownState(state);
+  const stateLabel = shown ? t(VEGA_STATE_LABEL_KEY[shown]) : undefined;
+  const icon = step ? STEP_ICON[step.kind] : shown && STATE_ICON[shown];
 
   return (
-    <div className="flex shrink-0 flex-col items-center gap-1" role="status" aria-label={label || undefined}>
-      <div className="h-4 text-muted-foreground" aria-hidden>
-        <Fade id={status ?? 'none'} reduceMotion={reduceMotion}>
-          {status ? <Icon name={STATUS_ICON[status]} className="size-4" /> : null}
-        </Fade>
-      </div>
-      {children}
-      <div className="h-4 typography-micro text-muted-foreground" aria-hidden>
-        <Fade id={status ?? 'none'} reduceMotion={reduceMotion}>{label}</Fade>
+    <div className="flex min-w-0 flex-col items-center gap-0.5">
+      <div role="status" aria-label={stateLabel}>{children}</div>
+      <div className="h-4 max-w-full typography-micro text-muted-foreground" aria-hidden={!step}>
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span
+            key={step?.id ?? state}
+            className="flex h-4 items-center justify-center gap-1"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reduceMotion ? 0 : 0.18 }}
+          >
+            {icon ? <Icon name={icon} className="size-3.5 shrink-0" /> : null}
+            <span className="truncate">{step?.label ?? stateLabel}</span>
+          </motion.span>
+        </AnimatePresence>
       </div>
     </div>
   );

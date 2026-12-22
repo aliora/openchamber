@@ -2,13 +2,14 @@ import AVKit
 import SwiftUI
 
 /// The full-screen Vega call, laid out like the web Vega page: the close button at the top right, the
-/// conversation, and at the bottom the last activity rows, a small cube and the call controls. The conversation
+/// conversation, and at the bottom one row with the microphone, a small cube and the speaker. The conversation
 /// fills the whole screen and fades out before it reaches either end; the approval card slides up over everything.
 struct VegaScreen: View {
     @ObservedObject var model: VegaCallModel
     @StateObject private var follower = VegaScrollFollower()
     @State private var confirmRevoke = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let stepVisibleFor: TimeInterval = 4
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -75,39 +76,61 @@ struct VegaScreen: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
             }
-            VegaActivityRows(activities: model.activities)
-                .allowsHitTesting(false)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            cube
-                .frame(maxWidth: .infinity)
-                .overlay(alignment: .trailing) { VegaJumpButton(follower: follower) }
-                .padding(.top, 8)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             controls
+        }
+        .overlay(alignment: .topTrailing) {
+            VegaJumpButton(follower: follower)
+                .offset(y: -VegaJumpButton.size)
         }
     }
 
-    private var cube: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
-            let status = activityStatus(now: timeline.date)
-            VStack(spacing: 4) {
-                VegaStatusFade(value: status) {
-                    Image(systemName: status?.symbol ?? "circle")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                        .opacity(status == nil ? 0 : 1)
-                }
-                .frame(height: 18)
-                .accessibilityHidden(true)
+    /// The buttons line up with the cube, so the line under the cube hangs below all three.
+    private var controls: some View {
+        HStack(alignment: .top, spacing: 8) {
+            VegaCallButton(
+                systemImage: model.micOn ? "mic.fill" : "mic.slash.fill",
+                title: model.micOn ? "Sessiz" : "Sessizde",
+                tint: model.micOn ? nil : .red,
+                action: model.toggleMic
+            )
+            .disabled(model.micDenied)
+            VStack(spacing: 2) {
                 VegaAvatarView(state: model.avatarState, level: model.avatarLevel)
-                    .frame(width: 60, height: 60)
+                    .frame(width: VegaCallButton.diameter, height: VegaCallButton.diameter)
                     .contentShape(Rectangle())
                     .onTapGesture { model.interrupt() }
-                VegaStatusFade(value: status?.label ?? statusText) {
-                    Text(status?.label ?? statusText)
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
+                statusLine
+            }
+            .frame(maxWidth: .infinity)
+            VegaCallButton(
+                systemImage: model.speakerMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                title: "Hoparlör",
+                active: model.speakerMuted,
+                action: model.toggleSpeaker
+            )
+        }
+        // The call chrome keeps its layout at the largest text sizes; the transcript scales in full.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .frame(maxWidth: 420)
+        .padding(.horizontal, 28)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+    }
+
+    /// The newest job step for a few seconds, otherwise what Vega is doing. One line, so steps never make the bar grow.
+    private var statusLine: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
+            let step = liveStep(now: timeline.date)
+            let text = step?.label ?? statusText
+            VegaStatusFade(value: text) {
+                HStack(spacing: 4) {
+                    if let symbol = step?.symbol ?? statusSymbol {
+                        Image(systemName: symbol).accessibilityHidden(true)
+                    }
+                    Text(text).lineLimit(1)
                 }
+                .font(.caption)
+                .foregroundColor(.secondary)
             }
         }
     }
@@ -169,65 +192,54 @@ struct VegaScreen: View {
         }
     }
 
-    /// What the cube says Vega is doing, from the voice state and the latest job activity; the web cube follows the same order.
-    private func activityStatus(now: Date) -> VegaActivityStatus? {
+    private var statusSymbol: String? {
         guard model.connection == .open else { return nil }
-        if model.avatarState == .speaking { return .speaking }
-        if let latest = model.activities.last, now.timeIntervalSince(latest.receivedAt) < VegaActivityRows.visibleFor {
-            if latest.kind == "write" { return .writing }
-            if latest.kind == "command" { return .command }
-        }
         switch model.avatarState {
-        case .listening: return model.micOn ? .listening : nil
-        case .thinking: return .thinking
-        default: return nil
+        case .asleep: return nil
+        case .listening: return model.micOn ? "waveform" : nil
+        case .thinking: return "brain"
+        case .speaking: return "speaker.wave.2"
         }
     }
 
-    private var controls: some View {
-        HStack(spacing: 32) {
-            VegaCallButton(
-                systemImage: model.micOn ? "mic.fill" : "mic.slash.fill",
-                title: model.micOn ? "Sessiz" : "Sessizde",
-                tint: model.micOn ? nil : .red,
-                action: model.toggleMic
-            )
-            .disabled(model.micDenied)
-            VegaCallButton(
-                systemImage: model.speakerMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                title: "Hoparlör",
-                active: model.speakerMuted,
-                action: model.toggleSpeaker
-            )
-        }
-        // The call chrome keeps its layout at the largest text sizes; the transcript scales in full.
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
+    private func liveStep(now: Date) -> VegaActivity? {
+        guard model.connection == .open, let latest = model.activities.last,
+              now.timeIntervalSince(latest.receivedAt) < Self.stepVisibleFor else { return nil }
+        return latest
     }
 }
 
+private extension VegaActivity {
+    var symbol: String {
+        switch kind {
+        case "read": return "doc.text"
+        case "write": return "square.and.pencil"
+        case "command": return "terminal"
+        case "search": return "magnifyingglass"
+        case "web": return "globe"
+        case "agent": return "person.2"
+        case "approval": return "checkmark.shield"
+        default: return "circle.dashed"
+        }
+    }
+}
+
+/// A round button that shows its state by icon and colour; the title is for VoiceOver only.
 private struct VegaCallButton: View {
     let systemImage: String
     let title: LocalizedStringKey
     var active = false
     var tint: Color?
     let action: () -> Void
-    @ScaledMetric(relativeTo: .body) private var diameter: CGFloat = 56
+    static let diameter: CGFloat = 48
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: systemImage)
-                    .font(.title3)
-                    .foregroundColor(tint != nil ? .white : (active ? Color(.systemBackground) : .primary))
-                    .frame(width: diameter, height: diameter)
-                    .background(Circle().fill(tint ?? (active ? Color.primary : Color(.secondarySystemFill))))
-                Text(title)
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-            }
+            Image(systemName: systemImage)
+                .font(.title3)
+                .foregroundColor(tint != nil ? .white : (active ? Color(.systemBackground) : .primary))
+                .frame(width: Self.diameter, height: Self.diameter)
+                .background(Circle().fill(tint ?? (active ? Color.primary : Color(.secondarySystemFill))))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(title))
@@ -263,52 +275,6 @@ struct VegaAutoApproveBadge: View {
     }
 }
 
-/// The last four things the jobs did, each fading out about four seconds after it came in. Never spoken.
-private struct VegaActivityRows: View {
-    let activities: [VegaActivity]
-    static let visibleFor: TimeInterval = 4
-    private static let fadeFor: TimeInterval = 1.5
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { timeline in
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(activities) { activity in
-                    let opacity = opacity(for: activity, now: timeline.date)
-                    if opacity > 0 {
-                        Label(activity.label, systemImage: symbol(for: activity.kind))
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                            .opacity(opacity)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 24)
-            .animation(.easeOut(duration: 0.25), value: activities)
-        }
-    }
-
-    private func opacity(for activity: VegaActivity, now: Date) -> Double {
-        let age = now.timeIntervalSince(activity.receivedAt)
-        if age < Self.visibleFor { return 1 }
-        return max(0, 1 - (age - Self.visibleFor) / Self.fadeFor)
-    }
-
-    private func symbol(for kind: String) -> String {
-        switch kind {
-        case "read": return "doc.text"
-        case "write": return "square.and.pencil"
-        case "command": return "terminal"
-        case "search": return "magnifyingglass"
-        case "web": return "globe"
-        case "agent": return "person.2"
-        case "approval": return "checkmark.shield"
-        default: return "circle.dashed"
-        }
-    }
-}
-
 /// A question a job asks; answered by voice or here.
 private struct VegaQuestionCard: View {
     let item: VegaPendingItem
@@ -332,30 +298,6 @@ private struct VegaQuestionCard: View {
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(.secondarySystemBackground)))
-    }
-}
-
-private enum VegaActivityStatus: Equatable {
-    case listening, thinking, writing, command, speaking
-
-    var symbol: String {
-        switch self {
-        case .listening: return "waveform"
-        case .thinking: return "brain"
-        case .writing: return "pencil"
-        case .command: return "command"
-        case .speaking: return "speaker.wave.2"
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .listening: return String(localized: "Dinliyor")
-        case .thinking: return String(localized: "Düşünüyor")
-        case .writing: return String(localized: "Yazıyor")
-        case .command: return String(localized: "Komut çalıştırıyor")
-        case .speaking: return String(localized: "Konuşuyor")
-        }
     }
 }
 
@@ -530,24 +472,29 @@ private struct VegaScrollProbe: UIViewRepresentable {
     }
 }
 
+/// Floats over the end of the conversation, just above the bottom bar.
 private struct VegaJumpButton: View {
+    static let size: CGFloat = 44
     @ObservedObject var follower: VegaScrollFollower
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Button(action: follower.jumpToEnd) {
-            Image(systemName: "arrow.down")
-                .font(.body.weight(.semibold))
-                .foregroundColor(.primary)
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(Color(.secondarySystemFill)))
+        ZStack {
+            // Left out rather than made transparent, so VoiceOver never lands on an arrow nobody can see.
+            if !follower.following {
+                Button(action: follower.jumpToEnd) {
+                    Image(systemName: "arrow.down")
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(.primary)
+                        .frame(width: Self.size, height: Self.size)
+                        .background(Circle().fill(Color(.systemGray5)))
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 16)
+                .accessibilityLabel(Text("En son mesaja in"))
+                .transition(.opacity)
+            }
         }
-        .buttonStyle(.plain)
-        .padding(.trailing, 16)
-        .opacity(follower.following ? 0 : 1)
-        .allowsHitTesting(!follower.following)
-        .accessibilityHidden(follower.following)
-        .accessibilityLabel(Text("En son mesaja in"))
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: follower.following)
     }
 }

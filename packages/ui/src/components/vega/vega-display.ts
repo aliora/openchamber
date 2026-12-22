@@ -36,7 +36,8 @@ export const VEGA_JOB_STATUS_TEXT_CLASS = {
 
 export const ACTIVITY_VISIBLE_MS = 4000;
 
-/** The activity rows still on screen at `now`, oldest first. */
-export const visibleActivity = (rows: VegaActivityRow[], now: number): VegaActivityRow[] => (
-  rows.filter((row) => now - row.receivedAt < ACTIVITY_VISIBLE_MS)
-);
+/** The newest job step, or null once it has been on screen long enough. */
+export const liveStep = (rows: VegaActivityRow[], now: number): VegaActivityRow | null => {
+  const latest = rows.at(-1);
+  return latest && now - latest.receivedAt < ACTIVITY_VISIBLE_MS ? latest : null;
+};

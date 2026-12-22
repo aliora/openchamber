@@ -1,7 +1,6 @@
 import type { VegaJob, VegaPendingItem } from '@/lib/vega/vega-client';
 
-import type { VegaActivityRow, VegaTranscriptEntry } from './useVegaSession';
-import { ACTIVITY_VISIBLE_MS, type VegaDisplayState } from './vega-display';
+import type { VegaTranscriptEntry } from './useVegaSession';
 
 type VegaTimelineItem =
   | { kind: 'line'; key: string; entry: VegaTranscriptEntry }
@@ -39,25 +38,6 @@ export const buildTimeline = (transcript: VegaTranscriptEntry[], jobs: VegaJob[]
 export const waitingQuestions = (jobs: VegaJob[], pending: VegaPendingItem | null): VegaPendingItem[] => {
   const items = jobs.flatMap((job) => (job.pending ? [job.pending] : []));
   return pending && !items.some((item) => item.id === pending.id) ? [...items, pending] : items;
-};
-
-export type VegaActivityStatus = 'listening' | 'thinking' | 'writing' | 'command' | 'speaking';
-
-/**
- * What the cube says Vega is doing. Speaking wins, then a job's latest edit or shell call while its
- * activity row is still on screen, then the voice state. Offline shows nothing; so do asleep and
- * connecting without a job at work, since the header already says so.
- */
-export const deriveActivityStatus = (state: VegaDisplayState, activity: VegaActivityRow[], now: number): VegaActivityStatus | null => {
-  if (state === 'offline') return null;
-  if (state === 'speaking') return 'speaking';
-  const latest = activity.at(-1);
-  if (latest && now - latest.receivedAt < ACTIVITY_VISIBLE_MS) {
-    if (latest.kind === 'write') return 'writing';
-    if (latest.kind === 'command') return 'command';
-  }
-  if (state === 'thinking' || state === 'listening') return state;
-  return null;
 };
 
 /** Characters a second for a written answer: about the pace of reading aloud. */

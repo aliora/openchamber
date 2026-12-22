@@ -2,17 +2,14 @@ import { describe, expect, test } from 'bun:test';
 
 import type { VegaJob, VegaPendingItem } from '@/lib/vega/vega-client';
 
-import type { VegaActivityRow, VegaTranscriptEntry } from './useVegaSession';
-import { buildTimeline, deriveActivityStatus, followsAfterScroll, glideStep, nextRevealLength, waitingQuestions } from './vega-timeline';
+import type { VegaTranscriptEntry } from './useVegaSession';
+import { buildTimeline, followsAfterScroll, glideStep, nextRevealLength, waitingQuestions } from './vega-timeline';
 
 const line = (id: string, at?: number): VegaTranscriptEntry => ({
   id, role: 'vega', text: id, final: true, spoken: false, flags: [], at, streamed: false,
 });
 const job = (id: string, startedAt: number): VegaJob => ({
   id, hostId: 'pi5', hostLabel: 'Pi5', sessionId: `s-${id}`, title: id, status: 'running', startedAt,
-});
-const activity = (kind: VegaActivityRow['kind'], receivedAt: number): VegaActivityRow => ({
-  type: 'activity', id: `a-${receivedAt}`, jobId: 'j1', hostLabel: 'Pi5', kind, label: 'x', at: receivedAt, receivedAt,
 });
 
 const keys = (transcript: VegaTranscriptEntry[], jobs: VegaJob[]) => buildTimeline(transcript, jobs).map((item) => item.key);
@@ -30,28 +27,6 @@ describe('buildTimeline', () => {
 
   test('shows jobs alone when there is no conversation yet', () => {
     expect(keys([], [job('j2', 2), job('j1', 1)])).toEqual(['job:j1', 'job:j2']);
-  });
-});
-
-describe('deriveActivityStatus', () => {
-  test('says speaking whenever Vega speaks, even during a job edit', () => {
-    expect(deriveActivityStatus('speaking', [activity('write', 1000)], 1000)).toBe('speaking');
-  });
-
-  test('says writing for a file edit and command for a shell call while the row is on screen', () => {
-    expect(deriveActivityStatus('listening', [activity('write', 1000)], 2000)).toBe('writing');
-    expect(deriveActivityStatus('thinking', [activity('command', 1000)], 2000)).toBe('command');
-  });
-
-  test('falls back to the voice state once the activity row has faded or is another kind', () => {
-    expect(deriveActivityStatus('thinking', [activity('write', 1000)], 6000)).toBe('thinking');
-    expect(deriveActivityStatus('listening', [activity('read', 1000)], 1500)).toBe('listening');
-  });
-
-  test('shows nothing while offline, or asleep and connecting with no job at work', () => {
-    expect(deriveActivityStatus('asleep', [], 0)).toBeNull();
-    expect(deriveActivityStatus('connecting', [], 0)).toBeNull();
-    expect(deriveActivityStatus('offline', [activity('write', 0)], 0)).toBeNull();
   });
 });
 
