@@ -60,6 +60,7 @@ final class VegaCallModel: ObservableObject {
     private let mediaBase: URL?
     /// Renewed with the endpoint on a reconnect, so a picture opened after sleep does not carry an expired token.
     var urlToken: String?
+    let pageTemplates: VegaPageTemplates?
     private let onShow: (VegaShowRequest) -> Void
     private let onEnd: () -> Void
 
@@ -82,6 +83,7 @@ final class VegaCallModel: ObservableObject {
         hostLabel: String,
         mediaBase: URL?,
         urlToken: String?,
+        pageTemplates: VegaPageTemplates?,
         onShow: @escaping (VegaShowRequest) -> Void,
         onEnd: @escaping () -> Void
     ) {
@@ -91,6 +93,7 @@ final class VegaCallModel: ObservableObject {
         self.hostLabel = hostLabel
         self.mediaBase = mediaBase
         self.urlToken = urlToken
+        self.pageTemplates = pageTemplates
         self.onShow = onShow
         self.onEnd = onEnd
     }

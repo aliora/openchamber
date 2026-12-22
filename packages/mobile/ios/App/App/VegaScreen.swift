@@ -509,16 +509,20 @@ private struct VegaTranscriptList: View {
 
     var body: some View {
         let items = VegaTimelineItem.build(lines: model.transcript, jobs: model.jobs)
-        let lastVegaID = model.transcript.last(where: { !$0.isUser })?.id
+        let lastVegaID = model.transcript.last(where: { !$0.isUser && $0.page == nil })?.id
         ScrollView {
             LazyVStack(spacing: 8) {
                 ForEach(items) { item in
                     switch item {
                     case .line(let line):
-                        VegaTranscriptRow(
-                            line: line,
-                            speaking: line.id == lastVegaID && model.avatarState == .speaking
-                        )
+                        if let html = line.page?.html, let templates = model.pageTemplates {
+                            VegaPageRow(id: line.id, title: line.text, html: html, templates: templates)
+                        } else {
+                            VegaTranscriptRow(
+                                line: line,
+                                speaking: line.id == lastVegaID && model.avatarState == .speaking
+                            )
+                        }
                     case .job(let job):
                         VegaJobRow(job: job, onOpen: { model.open(job) }, onShow: { model.show(job) })
                     }

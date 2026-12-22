@@ -1,6 +1,7 @@
 import { useReducedMotion } from 'motion/react';
 import React from 'react';
 
+import { onFrameScroll } from '@/components/chat/lib/scroll/timelineScrollIntent';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
 import type { VegaJob, VegaPendingItem } from '@/lib/vega/vega-client';
@@ -8,6 +9,7 @@ import { cn } from '@/lib/utils';
 
 import type { VegaTranscriptEntry } from './useVegaSession';
 import { VegaJobCard, VegaPendingCard, type VegaJobActions } from './VegaJobCards';
+import { VegaPage } from './VegaPage';
 import { buildTimeline, followsAfterScroll, glideStep, nextRevealLength, waitingQuestions } from './vega-timeline';
 
 const FLAG_KEYS = {
@@ -220,6 +222,15 @@ const useFollowBottom = (reduceMotion: boolean) => {
     };
   }, [forgetLostHeight, glide]);
 
+  // A wheel or a finger on a page never reaches the list itself.
+  React.useEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    return onFrameScroll(node, (direction) => {
+      if (direction === 'up' && node.scrollTop > 0) setFollows(false);
+    });
+  }, [setFollows]);
+
   const setTouching = (touching: boolean) => {
     touchingRef.current = touching;
     if (!touching) glide();
@@ -305,7 +316,7 @@ export const VegaConversation: React.FC<VegaConversationProps> = ({ transcript, 
   const follow = useFollowBottom(reduceMotion);
   const timeline = React.useMemo(() => buildTimeline(transcript, jobs), [transcript, jobs]);
   const questions = waitingQuestions(jobs, pending);
-  const lastVegaId = [...transcript].reverse().find((entry) => entry.role === 'vega')?.id;
+  const lastVegaId = [...transcript].reverse().find((entry) => entry.role === 'vega' && !entry.page)?.id;
 
   return (
     <div ref={bars.rootRef} className="relative min-h-0 flex-1">
@@ -327,6 +338,7 @@ export const VegaConversation: React.FC<VegaConversationProps> = ({ transcript, 
                 {timeline.map((item) => {
                   if (item.kind === 'job') return <VegaJobCard key={item.key} job={item.job} actions={actions} />;
                   const { entry } = item;
+                  if (entry.page) return <VegaPage key={item.key} id={entry.id} title={entry.text} html={entry.page.html} />;
                   if (entry.role === 'user') return <UserBubble key={item.key} entry={entry} />;
                   if (entry.role === 'vega') return <VegaBubble key={item.key} entry={entry} speaking={speaking && entry.id === lastVegaId} />;
                   return <NarratorLine key={item.key} entry={entry} />;

@@ -15,6 +15,7 @@ import type { RelayTunnelWebSocket } from '@/lib/relay/tunnel-client';
 import { getRuntimeBearerTokenSync, getRuntimeExtraHeadersSync, getRuntimeUrlAuthTokenSync, refreshRuntimeUrlAuthToken } from '@/lib/runtime-auth';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { readVegaClientId } from '@/lib/vega/vega-client';
+import type { VegaPageTemplates } from '@/lib/vega/vega-page-templates';
 
 const VEGA_WS_PATH = '/api/vega/ws';
 const SOCKET_OPEN = 1;
@@ -36,6 +37,7 @@ interface VegaNativePlugin {
     hostLabel: string;
     mediaBase: string;
     urlToken: string;
+    pageTemplates: VegaPageTemplates;
   }): Promise<void>;
   close(): Promise<void>;
   setEndpoint(options: NativeEndpoint & { urlToken: string }): Promise<void>;
@@ -132,10 +134,12 @@ const createBridge = () => {
  */
 export const openNativeVegaScreen = async ({
   hostLabel,
+  pageTemplates,
   onClosed,
   onShow,
 }: {
   hostLabel: string;
+  pageTemplates: VegaPageTemplates;
   onClosed: () => void;
   onShow: (request: ShowRequest) => void;
 }): Promise<void> => {
@@ -184,6 +188,7 @@ export const openNativeVegaScreen = async ({
       hostLabel,
       mediaBase: getRuntimeUrlResolver().api('/'),
       urlToken: getRuntimeUrlAuthTokenSync(),
+      pageTemplates,
     });
   } catch (error) {
     cleanup();

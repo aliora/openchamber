@@ -9,6 +9,16 @@ describe('parseVegaServerMessage', () => {
     expect(parseVegaServerMessage(JSON.stringify({ type: 'history', lines: [{ id: 'x', role: 'robot', text: 'x' }] }))).toBeNull();
   });
 
+  test('keeps a line whose source or page it does not understand', () => {
+    const line = { id: 'v1', role: 'vega', text: 'Tablo', flags: [] };
+    const page = { html: '<table></table>' };
+    const sent = [{ ...line, source: 'brain' }, { ...line, page: { file: 'x' } }, { ...line, page }];
+    const parsed = parseVegaServerMessage(JSON.stringify({ type: 'history', lines: sent }));
+    expect(parsed).toEqual({ type: 'history', lines: [line, line, { ...line, page }] });
+    expect(parseVegaServerMessage(JSON.stringify({ type: 'transcript', final: true, ...sent[0] }))).toEqual({ type: 'transcript', final: true, ...line });
+    expect(parseVegaServerMessage(JSON.stringify({ type: 'transcript', final: true, ...sent[2] }))).toEqual({ type: 'transcript', final: true, ...line, page });
+  });
+
   test('parses every server message of the protocol', () => {
     const messages = [
       { type: 'state', state: 'thinking', voiceAvailable: true },

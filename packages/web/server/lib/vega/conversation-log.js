@@ -11,6 +11,7 @@ const MAX_AGE_DAYS = 14;
 const MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 const PRUNE_EVERY_WRITES = 500;
 const LOG_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
+const PAGE_FILE = /^[0-9a-f-]{36}\.html$/;
 const HISTORY_LINES = 200;
 // A day file read for history is cut to its tail: history needs the newest lines, not a 50 MB parse per client.
 const HISTORY_TAIL_BYTES = 2 * 1024 * 1024;
@@ -53,9 +54,11 @@ const localDate = (ms) => {
 /**
  * Vega's conversation log: one JSON line per event in `<dir>/YYYY-MM-DD.jsonl`, readable only by the owner.
  * Files older than two weeks, and the oldest ones while all of them pass 50 MB, are deleted. Secrets after
- * `token=`, `password=`, `Authorization:` and the like are masked before a line is written.
+ * `token=`, `password=`, `Authorization:` and the like are masked before a line is written. The pages Vega drew are
+ * files of their own under `<dir>/pages`, so that a few of them do not push the lines out of the history tail.
  */
 export function createConversationLog({ dir, now = Date.now, logger = console, maxAgeDays = MAX_AGE_DAYS, maxTotalBytes = MAX_TOTAL_BYTES }) {
+  const pagesDir = path.join(dir, 'pages');
   let conversationId = null;
   let currentDate = null;
   let writesSincePrune = 0;
@@ -74,7 +77,31 @@ export function createConversationLog({ dir, now = Date.now, logger = console, m
       .sort((a, b) => a.date.localeCompare(b.date));
   };
 
+  const pageFiles = () => {
+    let names;
+    try {
+      names = fs.readdirSync(pagesDir);
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }
+    return names.filter((name) => PAGE_FILE.test(name)).map((name) => {
+      const file = path.join(pagesDir, name);
+      const { size, mtimeMs } = fs.statSync(file);
+      return { file, size, mtimeMs };
+    });
+  };
+
+  const prunePages = () => {
+    let total = 0;
+    for (const page of pageFiles().sort((a, b) => b.mtimeMs - a.mtimeMs)) {
+      total += page.size;
+      if (total > maxTotalBytes || page.mtimeMs < now() - maxAgeDays * DAY_MS) fs.rmSync(page.file, { force: true });
+    }
+  };
+
   const prune = (today) => {
+    prunePages();
     const cutoff = localDate(now() - maxAgeDays * DAY_MS);
     const files = logFiles();
     const kept = [];
@@ -137,8 +164,30 @@ export function createConversationLog({ dir, now = Date.now, logger = console, m
       }
       return { lines: lines.reverse(), summary };
     },
-    /** Deletes every day file: the shown history, the summary and the G8 events with them. */
+    /** Keeps a page Vega drew and returns the id its line names; null when it could not be written. */
+    writePage(html) {
+      try {
+        const id = crypto.randomUUID();
+        fs.mkdirSync(pagesDir, { recursive: true, mode: 0o700 });
+        fs.writeFileSync(path.join(pagesDir, `${id}.html`), html, { mode: 0o600 });
+        return id;
+      } catch (error) {
+        logger.warn('[vega] page write failed:', error.message);
+        return null;
+      }
+    },
+    readPage(id) {
+      if (!PAGE_FILE.test(`${id}.html`)) return null;
+      try {
+        return fs.readFileSync(path.join(pagesDir, `${id}.html`), 'utf8');
+      } catch (error) {
+        if (error.code !== 'ENOENT') logger.warn('[vega] page read failed:', error.message);
+        return null;
+      }
+    },
+    /** Deletes every day file and page: the shown history, the summary and the G8 events with them. */
     clear() {
+      for (const page of pageFiles()) fs.rmSync(page.file, { force: true });
       for (const file of logFiles()) fs.rmSync(path.join(dir, file.name), { force: true });
       currentDate = null;
     },

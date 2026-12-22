@@ -34,6 +34,14 @@ describe('vegaSessionReducer', () => {
     ]);
   });
 
+  test('keeps the page of a line, live and from the history', () => {
+    const page = { html: '<table></table>' };
+    const live = server(INITIAL_VEGA_SESSION, { type: 'transcript', role: 'vega', text: 'Tablo', final: true, id: 'p1', page });
+    expect(live.transcript[0].page).toEqual(page);
+    const reloaded = server(INITIAL_VEGA_SESSION, { type: 'history', lines: [{ id: 'p1', role: 'vega', text: 'Tablo', page }] });
+    expect(reloaded.transcript[0].page).toEqual(page);
+  });
+
   test('removes a spoken line the server withdraws, and one whose end was lost with the connection', () => {
     const live = server(INITIAL_VEGA_SESSION, { type: 'transcript', role: 'user', text: 'hım', final: false, id: 't1' });
     const withdrawal: VegaServerMessage = { type: 'transcript', role: 'user', text: '', final: true, id: 't1' };

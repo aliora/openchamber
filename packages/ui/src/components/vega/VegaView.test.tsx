@@ -10,6 +10,12 @@ mock.module('@/lib/nativeVegaScreen', () => ({
   openNativeVegaScreen: async () => undefined,
 }));
 
+const themeSystem = await import('@/contexts/useThemeSystem');
+mock.module('@/contexts/useThemeSystem', () => ({
+  ...themeSystem,
+  useThemeSystem: () => ({ availableThemes: [], lightThemeId: '', darkThemeId: '' }),
+}));
+
 mock.module('./useVegaSession', () => {
   const useVegaSession = () => {
     sessionCalls += 1;

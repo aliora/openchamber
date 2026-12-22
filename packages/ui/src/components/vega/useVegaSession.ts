@@ -29,6 +29,8 @@ export type VegaTranscriptEntry = {
   source?: VegaTranscriptSource;
   /** `ungrounded`: answered a system question without a tool; `drift`: read a given line differently. */
   flags: string[];
+  /** A page Vega drew; `text` is then its title. */
+  page?: { html: string };
   /** When the server first sent the line, on its clock; absent from older servers. */
   at?: number;
   /** Arrived live on this client, so it is revealed as Vega says it; saved history shows at once. */
@@ -120,6 +122,7 @@ const applyTranscript = (
     spoken: message.role === 'user' && typedIndex < 0,
     source: message.source,
     flags: message.flags ?? [],
+    page: message.page,
     at: message.at,
     streamed: true,
   };
@@ -144,6 +147,7 @@ const applyHistory = (
     spoken: line.spoken ?? false,
     source: line.source,
     flags: line.flags ?? [],
+    page: line.page,
     at: line.at,
     streamed: false,
   }));

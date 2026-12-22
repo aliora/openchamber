@@ -17,6 +17,7 @@ const PATH = new RegExp(
 );
 const HASH = new RegExp(`${EDGE}(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}${END}`, 'gu');
 const INLINE_CODE = /`([^`\n]*)`/gu;
+const HTML_TAG = /<\/?[a-z][^<>]*>/giu;
 const HEADING = /^\s*#{1,6}\s+(.*)$/u;
 const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])\s+/u;
 const QUOTE_MARKER = /^\s*>\s?/u;
@@ -76,11 +77,12 @@ const plainLine = (line, removed) => {
 
 /**
  * A safety net for the brain's spoken part: what cannot be said aloud (code, tables, links, paths, hashes)
- * becomes "ekranda", markdown and emoji are dropped. `removed` names what the brain leaked.
+ * becomes "ekranda"; markdown, HTML tags and emoji are dropped. `removed` names what the brain leaked.
  */
 export function sanitizeSpeech(text) {
   const removed = new Set();
   let spoken = replaceAll(String(text ?? ''), CODE_BLOCK, ` ${ON_SCREEN} `, 'code', removed);
+  spoken = replaceAll(spoken, HTML_TAG, ' ', 'html', removed);
   spoken = dropTables(spoken, removed);
   spoken = replaceAll(spoken, URL, ON_SCREEN, 'url', removed);
   spoken = spoken.replace(INLINE_CODE, (_, content) => inlineCode(content, removed));

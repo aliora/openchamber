@@ -112,6 +112,17 @@ struct VegaStateMessage: Decodable {
     let autoApproveExpiresInMs: Double?
 }
 
+/// A page Vega drew. It never fails to decode: one bad page must not cost the whole history.
+struct VegaPage: Decodable, Equatable {
+    let html: String?
+
+    private enum CodingKeys: String, CodingKey { case html }
+
+    init(from decoder: Decoder) throws {
+        html = try? decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .html)
+    }
+}
+
 struct VegaTranscriptLine: Decodable, Equatable, Identifiable {
     let id: String
     let role: String
@@ -121,6 +132,8 @@ struct VegaTranscriptLine: Decodable, Equatable, Identifiable {
     var flags: [String]?
     /// When the server first sent the line, in ms on its clock; absent from older servers.
     var at: Double?
+    /// Drawn instead of the text, which is then the page's title.
+    var page: VegaPage?
     /// Arrived live on this device, so it is revealed as Vega says it; saved history shows at once.
     var streamed = false
 
@@ -128,7 +141,7 @@ struct VegaTranscriptLine: Decodable, Equatable, Identifiable {
     var isFlagged: Bool { !(flags ?? []).isEmpty }
 
     private enum CodingKeys: String, CodingKey {
-        case id, role, text, final, source, flags, at
+        case id, role, text, final, source, flags, at, page
     }
 }
 

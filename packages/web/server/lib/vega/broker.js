@@ -15,6 +15,7 @@ import { mediaKindOf, mediaPathsIn, mediaUrl, resolveMediaFile } from './media.j
 import { createNarrator as createDefaultNarrator } from './narrator.js';
 import { formatAutoApproval, formatAutoApprovalGroup, formatPermission, formatQuestion } from './narrator-phrases.js';
 import { OPENCHAMBER_READ_TOOL_NAMES, OPENCHAMBER_WRITE_TOOL_NAMES, createOpenChamberTools } from './openchamber-tools.js';
+import { isRenderTool, maskPage, pageFromCall, pageProblem, takePage, withPages } from './pages.js';
 import { compareReading } from './read-drift.js';
 import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
 import { createSessionWatch } from './session-watch.js';
@@ -44,6 +45,8 @@ const MEDIA_SHOWN_LINE = 'Ekranda açtım.';
 const ACTION_DECLINED_LINE = 'Tamam, yapmıyorum.';
 const PERMISSION_APPROVED_LINE = 'Onayladım.';
 const PERMISSION_DENIED_LINE = 'Reddettim.';
+const PAGE_FAILED_LINE = 'Sayfa çizilemedi.';
+const PAGE_QUESTION_LINE = 'Ekrana bir sayfa koydum, cevabını söyle ya da yaz.';
 // An action card is no job's question; the client lists it like any pending item without a job.
 const ACTION_CARD_JOB_ID = 'vega';
 const HONESTY_PATTERN = /(^|[\s,.!?])(buldum|sorun yok|hallettim|tamamdır)([\s,.!?]|$)/i;
@@ -61,7 +64,7 @@ const ELSEWHERE = 'başka cihazda';
 const BACKGROUND_LINE_KINDS = new Set(['progress', 'milestone', 'long']);
 
 // A double quote inside the line would end the quoted frame early and the model would read only its tail.
-const NO_LOG = { write() {}, start() {}, end() {}, readHistory: () => ({ lines: [], summary: null }), clear() {} };
+const NO_LOG = { write() {}, start() {}, end() {}, readHistory: () => ({ lines: [], summary: null }), writePage: () => null, readPage: () => null, clear() {} };
 
 const normalizeSpoken = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 
@@ -271,11 +274,25 @@ export function createBroker({
     return id;
   };
 
+  /** A page is a line of the conversation: an app that cannot draw it still shows its title. */
+  const showPage = (page) => {
+    const problem = pageProblem(page);
+    if (problem) {
+      transcript('vega', problem, true, undefined, { source: 'system', flags: [] });
+      return;
+    }
+    const { html, title } = maskPage(page);
+    const line = { id: nextId('page'), role: 'vega', text: title, flags: [] };
+    broadcast({ type: 'transcript', ...line, final: true, at: now(), page: { html } });
+    remember('vega', title);
+    conversationLog.write('line', { ...line, page: { id: conversationLog.writePage(html) } });
+  };
+
   // A history cleared while an older conversation is still being summarised must not get that summary back.
   let historyEpoch = 0;
   const historyMessage = () => {
     try {
-      const lines = conversationLog.readHistory().lines.map(({ id, role, text, source, flags, spoken, at }) => ({ id, role, text, final: true, source, flags: flags ?? [], spoken: Boolean(spoken), at: Date.parse(at) || undefined }));
+      const lines = withPages(conversationLog.readHistory().lines, conversationLog.readPage).map(({ id, role, text, source, flags, spoken, at, page }) => ({ id, role, text, final: true, source, flags: flags ?? [], spoken: Boolean(spoken), at: Date.parse(at) || undefined, page }));
       return { type: 'history', lines };
     } catch (error) {
       logger.warn('[vega] conversation history read failed:', error.message);
@@ -992,6 +1009,35 @@ export function createBroker({
     else injectText(`İzne cevap veremedim: ${result.reason}.`, { role: 'vega', source: 'system' });
   };
 
+  const pagesByTool = new Map();
+  let failedPage = null;
+
+  const onRenderCalled = (toolKey, input) => {
+    const page = pageFromCall(input);
+    if (!page.waits) {
+      pagesByTool.set(toolKey, page);
+      return;
+    }
+    // The call stays open until the user's next sentence, so the page cannot wait for its result.
+    showPage(page);
+    injectText(PAGE_QUESTION_LINE, { role: 'vega', source: 'system' });
+  };
+
+  const onRenderDone = (toolKey, succeeded) => {
+    const page = pagesByTool.get(toolKey);
+    if (!page) return;
+    pagesByTool.delete(toolKey);
+    failedPage = succeeded ? null : page;
+    if (succeeded) showPage(page);
+  };
+
+  /** The brain retries a refused page by itself; the user hears of it only when no page came in the end. */
+  const reportFailedPage = () => {
+    if (failedPage) transcript('vega', pageProblem(failedPage) ?? PAGE_FAILED_LINE, true, undefined, { source: 'system', flags: [] });
+    failedPage = null;
+    pagesByTool.clear();
+  };
+
   const readBrainReply = async (hostId, sessionId) => {
     if (brainRequestId) narrator.cancel(brainRequestId);
     brainRequestId = null;
@@ -999,7 +1045,9 @@ export function createBroker({
       const messages = await hosts.execute(hostId, 'session.messages', { sessionId, lastAssistant: true });
       // Sleep closes the brain; a reply read after it must not wake Vega.
       if (!brain.isBrain(hostId, sessionId)) return;
-      const { speech, screen } = splitReply(messages.messages?.at(-1)?.text ?? '');
+      const { html, text } = takePage(messages.messages?.at(-1)?.text);
+      if (html) showPage({ html, title: '' });
+      const { speech, screen } = splitReply(text);
       const spoken = sanitizeSpeech(speech);
       if (spoken.removed.length) audit({ event: 'speech_sanitized', removed: spoken.removed, before: speech, after: spoken.text });
       // A question from the brain said after the permission takes the next yes or no.
@@ -1023,8 +1071,15 @@ export function createBroker({
         toolNames.set(toolKey, data.name);
         return;
       case 'session.tool.called':
+        if (isRenderTool(toolNames.get(toolKey))) onRenderCalled(toolKey, data.input);
         if (brainRequestId) narrator.observe(brainRequestId, { type: 'tool', toolName: toolNames.get(toolKey), input: data.input });
         toolNames.delete(toolKey);
+        return;
+      case 'session.tool.success':
+        onRenderDone(toolKey, data.metadata?.openchamber?.ok !== false);
+        return;
+      case 'session.tool.failed':
+        onRenderDone(toolKey, false);
         return;
       case 'session.step.started':
         if (brainRequestId) narrator.observe(brainRequestId, { type: 'step' });
@@ -1032,13 +1087,16 @@ export function createBroker({
       case 'session.execution.interrupted':
         if (brainRequestId) narrator.cancel(brainRequestId);
         brainRequestId = null;
+        reportFailedPage();
         return;
       case 'session.execution.failed':
         if (brainRequestId) narrator.cancel(brainRequestId);
         brainRequestId = null;
+        reportFailedPage();
         void failureLine(data.error?.message ?? '', 'Beyin oturumu hata verdi', hostId).then((line) => injectText(line, { role: 'vega', source: 'system' }));
         return;
       case 'session.execution.succeeded':
+        reportFailedPage();
         void readBrainReply(hostId, data.sessionID);
         return;
       default:

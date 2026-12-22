@@ -5,6 +5,7 @@ import { useHostSessionActions } from '@/components/session/sidebar/hosts/useHos
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
+import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useDeviceInfo } from '@/lib/device';
 import { useHostsStore } from '@/lib/hosts/hosts-store';
 import { useI18n } from '@/lib/i18n';
@@ -12,6 +13,7 @@ import { hasNativeVegaScreen, openNativeVegaScreen } from '@/lib/nativeVegaScree
 import { loadDesktopSettings } from '@/lib/persistence';
 import { getClientPlatform } from '@/lib/platform';
 import type { VegaGrantMethod, VegaJob, VegaPendingItem } from '@/lib/vega/vega-client';
+import { buildVegaPageTemplates } from '@/lib/vega/vega-page-templates';
 import { reportVegaCall, VEGA_END_CALL_EVENT } from '@/lib/vega/vega-desktop';
 import { clearVegaHistory } from '@/lib/vega/vega-history-api';
 import { VEGA_DEFAULTS } from '@/lib/vega/vega-settings';
@@ -396,12 +398,18 @@ const NativeVegaShell: React.FC<VegaViewProps> = ({ onClose, onLeave, callReques
   }, [onLeave]);
   const openJobSession = useOpenJobSession(leave);
   const openRef = React.useRef(false);
+  const { availableThemes, lightThemeId, darkThemeId } = useThemeSystem();
+  const pageTemplates = React.useMemo(
+    () => buildVegaPageTemplates(availableThemes, lightThemeId, darkThemeId),
+    [availableThemes, darkThemeId, lightThemeId],
+  );
 
   const openCall = React.useCallback(() => {
     if (openRef.current) return;
     openRef.current = true;
     void openNativeVegaScreen({
       hostLabel,
+      pageTemplates,
       onClosed: () => {
         openRef.current = false;
         leave();
@@ -411,7 +419,7 @@ const NativeVegaShell: React.FC<VegaViewProps> = ({ onClose, onLeave, callReques
       openRef.current = false;
       toast.error(t('vega.toast.notConnected'));
     });
-  }, [hostLabel, leave, openJobSession, t]);
+  }, [hostLabel, leave, openJobSession, pageTemplates, t]);
 
   React.useEffect(() => {
     openCall();

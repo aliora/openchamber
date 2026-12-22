@@ -46,6 +46,12 @@ const jobSchema = z.object({
 
 const transcriptSourceSchema = z.enum(['gemini', 'fallback', 'manager', 'narrator', 'system']);
 
+/** A newer server may name a source or send a page this client does not know; the line itself still counts. */
+const lineExtras = {
+  source: transcriptSourceSchema.optional().catch(undefined),
+  page: z.object({ html: z.string() }).optional().catch(undefined),
+};
+
 const activitySchema = z.object({
   type: z.literal('activity'),
   id: z.string(),
@@ -73,7 +79,7 @@ const historyLineSchema = z.object({
   id: z.string(),
   role: z.enum(['user', 'vega', 'narrator']),
   text: z.string(),
-  source: transcriptSourceSchema.optional(),
+  ...lineExtras,
   flags: z.array(z.string()).optional(),
   spoken: z.boolean().optional(),
   at: z.number().optional(),
@@ -99,7 +105,7 @@ const serverMessageSchema = z.discriminatedUnion('type', [
     final: z.boolean(),
     id: z.string(),
     at: z.number().optional(),
-    source: transcriptSourceSchema.optional(),
+    ...lineExtras,
     flags: z.array(z.string()).optional(),
   }),
   z.object({ type: z.literal('history'), lines: z.array(historyLineSchema) }),

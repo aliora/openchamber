@@ -38,6 +38,10 @@ describe('sanitizeSpeech', () => {
     expect(sanitizeSpeech('PR dört yüz on sekiz açık, yüzde 40 bitti.')).toEqual({ text: 'PR dört yüz on sekiz açık, yüzde 40 bitti.', removed: [] });
   });
 
+  it('drops HTML tags but keeps a comparison', () => {
+    expect(sanitizeSpeech('Sonuç <b>kırk</b><br/> ve 3 < 5.')).toEqual({ text: 'Sonuç kırk ve 3 < 5.', removed: ['html'] });
+  });
+
   it('keeps a slash between Turkish words', () => {
     expect(sanitizeSpeech('Açık/kapalı durumu değişti.').text).toBe('Açık/kapalı durumu değişti.');
   });

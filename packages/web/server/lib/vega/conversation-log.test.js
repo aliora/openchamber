@@ -179,4 +179,23 @@ describe('createConversationLog masking', () => {
     expect(log.readHistory().lines.map((line) => line.id)).toEqual(['b']);
     expect(fs.statSync(path.join(dir, '2026-12-20.jsonl')).mode & 0o777).toBe(0o600);
   });
+
+  it('keeps pages in files only the owner reads and deletes them with the history or after two weeks', () => {
+    const dir = tempDir();
+    let time = Date.now();
+    const log = createConversationLog({ dir, now: () => time });
+    const id = log.writePage('<p>Şema</p>');
+    expect(log.readPage(id)).toBe('<p>Şema</p>');
+    expect(fs.statSync(path.join(dir, 'pages', `${id}.html`)).mode & 0o777).toBe(0o600);
+    expect(log.readPage('../../secret')).toBeNull();
+    expect(log.readPage('00000000-0000-0000-0000-000000000000')).toBeNull();
+
+    time += 15 * 24 * 60 * 60 * 1000;
+    log.write('line', { id: 'a', role: 'user', text: 'iki hafta sonra' });
+    expect(log.readPage(id)).toBeNull();
+
+    const next = log.writePage('<p>yeni</p>');
+    log.clear();
+    expect(log.readPage(next)).toBeNull();
+  });
 });

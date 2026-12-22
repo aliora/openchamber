@@ -60,6 +60,7 @@ public class VegaNativePlugin: CAPPlugin, CAPBridgedPlugin {
                 hostLabel: call.getString("hostLabel") ?? "",
                 mediaBase: call.getString("mediaBase").flatMap(URL.init(string:)),
                 urlToken: call.getString("urlToken"),
+                pageTemplates: pageTemplates(from: call),
                 onShow: { [weak self] request in
                     self?.notifyListeners("show", data: ["jobId": request.jobId, "sessionId": request.sessionId, "hostId": request.hostId])
                 },
@@ -130,6 +131,12 @@ public class VegaNativePlugin: CAPPlugin, CAPBridgedPlugin {
             if let value = value as? String { headers[name] = value }
         }
         return VegaEndpoint(url: url, headers: headers)
+    }
+
+    private func pageTemplates(from call: CAPPluginCall) -> VegaPageTemplates? {
+        guard let templates = call.getObject("pageTemplates"),
+              let light = templates["light"] as? String, let dark = templates["dark"] as? String else { return nil }
+        return VegaPageTemplates(light: light, dark: dark)
     }
 
     private func finish() {

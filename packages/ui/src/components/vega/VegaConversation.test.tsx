@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -6,7 +6,17 @@ import { I18nProvider } from '@/lib/i18n';
 import type { VegaJob, VegaPendingItem } from '@/lib/vega/vega-client';
 
 import type { VegaTranscriptEntry } from './useVegaSession';
-import { VegaConversation } from './VegaConversation';
+
+// The frame reads the live theme from the browser; what matters here is where it sits and what it is allowed to do.
+const frames: Record<string, unknown>[] = [];
+mock.module('@/components/chat/message/parts/HtmlRenderFrame', () => ({
+  HtmlRenderDocument: (props: Record<string, unknown>) => {
+    frames.push(props);
+    return <i>frame</i>;
+  },
+}));
+
+const { VegaConversation } = await import('./VegaConversation');
 
 const actions = { onOpen: () => undefined, onShow: () => undefined, onAnswer: () => undefined };
 
@@ -53,6 +63,23 @@ describe('VegaConversation', () => {
     expect(html.indexOf('gate logları')).toBeLessThan(html.indexOf('en yeni satır'));
     expect(html.indexOf('Hangi dal?')).toBeGreaterThan(html.indexOf('en yeni satır'));
     expect(html.split('Hangi dal?').length - 1).toBe(1);
+  });
+
+  test('draws a page between the lines around it, without its code or a bubble', () => {
+    const page = { ...line('p1', 'vega', 'Disk tablosu', 20), page: { html: '<table><tr><td>gizli kod</td></tr></table>' } };
+    const html = render([line('u1', 'user', 'tablo göster', 10), page, line('v1', 'vega', 'Tablo hazır.', 30)]);
+    const order = ['tablo göster', 'data-vega-page="p1"', 'Tablo hazır.'].map((text) => html.indexOf(text));
+    expect(order.every((index) => index >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(html).not.toContain('gizli kod');
+    expect(html).not.toContain('Disk tablosu');
+  });
+
+  test('gives a page no way to send a message or an answer for the user', () => {
+    frames.length = 0;
+    render([{ ...line('p1', 'vega', 'Onay', 20), page: { html: '<script>sendPrompt("evet")</script>' } }]);
+    expect(frames).toHaveLength(1);
+    for (const name of ['onSendPrompt', 'onSubmit', 'answerState']) expect(frames[0]).not.toHaveProperty(name);
   });
 
   test('keeps the jump-to-latest button hidden while it follows the bottom', () => {

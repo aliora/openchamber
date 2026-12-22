@@ -19,10 +19,13 @@ const URL_CREDENTIALS = /(\b[a-z][a-z0-9+.-]*:\/\/[^:@\s/]*:)[^@\s/]+(@)/gi;
 // mysql style "-psecret": the value is glued to the flag.
 const GLUED_PASSWORD = /((?:^|\s)-p)([^\s-]\S*)/g;
 
+/** Only what is a secret by its own format: masking `key = …` as well would break the script of a page. */
+export const maskKnownKeys = (text) =>
+  KEY_FORMATS.reduce((masked, format) => masked.replace(format, MASK), String(text ?? '')).replace(URL_CREDENTIALS, `$1${MASK}$2`);
+
 /** Hides keys, tokens, passwords and URL credentials in free text; Vega's log, read tools and approval audit share it. */
 export const maskSecrets = (text) =>
-  KEY_FORMATS.reduce((masked, format) => masked.replace(format, MASK), String(text ?? ''))
-    .replace(URL_CREDENTIALS, `$1${MASK}$2`)
+  maskKnownKeys(text)
     .replace(HEADER_SECRET, `$1${MASK}`)
     .replace(NAMED_SECRET, `$1${MASK}`)
     .replace(FLAG_SECRET, `$1${MASK}`)

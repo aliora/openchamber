@@ -44,7 +44,9 @@ shows the conversation, the jobs and anything waiting for an answer.
   `settings.js` reads the `vega*` settings with defaults. `grounding.js` decides
   whether a user turn asks about the user's own systems, `read-drift.js`
   compares a line Gemini was asked to read with what it said, and
-  `conversation-log.js` writes `$OPENCHAMBER_DATA_DIR/vega/conversations/`.
+  `conversation-log.js` writes `$OPENCHAMBER_DATA_DIR/vega/conversations/`,
+  with the HTML of each page in its `pages/` folder. `pages.js` reads a page out
+  of the brain's `openchamber_render` call and checks, masks and budgets it.
   `read-tools.js` owns the read-only tools Gemini calls itself (`list_dir`,
   `read_file`, `search_files`, `git_status`, `service_status`, `open_file`)
   and their path boundary. `openchamber-tools.js` owns the OpenChamber tools
@@ -78,8 +80,8 @@ Client to server: `hello {clientId, platform}`, `wake {rejoin?}`, `sleep`, `mic 
 
 Server to client: `state {state, voiceAvailable, voiceEngine, reason?,
 grantAvailable, autoApprove, conversationId?, autoApproveBy?,
-autoApproveExpiresInMs?}`, `transcript {role, text, final, id, at, source?, flags?}`,
-`history {lines}` (each line `{id, role, text, final, source?, flags, spoken, at?}`),
+autoApproveExpiresInMs?}`, `transcript {role, text, final, id, at, source?, flags?, page?: {html}}`,
+`history {lines}` (each line `{id, role, text, final, source?, flags, spoken, at?, page?}`),
 `jobs {jobs}`, `pending {item}`, `show {jobId, sessionId, hostId}`,
 `error {message}`, `audio.flush`,
 `activity {id, jobId, hostLabel, kind, label, at}` (kind: read, write,
@@ -93,6 +95,10 @@ only to the client that holds the voice. `voiceEngine` is `gemini` or
 `fallback`; a client older than the field ignores it. A Vega or narrator
 transcript carries `source` (`gemini`, `manager`, `narrator`, `system`) and
 `flags` (`ungrounded`, `ungrounded_weak`, `drift`); both are optional for older servers.
+A Vega line with `page` is a page drawn in the conversation and its `text` is the
+page's title, so a client that does not know `page` shows the title. The page is
+untrusted: a client draws it in the chat's sandboxed frame and ignores its
+`sendPrompt` and `submit`.
 `mic {on: false}` mutes the microphone of the client that holds the voice and
 nothing else: the server drops audio that still arrives from it, the sentence
 the mute cut off and sentences not yet recognised, and does not go to sleep on
@@ -356,7 +362,13 @@ lines and jobs (`startedAt`) are ordered on one clock.
   `approve_pending` rules (heard turn, never a critical one); every other
   sentence goes to the brain. A `session.send` from the brain is redirected
   to the main session of its target (`main-session.js`), except for the
-  brain's own sub-sessions. Sleep closes the brain; a reply read after it is
+  brain's own sub-sessions. When the brain draws a page with
+  `openchamber_render`, the page goes into the conversation once the tool
+  succeeded (at once with `awaitAnswer`, whose call stays open until the user
+  answers by voice or text). Only its title is remembered and nothing of it is
+  spoken; HTML written into a reply becomes a page too. An empty or too large
+  page becomes one short line. The pages of one `history` message stay under
+  600 KB, newest first; an older one keeps its title. Sleep closes the brain; a reply read after it is
   dropped. The older fallback brain below is removed in G23c.
 - A new brain session gets the earlier conversation (`history-context.js`:
   the last summary and the newest lines, masked) once, with the voice brief

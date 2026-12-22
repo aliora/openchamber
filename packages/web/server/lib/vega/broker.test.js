@@ -2224,7 +2224,7 @@ const flush = async () => {
   for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
 };
 
-const startBrokerWithBrain = async ({ send, createFallback, sessions, ...options } = {}) => {
+const startBrokerWithBrain = async ({ send, createFallback, sessions, logConversation, ...options } = {}) => {
   const clock = manualClock();
   const voice = new FakeLocalVoice();
   const brain = {
@@ -2257,6 +2257,7 @@ const startBrokerWithBrain = async ({ send, createFallback, sessions, ...options
     speechOut,
     apiKey: null,
     createFallback: createFallback ?? (() => voice),
+    logConversation,
     now: clock.now,
     timers: clock,
     thresholds: { progressMs: 3500, longMs: 15000 },
@@ -2460,6 +2461,77 @@ describe('brain forwarding', () => {
     await succeed(env);
     expect(env.voice.spoken.at(-1)).toBe('Hepsi geçti, detayı ekrana koydum.');
     await waitFor(() => env.ws.of('transcript').some((m) => m.final && m.role === 'vega' && m.screen === '42 test'));
+  });
+
+  const TABLE = '<table><tr><td>pi5</td><td>40</td></tr></table>';
+  const render = (env, id, input, outcome = 'success', extra = {}) => {
+    const send = (type, data) => env.hub.emit('local', { type, data: { sessionID: env.brain.sessionId, id, ...data } });
+    send('session.tool.input.started', { name: 'openchamber_render' });
+    send('session.tool.called', { input });
+    if (outcome) send(`session.tool.${outcome}`, extra);
+  };
+  const pagesOf = (ws) => ws.of('transcript').filter((line) => line.page);
+
+  it('puts the page the brain draws between the lines, unread, and keeps it for the next client', async () => {
+    const env = await startBrokerWithBrain({ logConversation: true });
+    await hear(env.voice, 'diskleri tablo yap');
+    render(env, 't1', { action: 'render.page', parameters: { widget_code: TABLE, title: 'Diskler' } });
+    env.hosts.messagesReply = { messages: [{ text: 'Tablo ekranda.' }] };
+    await succeed(env);
+    expect(pagesOf(env.ws)).toMatchObject([{ role: 'vega', text: 'Diskler', final: true, page: { html: TABLE } }]);
+    expect(env.voice.spoken.at(-1)).toBe('Tablo ekranda.');
+    expect(env.voice.spoken.join(' ')).not.toMatch(/Diskler|<|table/);
+
+    const second = env.connect();
+    await waitFor(() => second.of('history').length > 0);
+    expect(second.of('history')[0].lines.find((line) => line.page)).toMatchObject({ role: 'vega', text: 'Diskler', final: true, page: { html: TABLE } });
+
+    await env.broker.clearHistory();
+    expect(fs.readdirSync(path.join(env.dir, 'conversations', 'pages'))).toEqual([]);
+  });
+
+  it('shows nothing until the tool accepted the page and one sentence when none came', async () => {
+    const env = await startBrokerWithBrain();
+    await hear(env.voice, 'grafik çiz');
+    render(env, 't1', { widget_code: TABLE }, null);
+    await flush();
+    expect(pagesOf(env.ws)).toEqual([]);
+    render(env, 't2', { widget_code: '' }, 'failed');
+    await succeed(env);
+    expect(pagesOf(env.ws)).toEqual([]);
+    expect(env.ws.of('transcript').filter((line) => /^Sayfa/.test(line.text)).map((line) => line.text)).toEqual(['Sayfa boş geldi, gösterecek bir şey yok.']);
+    await hear(env.voice, 'devam et');
+    expect(env.brain.sent.at(-1)).toBe('devam et');
+  });
+
+  it('stays quiet about a refused page the brain drew again', async () => {
+    const env = await startBrokerWithBrain();
+    await hear(env.voice, 'grafik çiz');
+    render(env, 't1', { widget_code: TABLE }, 'success', { metadata: { openchamber: { ok: false } } });
+    render(env, 't2', { widget_code: TABLE });
+    await succeed(env);
+    expect(pagesOf(env.ws)).toHaveLength(1);
+    expect(env.ws.of('transcript').some((line) => /çizilemedi/.test(line.text))).toBe(false);
+  });
+
+  it('turns HTML the brain wrote into its reply into a page instead of text or speech', async () => {
+    const env = await startBrokerWithBrain();
+    await hear(env.voice, 'tablo yap');
+    env.hosts.messagesReply = { messages: [{ text: `Tablo hazır.\n<ekran>${TABLE}</ekran>` }] };
+    await succeed(env);
+    expect(pagesOf(env.ws)).toMatchObject([{ page: { html: TABLE } }]);
+    expect(env.voice.spoken.at(-1)).toBe('Tablo hazır.');
+    expect(env.ws.of('transcript').some((line) => /<|table/.test(`${line.text}${line.screen ?? ''}`))).toBe(false);
+  });
+
+  it('does not hang on a page that waits: it shows at once and the next sentence answers it', async () => {
+    const env = await startBrokerWithBrain();
+    await hear(env.voice, 'hangisi');
+    render(env, 't1', { widget_code: TABLE, awaitAnswer: true }, null);
+    await flush();
+    expect(pagesOf(env.ws)).toHaveLength(1);
+    await hear(env.voice, 'ikincisi');
+    expect(env.brain.sent.at(-1)).toBe('ikincisi');
   });
 
   it('cleans leaked markdown, paths and hashes before speaking and audits it', async () => {
