@@ -9,6 +9,9 @@ const MAX_TURNS = 40;
 const SILENCE_TIMEOUT_MS = 5000;
 // Starting the process on a small machine takes longer than an answer may.
 const WARM_UP_TIMEOUT_MS = 20000;
+// An answer is short, and stopping it ends the process: a cold start costs more than letting it finish unheard.
+const FINISH_TIMEOUT_MS = 1500;
+const UNHEARD_NOTE = 'Önceki cevabın duyulmadı, içinde devrettiğin iş başlatılmadı. Şimdiki cümleyi baştan cevapla, iş gerekiyorsa yeniden devret.';
 const WARM_UP_PROMPT = 'Hazırlık turu. Yalnız "Hazırım." yaz.';
 
 const FAST_MODELS = { haiku: 'anthropic/haiku', sonnet: 'anthropic/sonnet[200k]' };
@@ -32,7 +35,7 @@ const readState = (file) => {
 
 /**
  * The model that talks: one warm session without tools, kept across calls. It answers from the state it is given
- * and hands everything else over. One turn runs at a time; a new one stops the turn before it.
+ * and hands everything else over. One turn runs at a time; a new sentence takes the place of the turn before it.
  */
 export function createFastTalker({ hosts, directory, stateFile, model = () => 'sonnet', timers = globalThis, now = () => Date.now() }) {
   let state = readState(stateFile);
@@ -42,6 +45,7 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
   let opening = null;
   let turn = null;
   let newest = 0;
+  let unheard = false;
 
   const saveState = async () => {
     await fs.mkdir(path.dirname(stateFile), { recursive: true });
@@ -70,14 +74,36 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
     turn = null;
     timers.clearTimeout(ended.timer);
     ended.resolve(outcome);
+    ended.end();
   };
 
-  /** Its session must not go on writing an answer nobody waits for. Stopping it ends the process, so the next turn starts cold. */
+  /** Nobody waits for the running answer any more; it may finish unheard. */
+  const abandon = () => {
+    if (!turn) return;
+    timers.clearTimeout(turn.timer);
+    turn.abandoned = true;
+    turn.onSentence = () => {};
+    turn.resolve({ status: 'replaced' });
+    unheard = true;
+  };
+
+  /** Stopping a turn ends the process, so the next one starts cold. */
   const stop = async (status) => {
     if (!turn) return;
     settle({ status });
     warmed = false;
     await hosts.interruptSession(LOCAL_HOST_ID, state.sessionId).catch(() => {});
+  };
+
+  /** Whether the promise settled within the time. */
+  const settlesWithin = async (promise, ms) => {
+    let timer;
+    const late = new Promise((resolve) => {
+      timer = timers.setTimeout(() => resolve(false), ms);
+    });
+    const inTime = await Promise.race([promise.then(() => true, () => true), late]);
+    timers.clearTimeout(timer);
+    return inTime;
   };
 
   const waitForWords = (ms) => {
@@ -90,7 +116,11 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
     const outcome = new Promise((settled) => {
       resolve = settled;
     });
-    const current = { resolve, onSentence, reply: null };
+    let end;
+    const ended = new Promise((settled) => {
+      end = settled;
+    });
+    const current = { resolve, onSentence, reply: null, ended, end };
     turn = current;
     waitForWords(timeoutMs);
     // The rules and the earlier talk go along until one turn was answered; an interrupted first turn may not have been read.
@@ -102,12 +132,7 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
     } catch (error) {
       if (turn === current) settle({ status: 'failed', error: error.message });
     }
-    const result = await outcome;
-    if (result.status === 'done') {
-      warmed = true;
-      state.briefed = true;
-    }
-    return result;
+    return outcome;
   };
 
   /** Opens the session and runs one silent turn, so the process behind it is up before the user's sentence. */
@@ -122,17 +147,6 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
     return warming;
   };
 
-  /** Interrupting a warm-up would throw away the start it already paid for, so a sentence waits for it, as long as it may. */
-  const warmedInTime = async () => {
-    let timer;
-    const late = new Promise((resolve) => {
-      timer = timers.setTimeout(() => resolve(false), SILENCE_TIMEOUT_MS);
-    });
-    const inTime = await Promise.race([warming.then(() => true, () => true), late]);
-    timers.clearTimeout(timer);
-    return inTime;
-  };
-
   return {
     get sessionId() {
       return state.sessionId ?? null;
@@ -142,33 +156,40 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
 
     /**
      * Resolves to `{ status: 'done', text, handoff }`, to `replaced` when a newer sentence took its place, or to
-     * `slow` or `failed` when somebody else has to answer. `history` is asked for only by a new session.
+     * `slow` or `failed` when somebody else has to answer. `history` is asked for only by a new session. `joined`
+     * says that the sentence goes on with the one before it, whose answer was dropped.
      */
-    async say({ text, snapshot, history = () => '' }, onSentence) {
+    async say({ text, snapshot, joined = false, history = () => '' }, onSentence) {
       newest += 1;
       const id = newest;
       const startedAt = now();
       try {
-        const inTime = warming ? await warmedInTime() : true;
+        // Interrupting a warm-up would throw away the start it already paid for, so a sentence waits for it, as long as it may.
+        const inTime = warming ? await settlesWithin(warming, SILENCE_TIMEOUT_MS) : true;
         if (id !== newest) return { status: 'replaced' };
         if (!inTime) return { status: 'slow' };
-        await stop('replaced');
+        abandon();
+        const finished = turn ? await settlesWithin(turn.ended, FINISH_TIMEOUT_MS) : true;
+        if (id !== newest) return { status: 'replaced' };
+        if (!finished) await stop('replaced');
         if (id !== newest) return { status: 'replaced' };
         await open();
       } catch (error) {
         return { status: 'failed', error: error.message };
       }
       if (id !== newest) return { status: 'replaced' };
-      const prompt = [snapshot, `Kullanıcı: ${text}`].filter(Boolean).join('\n\n');
+      const note = unheard || joined ? UNHEARD_NOTE : '';
+      unheard = false;
+      const prompt = [snapshot, note, `Kullanıcı: ${text}`].filter(Boolean).join('\n\n');
       const outcome = await exchange(prompt, { history, onSentence, timeoutMs: Math.max(0, SILENCE_TIMEOUT_MS - (now() - startedAt)) });
       if (outcome.status === 'done' && state.turns >= MAX_TURNS) void warm(history).catch(() => {});
       return outcome;
     },
 
-    /** Nobody waits for the running answer any more. */
-    async cancel() {
+    /** Drops the running answer and keeps the process. */
+    cancel() {
       newest += 1;
-      if (!warming) await stop('replaced');
+      if (!warming) abandon();
     },
 
     /** Drops the session, and with it everything said in it. */
@@ -177,20 +198,23 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
       await stop('replaced');
       state = {};
       warmed = false;
+      unheard = false;
       await fs.rm(stateFile, { force: true });
     },
 
     /** Events of a stopped turn can still arrive after the next one was sent; only what follows its own start belongs to a turn. */
     onEvent({ type, data = {} }) {
       if (!turn) return;
-      if (type === 'session.execution.started') turn.reply = createReplyStream(turn.onSentence);
+      if (type === 'session.execution.started') turn.reply = createReplyStream((sentence) => turn?.onSentence(sentence));
       if (!turn.reply) return;
       if (type === 'session.text.delta') {
-        waitForWords(SILENCE_TIMEOUT_MS);
+        if (!turn.abandoned) waitForWords(SILENCE_TIMEOUT_MS);
         turn.reply.push(data.delta);
       } else if (type === 'session.execution.interrupted') {
         turn.reply = null;
       } else if (type === 'session.execution.succeeded') {
+        warmed = true;
+        state.briefed = true;
         settle({ status: 'done', ...turn.reply.finish() });
       } else if (type === 'session.execution.failed') {
         settle({ status: 'failed', error: data.error?.message ?? '' });

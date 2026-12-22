@@ -1078,7 +1078,7 @@ export function createBroker({
   const stopFastAnswer = () => {
     heldTask = null;
     timers.clearTimeout(slowAnswerTimer);
-    void talker?.cancel();
+    talker?.cancel();
   };
 
   /** The fast model answers from the snapshot; what it cannot answer goes to the brain, whose result is said when it comes. */
@@ -1090,7 +1090,7 @@ export function createBroker({
       spoken = true;
       injectAck(utterance);
     }, ACK_AFTER_MS);
-    const outcome = await talker.say({ text: utterance.text, snapshot: snapshot(), history: historyContext }, (sentence) => {
+    const outcome = await talker.say({ text: utterance.text, snapshot: snapshot(), joined: utterance.continued, history: historyContext }, (sentence) => {
       const { text } = sanitizeSpeech(sentence);
       if (!text || utterance.joined) return;
       timers.clearTimeout(slowAnswerTimer);
@@ -1904,6 +1904,7 @@ export function createBroker({
       heardBack: false,
       answered: false,
       joined: false,
+      continued: joins,
     };
     utterances.set(id, utterance);
     latestUtterance = utterance;

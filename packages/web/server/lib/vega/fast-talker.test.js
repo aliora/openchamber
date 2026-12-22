@@ -79,26 +79,45 @@ describe('createFastTalker', () => {
     expect(sent[1]).toBe('Kullanıcı: Selam');
   });
 
-  it('stops the running turn when the user says something new', async () => {
-    const { talker, hosts, sentCount, delta, succeed } = setup();
-    const first = talker.say({ text: 'Bir', snapshot: '' }, () => {});
-    await sentCount(1);
-    const second = talker.say({ text: 'İki', snapshot: '' }, () => {});
-    expect(await first).toEqual({ status: 'replaced' });
-    await sentCount(2);
-    expect(hosts.interruptSession).toHaveBeenCalledWith('local', 'ses_t');
-    delta('Tamam.');
-    succeed();
-    expect((await second).status).toBe('done');
-  });
-
-  it('takes nothing that still arrives from the turn it replaced', async () => {
-    const { talker, sent, sentCount, event, delta, succeed, answer } = setup();
+  it('lets the answer nobody waits for finish and keeps the process', async () => {
+    const { talker, hosts, sent, sentCount, answer } = setup();
     const said = [];
-    void talker.say({ text: 'Bir', snapshot: '' }, () => {});
+    const first = talker.say({ text: 'Bir', snapshot: '' }, (sentence) => said.push(sentence));
     await sentCount(1);
     const second = talker.say({ text: 'İki', snapshot: '' }, (sentence) => said.push(sentence));
+    expect(await first).toEqual({ status: 'replaced' });
+    expect(sent).toHaveLength(1);
+    answer('Eski cevap. <devret>eski iş</devret>');
+    await sentCount(2);
+    answer('Tamam.');
+    expect(await second).toEqual({ status: 'done', text: 'Tamam.', handoff: null });
+    expect(said).toEqual(['Tamam.']);
+    expect(hosts.interruptSession).not.toHaveBeenCalled();
+    expect(sent[1]).toContain('iş başlatılmadı');
+  });
+
+  it('tells the model that a joined sentence starts over, once', async () => {
+    const { talker, sent, sentCount, answer } = setup();
+    for (const [index, joined] of [false, true, false].entries()) {
+      const outcome = talker.say({ text: 'Selam', snapshot: '', joined }, () => {});
+      await sentCount(index + 1);
+      answer('Selam.');
+      await outcome;
+    }
+    expect(sent.map((prompt) => prompt.includes('iş başlatılmadı'))).toEqual([false, true, false]);
+  });
+
+  it('stops an unheard answer that goes on too long and takes nothing that still arrives from it', async () => {
+    vi.useFakeTimers();
+    const { talker, hosts, sent, event, delta, succeed, answer } = setup();
+    const said = [];
+    void talker.say({ text: 'Bir', snapshot: '' }, () => {});
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    event('started');
+    const second = talker.say({ text: 'İki', snapshot: '' }, (sentence) => said.push(sentence));
+    await vi.advanceTimersByTimeAsync(1500);
     await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(hosts.interruptSession).toHaveBeenCalledWith('local', 'ses_t');
     delta('Eski cevap. ');
     succeed();
     event('interrupted');
@@ -108,12 +127,13 @@ describe('createFastTalker', () => {
     expect(said).toEqual(['Tamam.']);
   });
 
-  it('gives the rules and the earlier talk again when the first turn was interrupted', async () => {
-    const { talker, sent, sentCount, answer } = setup();
+  it('gives the rules and the earlier talk again when the first turn failed', async () => {
+    const { talker, sent, event, sentCount, answer } = setup();
     const history = () => 'Önceki konuşma';
     void talker.say({ text: 'Bir', snapshot: '', history }, () => {});
     await sentCount(1);
     const second = talker.say({ text: 'İki', snapshot: '', history }, () => {});
+    event('failed');
     await sentCount(2);
     answer('Tamam.');
     await second;
