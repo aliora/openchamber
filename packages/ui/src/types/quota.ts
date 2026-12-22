@@ -19,6 +19,14 @@ interface ProviderUsage extends UsageWindows {
   models?: Record<string, UsageWindows>;
 }
 
+/** A one-time limit reset the provider granted this account. */
+export interface LimitReset {
+  grantId: string;
+  expiresAt: number | null;
+  /** When the weekly limit renews without using the reset. */
+  weeklyResetsAt: number | null;
+}
+
 export interface ProviderResult {
   providerId: QuotaProviderId;
   providerName: string;
@@ -29,6 +37,7 @@ export interface ProviderResult {
   error?: string;
   /** Subscription tier reported by the provider, when it exposes one. */
   planLabel?: string | null;
+  limitReset?: LimitReset | null;
   usage: ProviderUsage | null;
   fetchedAt: number;
 }

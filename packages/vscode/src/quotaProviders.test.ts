@@ -237,8 +237,25 @@ describe('Claude quota provider (VS Code parity)', () => {
 
     await fetchQuotaForProvider('claude');
 
-    assert.equal(request?.url, 'https://api.anthropic.com/api/oauth/usage');
+    assert.equal(request?.url, 'https://api.anthropic.com/api/oauth/usage?cedar_ember=1');
     assert.deepEqual(request?.init?.headers, { Authorization: 'Bearer header-token', 'anthropic-beta': 'oauth-2025-04-20' });
+  });
+
+  test('reports an unused limit reset and ignores an expired or malformed one', async () => {
+    signInClaude('limit-reset-token');
+    const read = async (cedar_ember: string | { eligible: boolean; ineligible_reason?: string; grants: { id: string; expires_at: string }[] }) => {
+      stubFetchReturning(async () => mockResponse({ limits: [], cedar_ember }));
+      return (await fetchQuotaForProvider('claude')).limitReset;
+    };
+
+    assert.deepEqual(await read({ eligible: true, grants: [{ id: 'reset-1', expires_at: '2099-01-01T00:00:00Z' }] }), {
+      grantId: 'reset-1',
+      expiresAt: Date.parse('2099-01-01T00:00:00Z'),
+      weeklyResetsAt: null,
+    });
+    assert.equal(await read({ eligible: true, grants: [{ id: 'reset-1', expires_at: '2020-01-01T00:00:00Z' }] }), undefined);
+    assert.equal(await read({ eligible: false, ineligible_reason: 'surface', grants: [] }), undefined);
+    assert.equal(await read('unexpected'), undefined);
   });
 
   test('keeps serving the last good values while Anthropic rate limits', async () => {

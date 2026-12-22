@@ -15,6 +15,7 @@ extension applies the same policy in its own process at activation.
 - `packages/web/server/lib/quota/providers/claude/`: Claude credential discovery, usage transforms, and rate-limit handling.
 - `packages/web/server/lib/quota/providers/codex.js`: Codex credential read and usage mapping.
 - `packages/web/server/lib/quota/providers/antigravity.js`: Antigravity usage read from the `agy` CLI.
+- `packages/web/server/lib/quota/limit-reset-notice.js`: one notification per account and granted limit reset.
 - `packages/web/server/lib/quota/utils/`: shared auth, transform, and formatting helpers.
 
 ## Supported provider IDs (dispatcher)
@@ -37,7 +38,7 @@ A provider is **configured** when its CLI holds a sign-in on this machine. The d
 ## Response contract
 All providers return results via shared helpers to preserve API shape:
 - Required fields: `providerId`, `providerName`, `ok`, `configured`, `usage`, `fetchedAt`
-- Optional fields: `error`, `planLabel`
+- Optional fields: `error`, `planLabel`, `limitReset`
 
 Provider modules export `providerId`, `providerName`, `isConfigured()`, and `fetchQuota()`.
 `fetchQuota()` returns a quota result with `usage.windows` keyed by window name (for example `5h`, `7d`, `weekly`) and optional per-model `usage.models` data.
@@ -51,11 +52,14 @@ OpenChamber never writes to a CLI's credential store and never refreshes its OAu
 
 ## Claude credential and limit semantics
 
-Claude quota reports the subscription limits Claude Code itself is bound by, read from `GET https://api.anthropic.com/api/oauth/usage`.
+Claude quota reports the subscription limits Claude Code itself is bound by, read from `GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1`.
 
 - **Credential sources**, in priority order: the macOS Keychain entry `Claude Code-credentials`, then `${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json` (the Linux/WSL location), then `CLAUDE_CODE_OAUTH_TOKEN`. The Keychain wins on macOS because the credentials file there is a leftover Claude Code no longer updates. Without any of them the provider is not configured.
 - **Limits come from the `limits` array**, keyed by `kind`: `session` maps to the `5h` window, `weekly_all` to `7d`, and `weekly_scoped` to a per-model `7d` window named by `scope.model.display_name`. The legacy `five_hour`/`seven_day` fields are only a fallback; `seven_day_sonnet`/`seven_day_opus` are no longer populated by Anthropic. Unrecognized limit kinds and Anthropic's rotating internal code names (`nimbus_quill`, `tangelo`, ...) are ignored rather than guessed at.
 - **Extra usage** is reported as the `extra_usage` window from `spend`, only while `spend.enabled` is true, with a money `valueLabel`.
+- **Limit reset**: Anthropic sometimes grants an account one early reset of its limits. The `cedar_ember=1` query adds the grant to the same answer, so it costs no extra request. `toLimitReset` reports `limitReset: { grantId, expiresAt, weeklyResetsAt }` only for `eligible: true` with an unexpired grant. Anthropic documents none of these fields, so an unknown shape reads as no reset and an unreadable expiry as `null`; the usage itself never depends on them. Anthropic decides per client whether to show a grant and may answer `eligible: false` with reason `surface` although the account has one, so a missing `limitReset` is no proof that there is none, and the UI links to the reset page either way.
+- **Why the reset page and not a claim request**: Anthropic documents no request for spending a grant. A guessed one could use up something that works once, so OpenChamber only opens `https://clau.de/reset` and the user finishes there. Do not add a claim request without a documented contract.
+- **Limit reset notice**: `routes.js` hands every answer with a `limitReset` to `limit-reset-notice.js`, which announces it once per account and grant and remembers that in `limit-reset-notices.json` in the data directory, so a restart does not repeat it. It rides on quota reads the UI makes anyway, not on a poll of its own, so a grant is announced when that account's usage is next read. That is mostly while the app is in front, so the notice asks to be shown there too. A notice the rate window refuses is tried again on the next read. VS Code reports `limitReset` but has no notification delivery, so it sends no notice.
 - **Rate limiting**: Anthropic returns 429 aggressively. The last successful usage payload is cached in memory and reserved during a cooldown (`Retry-After`, else five minutes, capped at one hour). The cache is keyed by a hash of the access and refresh tokens, so switching accounts drops it instead of showing the previous account's numbers. A changed hash clears the cooldown too, even when no payload was cached yet, so a Claude Code refresh is tried immediately. A credential whose `expiresAt` has already passed is reported as expired before the request and never starts a cooldown.
 - **Runtime parity**: Web/Electron and VS Code preserve the last successful Claude values during the same bounded 429 cooldown, and both check the token's expiry before the request, so an expired token reads as an expired session instead of a rate limit. Quota dispatchers also coalesce concurrent refreshes for the same provider in each runtime, while requests for different providers remain parallel.
 

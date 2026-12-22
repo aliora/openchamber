@@ -9,6 +9,7 @@ import { composerControlsI18n } from './composer-controls.i18n';
 import { draftHostI18n } from './draft-host.i18n';
 import { sessionTransferI18n } from './session-transfer.i18n';
 import { limitFallbackI18n } from './limit-fallback.i18n';
+import { limitResetI18n } from './limit-reset.i18n';
 import { hostsI18n } from './hosts.i18n';
 import { sessionSortI18n } from './session-sort.i18n';
 import { scheduledTaskHostsI18n } from './scheduled-task-hosts.i18n';
@@ -3764,6 +3765,7 @@ export const dict = {
   ...draftHostI18n.ar,
   ...sessionTransferI18n.ar,
   ...limitFallbackI18n.ar,
+  ...limitResetI18n.ar,
   ...hostsI18n.ar,
   ...sessionSortI18n.ar,
   ...scheduledTaskHostsI18n.ar,

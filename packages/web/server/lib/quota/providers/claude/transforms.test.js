@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { toClaudeUsage } from './transforms.js';
+import { toClaudeUsage, toLimitReset } from './transforms.js';
 
 // Trimmed capture of GET https://api.anthropic.com/api/oauth/usage for a Max account.
 const LIVE_PAYLOAD = {
@@ -78,5 +78,53 @@ describe('Claude usage transforms', () => {
   it('returns empty usage for a malformed payload', () => {
     expect(toClaudeUsage(null)).toEqual({ windows: {}, models: {} });
     expect(toClaudeUsage({ limits: 'nope' })).toEqual({ windows: {}, models: {} });
+  });
+});
+
+describe('Claude limit reset', () => {
+  const NOW = Date.parse('2026-12-22T10:00:00Z');
+  const offer = (overrides = {}) => ({
+    cedar_ember: {
+      eligible: true,
+      grants: [{ id: 'full-reset-1', expires_at: '2026-12-25T08:00:00Z' }],
+      next_grant_id: 'full-reset-1',
+      weekly_resets_at: '2026-12-24T00:00:00Z',
+      ...overrides,
+    },
+  });
+
+  it('reports an unused grant with its expiry and the weekly renewal', () => {
+    expect(toLimitReset(offer(), NOW)).toEqual({
+      grantId: 'full-reset-1',
+      expiresAt: Date.parse('2026-12-25T08:00:00Z'),
+      weeklyResetsAt: Date.parse('2026-12-24T00:00:00Z'),
+    });
+  });
+
+  it('reports nothing when Anthropic does not offer the reset to this client', () => {
+    expect(toLimitReset({ cedar_ember: null }, NOW)).toBeNull();
+    expect(toLimitReset(offer({ eligible: false, ineligible_reason: 'surface', grants: [], next_grant_id: null }), NOW)).toBeNull();
+    expect(toLimitReset(offer({ eligible: false }), NOW)).toBeNull();
+  });
+
+  it('drops expired grants and prefers the one Anthropic would use next', () => {
+    const expired = { id: 'old', expires_at: '2026-12-21T00:00:00Z' };
+    const later = { id: 'later', expires_at: '2027-01-02T00:00:00Z' };
+    const next = { id: 'next', expires_at: '2026-12-30T00:00:00Z' };
+    expect(toLimitReset(offer({ grants: [expired], next_grant_id: 'old' }), NOW)).toBeNull();
+    expect(toLimitReset(offer({ grants: [expired, later, next], next_grant_id: 'next' }), NOW).grantId).toBe('next');
+    expect(toLimitReset(offer({ grants: [expired, later], next_grant_id: 'old' }), NOW).grantId).toBe('later');
+  });
+
+  it('keeps an offer whose expiry it cannot read, without a date', () => {
+    expect(toLimitReset(offer({ grants: [{ until: 'soon' }], weekly_resets_at: null }), NOW))
+      .toEqual({ grantId: 'full-reset-1', expiresAt: null, weeklyResetsAt: null });
+  });
+
+  it('reads an unknown shape as no reset', () => {
+    for (const cedar_ember of ['yes', [], { eligible: 'true' }, { eligible: true }, { eligible: true, grants: 'one' }, { eligible: true, grants: [null, 3] }]) {
+      expect(toLimitReset({ cedar_ember }, NOW)).toBeNull();
+    }
+    expect(toLimitReset(null, NOW)).toBeNull();
   });
 });

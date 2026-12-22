@@ -8,12 +8,13 @@ import { preloadProviderLogos } from '@/hooks/useProviderLogo';
 import { formatQuotaResetLabel, formatQuotaValueLabel } from '@/lib/quota';
 import { useQuotaAutoRefresh, useQuotaStore } from '@/stores/useQuotaStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { LimitResetControl } from '@/components/usage/LimitResetControl';
 import { useUsageProviderGroups, type UsageProviderGroup } from '@/components/usage/usageGroups';
 import { useEngineAccountName } from '@/hooks/useSessionEngineAccount';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { pickUsageHeadline } from './usageHeadline';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
-import { WorkStatusRow, WorkStatusCollapsibleSection, WorkStatusValue } from './WorkStatusPrimitives';
+import { WorkStatusRow, WorkStatusRowAction, WorkStatusCollapsibleSection, WorkStatusValue } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
 import type { UsageWindow } from '@/types';
 
@@ -168,6 +169,25 @@ export const WorkStatusUsageSection: React.FC = () => {
               />
             );
           })}
+          {group.limitReset !== undefined ? (
+            <LimitResetControl accountName={groupTitle(group)} limitReset={group.limitReset}>
+              {(row) => (
+                <WorkStatusRow
+                  className="h-auto py-0.5"
+                  label={(
+                    <span className="flex min-h-6 min-w-0 flex-wrap content-center items-baseline gap-x-1.5">
+                      <span>{row.label}</span>
+                      {row.note ? <span className="min-w-0 whitespace-normal text-[0.6875rem]">{row.note}</span> : null}
+                    </span>
+                  )}
+                  value={(
+                    <WorkStatusRowAction onClick={row.onAction} ariaLabel={row.actionAriaLabel}>{row.actionLabel}</WorkStatusRowAction>
+                  )}
+                  tooltip={row.tooltip}
+                />
+              )}
+            </LimitResetControl>
+          ) : null}
         </React.Fragment>
       ))}
     </WorkStatusCollapsibleSection>

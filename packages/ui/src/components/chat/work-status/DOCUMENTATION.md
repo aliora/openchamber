@@ -609,6 +609,21 @@ its full width while it fits, the name truncates first, and a status longer
 than the row less a stub of the name truncates too, with the full text in the
 row's tooltip.
 
+## Limit reset
+
+A configured Claude account ends with a limit reset row
+(`components/usage/LimitResetControl.tsx`, shared with the mobile usage cards).
+With an unused reset reported it reads "Full reset" with its last day and a
+Reset button. The button opens a two-step confirmation that names the account,
+says the reset works once, and says when the weekly limit renews anyway; the
+second step opens Anthropic's reset page. Usage is read again when the window
+next gets focus.
+
+Without one the row is a plain link to that page. Anthropic may hide a reset
+from OpenChamber, so the row neither claims one nor says there is none, and its
+tooltip warns that the browser may be signed in to another account. Why the page
+and not a request: see `packages/web/server/lib/quota/DOCUMENTATION.md`.
+
 ## Actions
 
 Rows that name something the app can already show are buttons:

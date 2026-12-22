@@ -54,6 +54,8 @@ type OpenAiUsagePayload = {
   };
 };
 
+type LimitReset = { grantId: string; expiresAt: number | null; weeklyResetsAt: number | null };
+
 type ProviderResult = {
   providerId: string;
   providerName: string;
@@ -63,6 +65,7 @@ type ProviderResult = {
   fetchedAt: number;
   error?: string;
   planLabel?: string | null;
+  limitReset?: LimitReset | null;
 };
 
 const asObject = (value: unknown): Record<string, unknown> | null => (
@@ -154,6 +157,7 @@ const buildResult = (data: {
   usage?: ProviderUsage | null;
   error?: string;
   planLabel?: string | null;
+  limitReset?: LimitReset | null;
 }): ProviderResult => {
   const result: ProviderResult = {
     providerId: data.providerId,
@@ -165,6 +169,7 @@ const buildResult = (data: {
     fetchedAt: Date.now(),
   };
   if (data.planLabel) result.planLabel = data.planLabel;
+  if (data.limitReset) result.limitReset = data.limitReset;
   return result;
 };
 
@@ -441,6 +446,7 @@ const CLAUDE_DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
 const CLAUDE_MAX_COOLDOWN_MS = 60 * 60 * 1000;
 let claudeCredentialFingerprint: string | null = null;
 let claudeCachedUsage: ProviderUsage | null = null;
+let claudeCachedLimitReset: LimitReset | null = null;
 let claudeCooldownUntil = 0;
 
 const claudeCooldownFromResponse = (response: Response): number => {
@@ -467,6 +473,7 @@ const buildClaudeRateLimitResult = (planLabel: string | null): ProviderResult =>
         configured: true,
         usage: claudeCachedUsage,
         planLabel,
+        limitReset: claudeCachedLimitReset,
       })
     : buildResult({
         providerId: 'claude',
@@ -544,6 +551,24 @@ const buildClaudeUsage = (payload: Record<string, unknown>): ProviderUsage => {
   return Object.keys(models).length ? { windows, models } : { windows };
 };
 
+// Mirrors `toLimitReset` in the web server's Claude transforms: the grant's
+// fields are undocumented, so anything unclear reads as no reset.
+const buildClaudeLimitReset = (offer: ReturnType<typeof asObject>): LimitReset | null => {
+  if (offer?.eligible !== true) return null;
+
+  const nextGrantId = asNonEmptyString(offer.next_grant_id);
+  const grants = Array.isArray(offer.grants) ? offer.grants : [];
+  const liveGrants = grants.flatMap((entry) => {
+    const grant = asObject(entry);
+    const grantId = asNonEmptyString(grant?.id) ?? asNonEmptyString(grant?.grant_id)
+      ?? (grants.length === 1 ? nextGrantId : null);
+    const expiresAt = toTimestamp(grant?.expires_at) ?? toTimestamp(grant?.ends_at);
+    return grantId && (expiresAt === null || expiresAt > Date.now()) ? [{ grantId, expiresAt }] : [];
+  });
+  const grant = liveGrants.find(({ grantId }) => grantId === nextGrantId) ?? liveGrants[0];
+  return grant ? { ...grant, weeklyResetsAt: toTimestamp(offer.weekly_resets_at) } : null;
+};
+
 const fetchClaudeQuota = async (): Promise<ProviderResult> => {
   const credential = await readClaudeCredential();
 
@@ -561,6 +586,7 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
   if (claudeCredentialFingerprint !== fingerprint) {
     claudeCredentialFingerprint = fingerprint;
     claudeCachedUsage = null;
+    claudeCachedLimitReset = null;
     claudeCooldownUntil = 0;
   }
   // An expired token answers 429, not 401, and would park the provider on
@@ -578,7 +604,7 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
   if (Date.now() < claudeCooldownUntil) return buildClaudeRateLimitResult(credential.planLabel);
 
   try {
-    const response = await fetch('https://api.anthropic.com/api/oauth/usage', {
+    const response = await fetch('https://api.anthropic.com/api/oauth/usage?cedar_ember=1', {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${credential.accessToken}`,
@@ -614,6 +640,7 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
     const payload = await response.json() as Record<string, unknown>;
     const usage = buildClaudeUsage(payload);
     claudeCachedUsage = usage;
+    claudeCachedLimitReset = buildClaudeLimitReset(asObject(payload.cedar_ember));
     return buildResult({
       providerId: 'claude',
       providerName: 'Claude',
@@ -621,6 +648,7 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
       configured: true,
       usage,
       planLabel: credential.planLabel,
+      limitReset: claudeCachedLimitReset,
     });
   } catch (error) {
     return buildResult({

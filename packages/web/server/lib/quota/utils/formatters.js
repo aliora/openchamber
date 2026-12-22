@@ -53,7 +53,7 @@ export const toUsageWindow = ({ usedPercent, windowSeconds, resetAt, valueLabel 
   };
 };
 
-export const buildResult = ({ providerId, providerName, ok, configured, usage, error, planLabel }) => ({
+export const buildResult = ({ providerId, providerName, ok, configured, usage, error, planLabel, limitReset }) => ({
   providerId,
   providerName,
   ok,
@@ -61,6 +61,7 @@ export const buildResult = ({ providerId, providerName, ok, configured, usage, e
   usage: usage ?? null,
   ...(error ? { error } : {}),
   ...(planLabel ? { planLabel } : {}),
+  limitReset: limitReset ?? undefined,
   fetchedAt: Date.now()
 });
 

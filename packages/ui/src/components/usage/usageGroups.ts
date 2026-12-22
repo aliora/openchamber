@@ -3,7 +3,7 @@ import { useSessionQuotaScope } from '@/hooks/useSessionEngineAccount';
 import { useI18n } from '@/lib/i18n';
 import { formatWindowLabel, QUOTA_PROVIDERS } from '@/lib/quota';
 import { useQuotaStore } from '@/stores/useQuotaStore';
-import type { QuotaProviderId, UsageWindow } from '@/types';
+import type { LimitReset, QuotaProviderId, UsageWindow } from '@/types';
 
 export type UsageLimitRow = {
   key: string;
@@ -19,6 +19,8 @@ export type UsageProviderGroup = {
   /** The engine account the usage was read for, when the provider has named accounts. */
   accountId?: string;
   rows: UsageLimitRow[];
+  /** The account's unused reset; null when none is reported, absent for providers without resets. */
+  limitReset?: LimitReset | null;
   /** Provider-level message: a fetch error, or "nothing reported". */
   status: string | null;
 };
@@ -88,12 +90,18 @@ export const useUsageProviderGroups = (): UsageProviderGroup[] => {
           status = t('header.services.noRateLimitsReported');
         }
 
+        const reported = result?.limitReset;
+        const limitReset = reported
+          ? { ...reported, weeklyResetsAt: reported.weeklyResetsAt ?? result.usage?.windows['7d']?.resetAt ?? null }
+          : null;
+
         return {
           providerId: providerMeta.id,
           providerName: providerMeta.name,
           planLabel: result?.planLabel,
           accountId: result?.accountId,
           rows,
+          limitReset: providerMeta.id === 'claude' && result?.configured ? limitReset : undefined,
           status,
         };
       });

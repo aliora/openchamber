@@ -14,6 +14,12 @@ const windowSchema = z.object({
 });
 const windowsSchema = z.record(z.string(), windowSchema);
 
+const limitResetSchema = z.object({
+  grantId: z.string(),
+  expiresAt: z.number().nullable(),
+  weeklyResetsAt: z.number().nullable(),
+});
+
 /** The deadline covers response bodies too, including transports that ignore abort. */
 export const fetchQuota = async (
   providerId: QuotaProviderId,
@@ -46,6 +52,8 @@ export const fetchQuota = async (
       accountId: z.string().optional(),
       error: z.string().optional(),
       planLabel: z.string().nullable().optional(),
+      // An unreadable reset offer must not take the usage down with it.
+      limitReset: limitResetSchema.nullable().optional().catch(undefined),
       usage: z.object({ windows: windowsSchema, models: z.record(z.string(), z.object({ windows: windowsSchema })).optional() }).nullable(),
       fetchedAt: z.number(),
     }).parse(payload);

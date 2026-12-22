@@ -29,6 +29,9 @@ describe('notification template locales', () => {
       const texts = NOTIFICATION_TEXT_BY_LOCALE[locale];
       expect(texts.readyTitle, locale).toContain('{agent_name}');
       expect(texts.readyMessage, locale).toContain('{model_name}');
+      expect(texts.limitResetBody, locale).toContain('{account}');
+      expect(texts.limitResetBodyUntil, locale).toContain('{account}');
+      expect(texts.limitResetBodyUntil, locale).toContain('{date}');
     }
   });
 

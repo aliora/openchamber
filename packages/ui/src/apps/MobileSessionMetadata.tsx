@@ -214,6 +214,8 @@ const SessionMetadataOverlay: React.FC<{
         return;
       }
       if (panelRef.current?.contains(target) || anchorRef.current?.contains(target)) return;
+      // A dialog opened from the panel is portaled out of it, and closing the panel would unmount the dialog.
+      if (target instanceof Element && target.closest('[data-slot^="dialog-"]')) return;
       onClose();
     };
 

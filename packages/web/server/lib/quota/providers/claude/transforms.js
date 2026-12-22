@@ -125,3 +125,33 @@ export const toClaudeUsage = (rawPayload) => {
 
   return { windows, models };
 };
+
+/**
+ * The one-time limit reset Anthropic sometimes grants, reported under the code
+ * name `cedar_ember`. The grant's own fields are undocumented, so anything that
+ * does not clearly say "eligible, with a live grant" reads as no reset.
+ *
+ * @param {unknown} rawPayload Parsed JSON body of the OAuth usage endpoint.
+ * @returns {{ grantId: string, expiresAt: number|null, weeklyResetsAt: number|null }|null}
+ */
+export const toLimitReset = (rawPayload, now = Date.now()) => {
+  const offer = asObject(asObject(rawPayload)?.cedar_ember);
+  if (offer?.eligible !== true) return null;
+
+  const nextGrantId = asNonEmptyString(offer.next_grant_id);
+  const grants = asArray(offer.grants);
+  const liveGrants = grants
+    .map((entry) => {
+      const grant = asObject(entry);
+      return {
+        grantId: asNonEmptyString(grant?.id) ?? asNonEmptyString(grant?.grant_id)
+          ?? (grants.length === 1 ? nextGrantId : null),
+        expiresAt: toTimestamp(grant?.expires_at) ?? toTimestamp(grant?.ends_at)
+      };
+    })
+    .filter(({ grantId, expiresAt }) => grantId && (expiresAt === null || expiresAt > now));
+  const grant = liveGrants.find(({ grantId }) => grantId === nextGrantId) ?? liveGrants[0];
+  if (!grant) return null;
+
+  return { ...grant, weeklyResetsAt: toTimestamp(offer.weekly_resets_at) };
+};

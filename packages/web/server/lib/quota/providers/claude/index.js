@@ -13,12 +13,13 @@ import path from 'path';
 
 import { buildResult } from '../../utils/index.js';
 import { findClaudeCredential } from './auth.js';
-import { toClaudeUsage } from './transforms.js';
+import { toClaudeUsage, toLimitReset } from './transforms.js';
 
 export const providerId = 'claude';
 export const providerName = 'Claude';
 
-const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
+// Without the query Anthropic answers `cedar_ember: null`, whatever the account holds.
+const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage?cedar_ember=1';
 const OAUTH_BETA_HEADER = 'oauth-2025-04-20';
 const DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
 const MAX_COOLDOWN_MS = 60 * 60 * 1000;
@@ -29,7 +30,7 @@ const SESSION_EXPIRED_ERROR = 'Claude session expired. Open Claude Code to sign 
  * aggressive rate limiting. Keyed by credential fingerprint so re-signing into
  * the same slot never serves the previous login's numbers.
  *
- * @type {Map<string, { cachedUsage: { fingerprint: string, usage: object, planLabel: string|null }|null, cooldownUntil: number, pendingFetch: Promise<object>|null, lastFingerprint: string|null }>}
+ * @type {Map<string, { cachedUsage: { fingerprint: string, usage: object, planLabel: string|null, limitReset: object|null }|null, cooldownUntil: number, pendingFetch: Promise<object>|null, lastFingerprint: string|null }>}
  */
 const statesByScope = new Map();
 
@@ -69,7 +70,8 @@ const cachedResultFor = (state, fingerprint, planLabel) => {
     ok: true,
     configured: true,
     usage: state.cachedUsage.usage,
-    planLabel: planLabel ?? state.cachedUsage.planLabel
+    planLabel: planLabel ?? state.cachedUsage.planLabel,
+    limitReset: state.cachedUsage.limitReset
   });
 };
 
@@ -137,7 +139,8 @@ const fetchQuotaUncoalesced = async (options, state) => {
 
   const { windows, models } = toClaudeUsage(payload);
   const usage = Object.keys(models).length > 0 ? { windows, models } : { windows };
-  state.cachedUsage = { fingerprint, usage, planLabel: credential.planLabel };
+  const limitReset = toLimitReset(payload);
+  state.cachedUsage = { fingerprint, usage, planLabel: credential.planLabel, limitReset };
 
   return buildResult({
     providerId,
@@ -145,7 +148,8 @@ const fetchQuotaUncoalesced = async (options, state) => {
     ok: true,
     configured: true,
     usage,
-    planLabel: credential.planLabel
+    planLabel: credential.planLabel,
+    limitReset
   });
 };
 

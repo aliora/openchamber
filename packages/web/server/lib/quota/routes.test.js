@@ -8,7 +8,7 @@ import { registerQuotaRoutes } from './routes.js';
 const roots = [];
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 
-const fixture = () => {
+const fixture = ({ limitReset, onLimitReset } = {}) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quota-accounts-'));
   roots.push(root);
   const accounts = new EngineAccounts({ root });
@@ -17,6 +17,7 @@ const fixture = () => {
   const providerListCalls = [];
   registerQuotaRoutes({ get: (route, handler) => handlers.set(route, handler) }, {
     accounts,
+    onLimitReset,
     getQuotaProviders: async () => ({
       listConfiguredQuotaProviders: async (optionsByProvider) => {
         providerListCalls.push(optionsByProvider);
@@ -24,7 +25,7 @@ const fixture = () => {
       },
       fetchQuotaForProvider: async (providerId, scope) => {
         calls.push({ providerId, scope });
-        return { providerId, ok: true, configured: true, usage: { windows: {} } };
+        return { providerId, ok: true, configured: true, usage: { windows: {} }, limitReset };
       },
     }),
   });
@@ -80,6 +81,20 @@ describe('quota account scope', () => {
     expect(f.providerListCalls[0]).toEqual({
       claude: { accountId: profile.id, configDir: f.accounts.home('claude', profile.id) },
     });
+  });
+
+  it('hands an account\'s limit reset to the notice, and nothing when there is none', async () => {
+    const notices = [];
+    const onLimitReset = (notice) => { notices.push(notice); };
+    const limitReset = { grantId: 'reset-1', expiresAt: null, weeklyResetsAt: null };
+    const f = fixture({ limitReset, onLimitReset });
+    const profile = f.accounts.create('claude', 'Work');
+    expect((await f.request('claude', profile.id)).body).toMatchObject({ accountId: profile.id, limitReset });
+    await f.request('claude', 'default');
+    expect(notices.map(({ account }) => [account.id, account.label])).toEqual([[profile.id, 'Work'], ['default', 'Default']]);
+
+    await fixture({ onLimitReset }).request('claude', 'default');
+    expect(notices).toHaveLength(2);
   });
 
   it('fails closed when registry metadata is unreadable', async () => {

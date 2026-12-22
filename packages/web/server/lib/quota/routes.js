@@ -10,7 +10,7 @@ const resolveProviderScope = (accounts, providerId, requestedAccountId) => {
   return providerId === 'antigravity' ? { ...scope, env: accounts.environment(providerId, account.id) } : scope;
 };
 
-export function registerQuotaRoutes(app, { getQuotaProviders, accounts = new EngineAccounts() }) {
+export function registerQuotaRoutes(app, { getQuotaProviders, accounts = new EngineAccounts(), onLimitReset }) {
   app.get('/api/quota/providers', async (_req, res) => {
     try {
       const optionsByProvider = {};
@@ -35,6 +35,9 @@ export function registerQuotaRoutes(app, { getQuotaProviders, accounts = new Eng
       const result = scope.accountId === 'default'
         ? await fetchQuotaForProvider(providerId)
         : await fetchQuotaForProvider(providerId, scope);
+      if (result.limitReset && onLimitReset) {
+        void onLimitReset({ account: accounts.resolve(providerId, scope.accountId), limitReset: result.limitReset });
+      }
       res.json({ ...result, accountId: scope.accountId });
     } catch (error) {
       console.error('Failed to fetch quota:', error);

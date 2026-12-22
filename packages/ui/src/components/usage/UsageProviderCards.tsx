@@ -1,9 +1,13 @@
 import React from 'react';
+import { Button } from '@/components/ui/button';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
+import { useEngineAccountName } from '@/hooks/useSessionEngineAccount';
+import { useI18n } from '@/lib/i18n';
 import { formatQuotaResetLabel, formatQuotaValueLabel } from '@/lib/quota';
 import { cn } from '@/lib/utils';
 import type { TimeFormatPreference } from '@/stores/useUIStore';
-import type { UsageWindow } from '@/types';
+import type { LimitReset, UsageWindow } from '@/types';
+import { LimitResetControl } from './LimitResetControl';
 import type { UsageProviderGroup } from './usageGroups';
 
 const getWindowValueClass = (window: UsageWindow): string => {
@@ -12,6 +16,28 @@ const getWindowValueClass = (window: UsageWindow): string => {
   if (usedPercent >= 80) return 'text-[var(--status-error)]';
   if (usedPercent >= 50) return 'text-[var(--status-warning)]';
   return 'text-foreground';
+};
+
+const LimitResetCardRow: React.FC<{ group: UsageProviderGroup; limitReset: LimitReset | null }> = ({ group, limitReset }) => {
+  const { t } = useI18n();
+  const accountName = useEngineAccountName();
+  const account = group.accountId ? accountName(group.providerId, group.accountId) : undefined;
+  return (
+    <LimitResetControl
+      accountName={account ? t('chat.workStatus.usage.providerAccount', { provider: group.providerName, account }) : group.providerName}
+      limitReset={limitReset}
+    >
+      {(row) => (
+        <div className="mt-1.5 flex min-w-0 items-center justify-between gap-3">
+          <span className="min-w-0 flex-1">
+            <span className="block truncate typography-ui-label text-muted-foreground">{row.label}</span>
+            {row.note ? <span className="block typography-micro text-muted-foreground">{row.note}</span> : null}
+          </span>
+          <Button size="xs" variant="outline" onClick={row.onAction} aria-label={row.actionAriaLabel}>{row.actionLabel}</Button>
+        </div>
+      )}
+    </LimitResetControl>
+  );
 };
 
 /**
@@ -86,6 +112,8 @@ export const UsageProviderCards: React.FC<{
         {group.status && group.rows.length > 0 ? (
           <div className="mt-1.5 typography-micro text-muted-foreground">{group.status}</div>
         ) : null}
+
+        {group.limitReset !== undefined ? <LimitResetCardRow group={group} limitReset={group.limitReset} /> : null}
       </div>
     ))}
   </div>

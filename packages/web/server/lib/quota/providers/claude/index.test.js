@@ -70,6 +70,24 @@ describe('Claude quota provider', () => {
     expect(result.usage.windows['5h'].usedPercent).toBe(5);
   });
 
+  it('asks for the limit reset in the same request and keeps it through a rate limit', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        ...PAYLOAD,
+        cedar_ember: { eligible: true, grants: [{ id: 'reset-1', expires_at: '2099-01-01T00:00:00Z' }] },
+      }))
+      .mockResolvedValueOnce(errorResponse(429));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const limitReset = { grantId: 'reset-1', expiresAt: Date.parse('2099-01-01T00:00:00Z'), weeklyResetsAt: null };
+    expect((await fetchQuota()).limitReset).toEqual(limitReset);
+    expect((await fetchQuota()).limitReset).toEqual(limitReset);
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init.method ?? 'GET'])).toEqual([
+      ['https://api.anthropic.com/api/oauth/usage?cedar_ember=1', 'GET'],
+      ['https://api.anthropic.com/api/oauth/usage?cedar_ember=1', 'GET'],
+    ]);
+  });
+
   it('coalesces concurrent refreshes into one Anthropic request', async () => {
     let resolveResponse;
     const fetchMock = vi.fn().mockReturnValue(new Promise((resolve) => {

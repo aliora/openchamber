@@ -1,4 +1,5 @@
 export type {
+  LimitReset,
   QuotaProviderId,
   UsageWindow,
   ProviderResult
