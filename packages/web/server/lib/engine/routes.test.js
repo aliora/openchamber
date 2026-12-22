@@ -225,6 +225,17 @@ describe('engine routes', () => {
     expect(unknown.status).toBe(400);
   });
 
+  it('lists an archived session with its archive time until it is restored', async () => {
+    const { id } = (await request('/api/session', { body: { title: 'Done' } })).body.data;
+    const archivedTime = async () => (await request('/api/session')).body.data.find((session) => session.id === id).time.archived;
+
+    await request(`/api/session/${id}`, { method: 'PATCH', body: { archived: true } });
+    expect(await archivedTime()).toBeGreaterThan(0);
+
+    await request(`/api/session/${id}`, { method: 'PATCH', body: { archived: false } });
+    expect(await archivedTime()).toBeUndefined();
+  });
+
   it('treats a stored session without an engine as a default-engine session', async () => {
     const legacy = await store.createSession({ title: 'Before engines', cwd: '/work' });
     const res = await request(`/api/session/${legacy.id}`);

@@ -70,7 +70,13 @@ const formatWireSession = (session, adapter) => {
     projectID: session.projectID || 'default',
     agent: adapter.id,
     model: wireModelRef(session, adapter),
-    time: { created: session.createdAt || Date.now(), updated: session.updatedAt || Date.now() },
+    time: {
+      created: session.createdAt || Date.now(),
+      updated: session.updatedAt || Date.now(),
+      // The store keeps a flag only. Without a time here clients list the
+      // session as active again after their next load.
+      ...(session.archived ? { archived: session.updatedAt || Date.now() } : {}),
+    },
     tokens: session.tokens || { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     cost: session.cost || 0,
   };
