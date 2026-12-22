@@ -8,6 +8,7 @@ import { compact, partIds } from "@/lib/opencode/model"
 import { readSubagentRun } from "@/lib/opencode/subagent-run"
 import { readDispatchedSessionResult } from "@/lib/opencode/dispatched-session"
 import { readWorkflowReport } from "@/lib/workflows/report"
+import { isSpaceArchiveDirectory } from "@/lib/spaces/space-archives"
 import { Binary } from "./binary"
 import { useSessionUIStore } from "./session-ui-store"
 import { useInputStore } from "./input-store"
@@ -1831,6 +1832,10 @@ async function restoreSessionTree(
   const root = entityById.get(rootId)
   if (root && !isRestorableOnItsOwn(root, entityById)) {
     recordSessionActionFailure(rootId, new Error("a subsession is restored with its parent"))
+    return { restoredIds: [], failedIds: [rootId] }
+  }
+  if (isSpaceArchiveDirectory(getSessionDirectory(rootId))) {
+    recordSessionActionFailure(rootId, new Error("the chats of a deleted space are read-only"))
     return { restoredIds: [], failedIds: [rootId] }
   }
   // Read before the root changes state: the walk follows the archived records.

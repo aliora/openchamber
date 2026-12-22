@@ -15,6 +15,7 @@ import type { BulkDeleteSessionsConfirmState } from '../shell/ConfirmDialogs';
 const EMPTY_SESSIONS_BY_ID = new Map<string, { time?: { archived?: number | null } }>();
 
 type Args = {
+  archivePage: boolean;
   isInlineEditing: boolean;
   showDeletionDialog: boolean;
   foldersMap: Record<string, SessionFolder[]>;
@@ -98,6 +99,7 @@ export const useSidebarBulkActions = (args: Args) => {
     return { description: error ? `${titles}: ${describeSessionActionError(error, t)}` : titles };
   }, [sessionTitles, t]);
   const {
+    archivePage,
     isInlineEditing,
     showDeletionDialog,
     foldersMap,
@@ -112,7 +114,7 @@ export const useSidebarBulkActions = (args: Args) => {
     setBulkDeleteConfirm,
   } = args;
 
-  const selectionModeEnabled = useSessionMultiSelectStore((state) => state.enabled);
+  const selectionModeEnabled = useSessionMultiSelectStore((state) => (archivePage ? state.archiveEnabled : state.enabled));
   const selectedIdsSize = useSessionMultiSelectStore((state) => state.selectedIds.size);
   const hasSelection = selectedIdsSize > 0;
   const selectedIds = useSessionMultiSelectStore((state) => state.selectedIds);

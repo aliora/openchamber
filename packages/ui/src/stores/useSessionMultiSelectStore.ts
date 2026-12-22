@@ -4,6 +4,8 @@ import type { SessionRowOrderEntry } from '@/components/session/sidebar/sessions
 
 interface SessionMultiSelectState {
   enabled: boolean;
+  /** The Archive page selects in its own list; it and the sidebar never select at once. */
+  archiveEnabled: boolean;
   selectedIds: Set<string>;
   /** The project every selected session belongs to; null once the selection spans several. */
   scopeKey: string | null;
@@ -15,6 +17,7 @@ interface SessionMultiSelectActions {
   enable: () => void;
   disable: () => void;
   toggleMode: () => void;
+  toggleArchiveMode: () => void;
   toggleSelected: (id: string, scope: string | null, descendants?: string[], rowKey?: string) => void;
   setRange: (fromRowKey: string | null, toRowKey: string, entries: readonly SessionRowOrderEntry[], descendantIds: readonly string[], scope: string | null, descendantsById?: Map<string, string[]>) => void;
   replaceAll: (ids: string[], scope: string | null) => void;
@@ -23,6 +26,15 @@ interface SessionMultiSelectActions {
 }
 
 type SessionMultiSelectStore = SessionMultiSelectState & SessionMultiSelectActions;
+
+const emptySelection = () => ({
+  enabled: false,
+  archiveEnabled: false,
+  selectedIds: new Set<string>(),
+  scopeKey: null,
+  anchorId: null,
+  anchorRowKey: null,
+});
 
 const expandWithDescendants = (ids: Iterable<string>, descendantsById?: Map<string, string[]>): string[] => {
   if (!descendantsById) {
@@ -52,27 +64,23 @@ const mergeScope = (state: SessionMultiSelectState, scope: string | null): strin
 );
 
 export const useSessionMultiSelectStore = create<SessionMultiSelectStore>()((set, get) => ({
-  enabled: false,
-  selectedIds: new Set<string>(),
-  scopeKey: null,
-  anchorId: null,
-  anchorRowKey: null,
+  ...emptySelection(),
 
   enable: () => {
     if (get().enabled) return;
-    set({ enabled: true });
+    set({ ...emptySelection(), enabled: true });
   },
 
   disable: () => {
-    set({ enabled: false, selectedIds: new Set(), scopeKey: null, anchorId: null, anchorRowKey: null });
+    set(emptySelection());
   },
 
   toggleMode: () => {
-    if (get().enabled) {
-      set({ enabled: false, selectedIds: new Set(), scopeKey: null, anchorId: null, anchorRowKey: null });
-    } else {
-      set({ enabled: true });
-    }
+    set((state) => ({ ...emptySelection(), enabled: !state.enabled }));
+  },
+
+  toggleArchiveMode: () => {
+    set((state) => ({ ...emptySelection(), archiveEnabled: !state.archiveEnabled }));
   },
 
   toggleSelected: (id, scope, descendants, rowKey) => {

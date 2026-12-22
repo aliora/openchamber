@@ -24,6 +24,9 @@ import { useGlobalSyncStore } from '@/sync/global-sync-store';
 import { loadWorktreeArchives, useWorktreeArchivesByProject } from '@/lib/worktrees/worktreeArchive';
 import { ArchivedWorktreeRow } from './archive/ArchivedWorktreeRow';
 import { useWorktreeArchiveActions } from './archive/useWorktreeArchiveActions';
+import { SessionBulkActions } from '@/components/session/sidebar/folders/SessionBulkActions';
+import { SessionRowOrderProvider, type SessionRowOrderEntry } from '@/components/session/sidebar/sessions/sessionRowOrder';
+import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 
 /**
  * A group in the panel on the left: a project with its worktrees (archived
@@ -46,6 +49,12 @@ const OTHER_BUCKET_KEY = '\u0000other';
 // Bound the mounted DOM: archives grow into the hundreds; batch rendering
 // keeps the list responsive without a virtualizer.
 const PAGE_SIZE = 100;
+
+// The page has no session folders, so the bar's folder actions have no scope.
+const NO_FOLDER_SCOPES: [] = [];
+const NO_DESCENDANT_IDS: string[] = [];
+const getNoFolderScopes = () => NO_FOLDER_SCOPES;
+const ignoreFolderRename = () => {};
 
 // Subsessions of one parent sit together, at the place of the first of them.
 const groupByParent = (sessions: Session[]): Session[] => {
@@ -249,6 +258,57 @@ export function ArchiveSessionsView({ layout, onLeave, initialQuery = '' }: {
     onLeave();
   }, [onLeave, setCurrentSession]);
 
+  const selecting = useSessionMultiSelectStore((state) => state.archiveEnabled);
+  const selectedIds = useSessionMultiSelectStore((state) => state.selectedIds);
+  const toggleSelecting = useSessionMultiSelectStore((state) => state.toggleArchiveMode);
+  React.useEffect(() => () => {
+    const selection = useSessionMultiSelectStore.getState();
+    if (selection.archiveEnabled) selection.disable();
+  }, []);
+  const selectionEntries: SessionRowOrderEntry[] = [...worktreeGroups.flatMap((group) => group.sessions), ...visibleSessions]
+    .map((session) => ({ id: session.id, rowKey: session.id, scopeKey: null, archived: true }));
+  const sessionsById = React.useMemo(() => new Map(listedSessions.map((session) => [session.id, session])), [listedSessions]);
+
+  const activateRow = (session: Session, extendRange: boolean) => {
+    if (!selecting) {
+      openSession(session);
+      return;
+    }
+    const selection = useSessionMultiSelectStore.getState();
+    if (extendRange) selection.setRange(selection.anchorRowKey, session.id, selectionEntries, NO_DESCENDANT_IDS, null);
+    else selection.toggleSelected(session.id, null);
+  };
+  const selectionMark = (session: Session) => (selecting ? (
+    <Icon
+      name={selectedIds.has(session.id) ? 'checkbox' : 'checkbox-blank'}
+      className={cn('size-[18px] shrink-0', selectedIds.has(session.id) ? 'text-primary' : 'text-muted-foreground')}
+    />
+  ) : null);
+  const bulkActions = (
+    <SessionRowOrderProvider entries={selectionEntries} descendantIds={NO_DESCENDANT_IDS} sessionsById={sessionsById}>
+      <SessionBulkActions
+        archivePage
+        touch={layout === 'mobile'}
+        getFolderScopesForProject={getNoFolderScopes}
+        isInlineEditing={false}
+        startFolderRename={ignoreFolderRename}
+      />
+    </SessionRowOrderProvider>
+  );
+  const selectButton = totalCount > 0 ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size={layout === 'mobile' ? 'lg' : 'default'}
+      className="shrink-0 self-start text-muted-foreground"
+      aria-pressed={selecting}
+      onClick={toggleSelecting}
+    >
+      <Icon name="checkbox-multiple" className="size-4" />
+      {t('sessions.sidebar.header.actions.selectSessions')}
+    </Button>
+  ) : null;
+
   const restoreSession = React.useCallback((session: Session) => {
     void unarchiveSession(session.id).then((success) => {
       if (success) {
@@ -308,9 +368,9 @@ export function ArchiveSessionsView({ layout, onLeave, initialQuery = '' }: {
     // project, a deleted space's chats, everything else) become a row of
     // chips that scrolls sideways; a project's archived worktrees are tiles
     // holding their sessions above its loose ones. Touch has no hover, so
-    // Restore and a worktree's Delete are always shown. Deleting a session
-    // stays on the desktop, whose confirmation dialog the mobile shell does
-    // not mount.
+    // Restore and a worktree's Delete are always shown. Sessions are deleted
+    // by selecting them: the mobile shell does not mount the dialog of the
+    // desktop's per-row Delete, while the selection bar brings its own.
     const renderMobileSessionRow = (session: Session, index: number, rows: Session[], inTile: boolean) => {
       const sessionDirectory = normalizePath(resolveGlobalSessionDirectory(session)) ?? '';
       const title = session.title || t('sessions.sidebar.session.untitled');
@@ -329,10 +389,12 @@ export function ArchiveSessionsView({ layout, onLeave, initialQuery = '' }: {
           <div className="flex items-center pe-1.5">
             <button
               type="button"
-              className={cn('flex min-h-10 min-w-0 flex-1 items-center py-1 pe-2 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', indent)}
+              className={cn('flex min-h-10 min-w-0 flex-1 items-center gap-2.5 py-1 pe-2 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', indent)}
               style={{ touchAction: 'manipulation' }}
-              onClick={() => openSession(session)}
+              onClick={() => activateRow(session, false)}
+              aria-pressed={selecting ? selectedIds.has(session.id) : undefined}
             >
+              {selectionMark(session)}
               <span className="flex min-w-0 flex-1 flex-col">
                 <span dir="auto" className="block truncate oc-ui-start-align typography-ui-label text-foreground">{title}</span>
                 <span className="flex items-center gap-2.5 typography-micro text-muted-foreground">
@@ -343,7 +405,7 @@ export function ArchiveSessionsView({ layout, onLeave, initialQuery = '' }: {
                 </span>
               </span>
             </button>
-            {restorable ? (
+            {restorable && !selecting ? (
               <Button
                 type="button"
                 variant="ghost"
@@ -395,12 +457,15 @@ export function ArchiveSessionsView({ layout, onLeave, initialQuery = '' }: {
             </div>
           ) : null}
           {totalCount > 0 || sessionsStatus === 'ready' ? (
-            <p className="px-4 typography-micro text-muted-foreground">{countLabel}</p>
+            <div className="flex min-h-9 items-center justify-between ps-4 pe-1.5">
+              <p className="typography-micro text-muted-foreground">{countLabel}</p>
+              {selectButton}
+            </div>
           ) : null}
         </div>
         <div
           className="min-h-0 flex-1 overflow-y-auto pt-1"
-          style={{ paddingBottom: 'calc(0.5rem + var(--oc-safe-area-bottom, 0px))' }}
+          style={{ paddingBottom: selecting ? '0.5rem' : 'calc(0.5rem + var(--oc-safe-area-bottom, 0px))' }}
         >
           {worktreeGroups.length > 0 ? (
             <div className={cn('space-y-2 px-3', visibleSessions.length > 0 && 'pb-3')}>
@@ -423,6 +488,7 @@ export function ArchiveSessionsView({ layout, onLeave, initialQuery = '' }: {
             : visibleSessions.map((session, index) => renderMobileSessionRow(session, index, visibleSessions, false))}
           {showMoreButton}
         </div>
+        <div className="shrink-0" style={{ paddingBottom: selecting ? 'var(--oc-safe-area-bottom, 0px)' : undefined }}>{bulkActions}</div>
         {archiveActions.dialog}
       </div>
     );
@@ -486,20 +552,24 @@ export function ArchiveSessionsView({ layout, onLeave, initialQuery = '' }: {
                   ) : null}
                   <div
                     className={cn(
-                      'group relative flex cursor-pointer items-center gap-3 rounded-md py-1 pe-2 transition-[padding] hover:bg-interactive-hover/40 hover:pe-14 focus-within:pe-14',
+                      'group relative flex cursor-pointer items-center gap-3 rounded-md py-1 pe-2 transition-[padding] hover:bg-interactive-hover/40',
+                      !selecting && 'hover:pe-14 focus-within:pe-14',
                       // In a worktree's tile the titles line up with the worktree's name, past its icon.
                       indent ? (session.parentID ? 'ps-[2.875rem]' : 'ps-[1.875rem]') : (session.parentID ? 'ps-6' : 'ps-2'),
                     )}
-                    onClick={() => openSession(session)}
+                    onClick={(event) => activateRow(session, event.shiftKey)}
+                    onMouseDown={(event) => { if (selecting && event.shiftKey) event.preventDefault(); }}
                     role="button"
+                    aria-pressed={selecting ? selectedIds.has(session.id) : undefined}
                     tabIndex={0}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault();
-                        openSession(session);
+                        activateRow(session, event.shiftKey);
                       }
                     }}
                   >
+                    {selectionMark(session)}
                     <span dir="auto" className="min-w-0 flex-1 truncate oc-ui-start-align typography-ui-label text-foreground">
                       {session.title || t('sessions.sidebar.session.untitled')}
                     </span>
@@ -511,7 +581,7 @@ export function ArchiveSessionsView({ layout, onLeave, initialQuery = '' }: {
                     <span className="flex-shrink-0 text-[0.72rem] text-muted-foreground">
                       {formatSessionDateLabel(session.time?.archived ?? session.time?.updated ?? session.time?.created ?? Date.now())}
                     </span>
-                    {restorable ? <button
+                    {restorable && !selecting ? <button
                       type="button"
                       onClick={(event) => {
                         event.stopPropagation();
@@ -522,7 +592,7 @@ export function ArchiveSessionsView({ layout, onLeave, initialQuery = '' }: {
                     >
                       <Icon name="inbox-unarchive" className="h-3.5 w-3.5" />
                     </button> : null}
-                    <button
+                    {selecting ? null : <button
                       type="button"
                       onClick={(event) => {
                         event.stopPropagation();
@@ -532,7 +602,7 @@ export function ArchiveSessionsView({ layout, onLeave, initialQuery = '' }: {
                       aria-label={t('sessions.archivePage.deleteSessionAria', { title: session.title || t('sessions.sidebar.session.untitled') })}
                     >
                       <Icon name="delete-bin" className="h-3.5 w-3.5" />
-                    </button>
+                    </button>}
                   </div>
                 </React.Fragment>
               );
@@ -558,7 +628,7 @@ export function ArchiveSessionsView({ layout, onLeave, initialQuery = '' }: {
               selectedKey === bucket.key,
               () => selectBucket(bucket.key),
               bucket.directory || undefined,
-              bucket.sessions.length > 0 ? bucket.sessions : undefined,
+              bucket.sessions.length > 0 && !selecting ? bucket.sessions : undefined,
               bucket.kind === 'space',
             ))}
           </div>
@@ -576,7 +646,9 @@ export function ArchiveSessionsView({ layout, onLeave, initialQuery = '' }: {
               <span className="flex h-8 flex-shrink-0 items-center self-start typography-micro text-muted-foreground">
                 {countLabel}
               </span>
+              {selectButton}
             </div>
+            <div className="mx-auto w-full max-w-3xl">{bulkActions}</div>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-3">

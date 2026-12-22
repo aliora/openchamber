@@ -15,6 +15,8 @@ const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
+const { useSessionMultiSelectStore } = await import('@/stores/useSessionMultiSelectStore');
+const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { ArchiveSessionsView, ArchiveView } = await import('./ArchiveView');
 const initialUI = useUIStore.getState();
 const initialSessions = useGlobalSessionsStore.getState();
@@ -184,3 +186,50 @@ test('an empty archive is not reported before the session list has loaded, or af
   await act(async () => { useGlobalSessionsStore.setState({ status: 'ready' }); });
   expect(emptyText()).toBe('No archived sessions');
 });
+
+for (const layout of ['page', 'mobile'] as const) {
+  test(`selecting on the ${layout} archive restores the rows on screen and keeps the failed one selected`, async () => {
+    const requested: string[][] = [];
+    const unarchiveSessions = useSessionUIStore.getState().unarchiveSessions;
+    useSessionUIStore.setState({
+      unarchiveSessions: async (ids) => {
+        requested.push(ids);
+        return { restoredIds: ['ses_a'], failedIds: ['ses_b'] };
+      },
+    });
+    useGlobalSessionsStore.setState({
+      archivedSessions: [session('ses_a', 'Release notes', 4), session('ses_b', 'Release fix', 3), session('ses_c', 'Login fix', 2)],
+      activeSessions: [],
+      status: 'ready',
+    });
+    let left = 0;
+    const click = async (label: string) => {
+      const target = [...document.querySelectorAll<HTMLElement>('button, [role="button"]')]
+        .find((element) => element.getAttribute('aria-label') === label || element.textContent?.startsWith(label));
+      if (!target) throw new Error(`${label} missing`);
+      await act(async () => { target.click(); });
+    };
+    const selected = () => [...useSessionMultiSelectStore.getState().selectedIds];
+    try {
+      await act(async () => root.render(
+        <I18nProvider><ArchiveSessionsView layout={layout} initialQuery="release" onLeave={() => { left += 1; }} /></I18nProvider>,
+      ));
+      await click('Select sessions');
+      expect(document.querySelector('[aria-label="Restore Release notes"]')).toBeNull();
+      await click('Release notes');
+      expect(selected()).toEqual(['ses_a']);
+      expect(left).toBe(0);
+      await click('Select all');
+      expect(selected().sort()).toEqual(['ses_a', 'ses_b']);
+      await click('Restore');
+      expect(requested.map((ids) => ids.sort())).toEqual([['ses_a', 'ses_b']]);
+      expect(selected()).toEqual(['ses_b']);
+      expect(useSessionMultiSelectStore.getState().enabled).toBe(false);
+      await act(async () => root.render(null));
+      expect(useSessionMultiSelectStore.getState().archiveEnabled).toBe(false);
+      expect(selected()).toEqual([]);
+    } finally {
+      useSessionUIStore.setState({ unarchiveSessions });
+    }
+  });
+}

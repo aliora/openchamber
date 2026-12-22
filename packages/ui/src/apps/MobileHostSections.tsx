@@ -22,6 +22,7 @@ import { useHostConnection } from '@/lib/hosts/runtime/useHostConnection';
 import type { HostDescriptor } from '@/lib/hosts/types';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 
 import { mobileHostSessionOpener } from './mobileHostSessionOpener';
 import { ACTIVE_HOST_PLACEHOLDER_KEY, useMobileHostOrder } from './useMobileHostOrder';
@@ -47,6 +48,7 @@ const MobileHostHeader: React.FC<{
   onNewSession?: () => void;
 }> = ({ host, label, expanded, onToggle, dotClass, statusLabel, showStatus, onNewSession }) => {
   const { t } = useI18n();
+  const selecting = useSessionMultiSelectStore((state) => state.enabled);
   const toggle = (
     <button
       type="button"
@@ -65,7 +67,7 @@ const MobileHostHeader: React.FC<{
       {showStatus ? <span className="min-w-0 truncate typography-micro text-muted-foreground">{statusLabel}</span> : null}
     </button>
   );
-  if (!onNewSession) return toggle;
+  if (!onNewSession || selecting) return toggle;
   return (
     <div className="flex items-center border-t border-border/60 pe-2 [&>button:first-child]:border-t-0">
       {toggle}
@@ -214,6 +216,9 @@ const useMobileHostOpen = (onOpened: () => void) => {
   const { t } = useI18n();
   const formatLabel = useHostLabelFormatter();
   return React.useCallback((host: HostDescriptor, target: HostOpenTarget) => {
+    // Only this server's sessions can be selected, and moving to another one
+    // would drop the selection.
+    if (useSessionMultiSelectStore.getState().enabled) return;
     const label = formatLabel(host);
     onOpened();
     void mobileHostSessionOpener.open({

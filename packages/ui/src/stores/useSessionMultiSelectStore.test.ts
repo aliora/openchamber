@@ -54,4 +54,14 @@ describe('useSessionMultiSelectStore logical ranges', () => {
     expect([...useSessionMultiSelectStore.getState().selectedIds]).toEqual(['session-a', 'session-c']);
     expect(useSessionMultiSelectStore.getState().scopeKey).toBeNull();
   });
+
+  test('the archive page and the sidebar never select at once', () => {
+    const { toggleMode, toggleArchiveMode, toggleSelected } = useSessionMultiSelectStore.getState();
+    toggleMode();
+    toggleSelected('session-a', 'project-a');
+    toggleArchiveMode();
+    expect(useSessionMultiSelectStore.getState()).toMatchObject({ enabled: false, archiveEnabled: true, selectedIds: new Set() });
+    toggleMode();
+    expect(useSessionMultiSelectStore.getState()).toMatchObject({ enabled: true, archiveEnabled: false });
+  });
 });

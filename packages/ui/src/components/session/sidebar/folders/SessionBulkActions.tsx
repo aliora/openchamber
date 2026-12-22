@@ -8,13 +8,15 @@ import { useSidebarBulkActions } from './useSidebarBulkActions';
 
 type Props = {
   touch: boolean;
+  /** Acts on the Archive page's selection instead of the sidebar's. */
+  archivePage?: boolean;
   getFolderScopesForProject: (projectId: string) => readonly { scopeKey: string; directory: string | null }[];
   isInlineEditing: boolean;
   startFolderRename: (scopeKey: string, folder: { id: string; name: string }) => void;
 };
 
 /** Owns the sidebar selection projection and its destructive confirmation. */
-export function SessionBulkActions({ touch, getFolderScopesForProject, isInlineEditing, startFolderRename }: Props): React.ReactNode {
+export function SessionBulkActions({ touch, archivePage = false, getFolderScopesForProject, isInlineEditing, startFolderRename }: Props): React.ReactNode {
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = React.useState<BulkDeleteSessionsConfirmState>(null);
   const showDeletionDialog = useUIStore((state) => state.showDeletionDialog);
   const setShowDeletionDialog = useUIStore((state) => state.setShowDeletionDialog);
@@ -26,6 +28,7 @@ export function SessionBulkActions({ touch, getFolderScopesForProject, isInlineE
   const unarchiveSessions = useSessionUIStore((state) => state.unarchiveSessions);
   const deleteSessions = useSessionUIStore((state) => state.deleteSessions);
   const bulk = useSidebarBulkActions({
+    archivePage,
     isInlineEditing,
     showDeletionDialog,
     foldersMap,
@@ -50,7 +53,7 @@ export function SessionBulkActions({ touch, getFolderScopesForProject, isInlineE
       selectedCount={bulk.selectedIdsSize}
       scopeKey={bulk.derivedSelectionScope}
       scopeFolders={bulk.bulkScopeFolders}
-      archivedBucket={bulk.bulkScopeIsArchived}
+      archivedBucket={archivePage || bulk.bulkScopeIsArchived}
       onMoveToFolder={bulk.handleBulkMoveToFolder}
       onCreateFolderAndMove={bulk.handleBulkCreateFolderAndMove}
       onRemoveFromFolder={bulk.handleBulkRemoveFromFolder}

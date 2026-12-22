@@ -6,6 +6,7 @@ import { Window } from 'happy-dom';
 import { BulkActionBar } from '@/components/session/sidebar/folders/BulkActionBar';
 import { I18nProvider } from '@/lib/i18n';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
+import { MobileHostModelHeader } from './MobileHostSections';
 import { MobileSwipeActionsRow, ROW_ACTIONS_WIDTH } from './MobileSessionSwipe';
 
 const LONGER_THAN_LONG_PRESS_MS = 600;
@@ -117,4 +118,26 @@ test('the phone bar names its actions and disables them until something is selec
   expect(button('Archive')).toBeUndefined();
   await act(async () => button('Restore')?.click());
   expect(calls.at(-1)).toBe('restore');
+});
+
+test('a server header keeps only its fold while selecting', async () => {
+  let toggles = 0;
+  await act(async () => root.render(
+    <I18nProvider>
+      <MobileHostModelHeader
+        header={{ kind: 'active', descriptor: { id: 'desk', label: 'Desk', kind: 'direct', displayUrl: 'http://desk.local', runtimeKey: 'host:desk', monitored: true } }}
+        collapsed={false}
+        onToggle={() => { toggles += 1; }}
+        onNewSession={() => {}}
+        onOpened={() => {}}
+      />
+    </I18nProvider>,
+  ));
+  expect(container.querySelectorAll('button')).toHaveLength(2);
+
+  await act(async () => useSessionMultiSelectStore.getState().enable());
+  const buttons = container.querySelectorAll('button');
+  expect(buttons).toHaveLength(1);
+  await act(async () => buttons[0]?.click());
+  expect(toggles).toBe(1);
 });

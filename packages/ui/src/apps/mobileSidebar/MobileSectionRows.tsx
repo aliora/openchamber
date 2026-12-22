@@ -9,6 +9,7 @@ import { FileTreeChevron } from '@/components/views/files/FileTreeRowParts';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
+import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { MobileProjectIcon } from '../MobileProjectIcon';
 import { MobileSwipeActionsRow, ROW_ACTION_SLOT_WIDTH } from '../MobileSessionSwipe';
 import type { MobileTreeGeometry } from './mobileSidebarGeometry';
@@ -77,7 +78,8 @@ const HeaderIconButton: React.FC<{ icon: 'add' | 'node-tree'; label: string; onC
 
 /**
  * A project's header: a tap folds it, the buttons start a worktree or a
- * session there, and swiping reveals Remove (two taps) and Edit.
+ * session there, and swiping reveals Remove (two taps) and Edit. While
+ * selecting only the fold stays: the rest would leave the selection.
  */
 export const MobileProjectHeader: React.FC<{
   row: Extract<SessionSidebarRow, { kind: 'project-header' }>;
@@ -90,6 +92,7 @@ export const MobileProjectHeader: React.FC<{
 }> = ({ row, label, isRepo, active, onToggle, onNewSession, onRemove }) => {
   const { t } = useI18n();
   const actions = useMobileSidebarActions();
+  const selecting = useSessionMultiSelectStore((state) => state.enabled);
   const project = row.section.project;
   const { revealed, armed } = useMobileRowSwipe(row.key);
   const setRevealed = (next: boolean) => useMobileSidebarRowsStore.getState().setRevealed(row.key, next);
@@ -140,9 +143,9 @@ export const MobileProjectHeader: React.FC<{
           <MobileProjectIcon project={project} />
           <span className="block min-w-0 flex-1 truncate typography-ui-section font-bold text-foreground">{label}</span>
         </button>
-        {isRepo ? <HeaderIconButton icon="node-tree" label={t('sessions.sidebar.project.actions.newWorktree')} onClick={() => actions.openNewWorktree(project.id)} /> : null}
+        {isRepo && !selecting ? <HeaderIconButton icon="node-tree" label={t('sessions.sidebar.project.actions.newWorktree')} onClick={() => actions.openNewWorktree(project.id)} /> : null}
         {/* Its edge on the drawer's gutter, as the header's New chat. */}
-        <HeaderIconButton icon="add" label={t('mobile.sessions.newSessionInProjectAria', { label })} onClick={onNewSession} />
+        {selecting ? null : <HeaderIconButton icon="add" label={t('mobile.sessions.newSessionInProjectAria', { label })} onClick={onNewSession} />}
       </div>
     </MobileSwipeActionsRow>
   );

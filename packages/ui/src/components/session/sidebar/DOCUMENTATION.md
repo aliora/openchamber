@@ -1130,6 +1130,12 @@ matching and ordering. Search does not fetch sessions or broaden list membership
   tap toggles the row, swipe actions are off, and the bar sits below the list.
   Select all takes the rows the list currently draws, across projects, plus
   their hidden descendants; filtered rows and collapsed projects stay out.
+  Whatever would leave the list and drop the selection waits on the phone: the
+  new session and new worktree buttons of a header are hidden, and a tap on
+  another watched server's session does nothing.
+- The Archive page mounts the same `SessionBulkActions` with `archivePage`, over
+  its own row order. `archiveEnabled` in `useSessionMultiSelectStore` is its
+  mode: the page and the sidebar share one selection and never select at once.
 - `folders/bulkSessionPlan.ts` decides what a bulk archive or delete touches.
   A session is skipped with its whole subtree while any member of it runs. The
   dialog states the subtasks that go along and the running sessions left out,

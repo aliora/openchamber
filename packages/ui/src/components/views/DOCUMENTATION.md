@@ -387,6 +387,13 @@ UI `*.vitest.tsx` fixtures; the isolated Bun runner intentionally does not.
 
 ## Archive page
 
+"Select sessions" next to the count starts selecting, on desktop and phone: a
+click on a row toggles it, Shift extends the range, and the sidebar's bulk bar
+restores or deletes the selection. Select all takes the rows on screen, so
+filtered rows and those behind "Show more" stay out. A deleted space's chat can
+be deleted but not restored: `restoreSessionTree` refuses it, the toast names
+it, and it stays selected.
+
 `ArchiveView` lists archived top-level sessions. A subsession whose parent is
 archived too is left out: it comes back when the parent is restored. A
 subsession archived while its parent stays active is listed, indented under a
