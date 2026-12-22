@@ -18,7 +18,7 @@ const job: VegaJob = { id: 'j1', hostId: 'pi5', hostLabel: 'Pi5', sessionId: 's1
 
 const render = (transcript: VegaTranscriptEntry[], jobs: VegaJob[] = [], pending: VegaPendingItem | null = null) => renderToStaticMarkup(
   <I18nProvider>
-    <VegaConversation transcript={transcript} jobs={jobs} pending={pending} actions={actions} speaking={false} />
+    <VegaConversation transcript={transcript} jobs={jobs} pending={pending} actions={actions} speaking={false} header={null} renderDock={(jumpButton) => jumpButton} />
   </I18nProvider>,
 );
 

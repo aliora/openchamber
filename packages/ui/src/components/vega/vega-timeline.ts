@@ -78,17 +78,23 @@ export const nextRevealLength = (shown: number, target: number, elapsedMs: numbe
   return Math.min(target, shown + Math.max(1, (charsPerSecond * elapsedMs) / 1000));
 };
 
-/** Within this many pixels of the end the list counts as at the bottom and keeps following. */
+/** Within this many pixels of the end the list counts as at the bottom and follows again. */
 const STICK_THRESHOLD_PX = 48;
 
-export const isAtBottom = (scrollHeight: number, scrollTop: number, clientHeight: number): boolean => (
-  scrollHeight - scrollTop - clientHeight < STICK_THRESHOLD_PX
-);
-
 /**
- * Whether the list keeps following new lines after a scroll. Reaching the bottom turns it on; moving
- * up turns it off. Growing content never moves `scrollTop`, so it cannot turn following off.
+ * Whether the list keeps following new lines after a scroll, `gap` being the pixels left below. Any move up turns
+ * it off, however small, except when shrinking content pushed the list back to its new end. Coming back down to the
+ * bottom turns it on. Growing content never moves `scrollTop`, so it cannot turn following off.
  */
-export const followsAfterScroll = (following: boolean, scrollTop: number, previousTop: number, atBottom: boolean): boolean => (
-  atBottom || (following && scrollTop >= previousTop - 1)
+export const followsAfterScroll = (following: boolean, scrollTop: number, previousTop: number, gap: number): boolean => {
+  if (scrollTop < previousTop - 1) return following && gap <= 1;
+  return following || gap < STICK_THRESHOLD_PX;
+};
+
+/** The distance left shrinks by this factor every second, whatever the frame rate. */
+const GLIDE_RATE = 12;
+
+/** How far the list glides toward its end in this frame. A gap taller than the view is history coming in, and is jumped. */
+export const glideStep = (gap: number, viewHeight: number, elapsedMs: number): number => (
+  gap > viewHeight ? gap : Math.min(gap, Math.max(1, gap * (1 - Math.exp((-GLIDE_RATE * elapsedMs) / 1000))))
 );

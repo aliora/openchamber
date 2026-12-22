@@ -24,7 +24,7 @@ const KIND_ICONS = {
 } as const satisfies Record<VegaActivity['kind'], IconName>;
 
 /** What the followed jobs are doing, one line per tool call; each line fades after a few seconds and is never read aloud. */
-export const VegaActivityFeed: React.FC<{ rows: VegaActivityRow[]; className?: string }> = ({ rows, className }) => {
+export const VegaActivityFeed: React.FC<{ rows: VegaActivityRow[] }> = ({ rows }) => {
   const { t } = useI18n();
   const [now, setNow] = React.useState(() => Date.now());
   const live = visibleActivity(rows, Math.max(now, Date.now()));
@@ -37,7 +37,7 @@ export const VegaActivityFeed: React.FC<{ rows: VegaActivityRow[]; className?: s
   }, [hasLive, rows]);
 
   return (
-    <ul aria-label={t('vega.activity.label')} className={cn('pointer-events-none flex flex-col gap-1', className)}>
+    <ul aria-label={t('vega.activity.label')} className="flex flex-col gap-1">
       {live.map((row) => (
         <li
           key={row.id}

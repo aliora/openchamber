@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import type { VegaJob, VegaPendingItem } from '@/lib/vega/vega-client';
 
 import type { VegaActivityRow, VegaTranscriptEntry } from './useVegaSession';
-import { buildTimeline, deriveActivityStatus, followsAfterScroll, isAtBottom, nextRevealLength, waitingQuestions } from './vega-timeline';
+import { buildTimeline, deriveActivityStatus, followsAfterScroll, glideStep, nextRevealLength, waitingQuestions } from './vega-timeline';
 
 const line = (id: string, at?: number): VegaTranscriptEntry => ({
   id, role: 'vega', text: id, final: true, spoken: false, flags: [], at, streamed: false,
@@ -79,28 +79,38 @@ describe('nextRevealLength', () => {
   });
 });
 
-describe('isAtBottom', () => {
-  test('counts the last 48 pixels as the bottom', () => {
-    expect(isAtBottom(1000, 560, 400)).toBe(true);
-    expect(isAtBottom(1000, 500, 400)).toBe(false);
-  });
-});
-
 describe('followsAfterScroll', () => {
-  test('stops following when the user scrolls up', () => {
-    expect(followsAfterScroll(true, 300, 500, false)).toBe(false);
+  test('stops following when the user scrolls up, even within reach of the bottom', () => {
+    expect(followsAfterScroll(true, 300, 500, 200)).toBe(false);
+    expect(followsAfterScroll(true, 490, 500, 10)).toBe(false);
   });
 
   test('keeps following while the list scrolls itself down', () => {
-    expect(followsAfterScroll(true, 520, 500, false)).toBe(true);
+    expect(followsAfterScroll(true, 520, 500, 300)).toBe(true);
+  });
+
+  test('keeps following when shrinking content pushes the list back to its end', () => {
+    expect(followsAfterScroll(true, 300, 500, 0)).toBe(true);
   });
 
   test('stays off while the user reads above the bottom, even scrolling down', () => {
-    expect(followsAfterScroll(false, 400, 300, false)).toBe(false);
+    expect(followsAfterScroll(false, 400, 300, 200)).toBe(false);
   });
 
-  test('starts following again at the bottom', () => {
-    expect(followsAfterScroll(false, 600, 300, true)).toBe(true);
+  test('starts following again on the way down to the bottom', () => {
+    expect(followsAfterScroll(false, 600, 300, 20)).toBe(true);
+  });
+});
+
+describe('glideStep', () => {
+  test('covers part of a small gap and always gets to the end', () => {
+    expect(glideStep(100, 600, 16)).toBeGreaterThan(1);
+    expect(glideStep(100, 600, 16)).toBeLessThan(100);
+    expect(glideStep(0.5, 600, 16)).toBe(0.5);
+  });
+
+  test('jumps when more than a full view is missing', () => {
+    expect(glideStep(5000, 600, 16)).toBe(5000);
   });
 });
 

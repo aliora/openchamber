@@ -2,69 +2,20 @@ import AVKit
 import SwiftUI
 
 /// The full-screen Vega call, laid out like the web Vega page: the close button at the top right, the
-/// conversation, and at the bottom a small cube over the last activity rows and the call controls.
-/// A tint rising from the bottom is the only decoration; the approval card slides up over everything.
+/// conversation, and at the bottom the last activity rows, a small cube and the call controls. The conversation
+/// fills the whole screen and fades out before it reaches either end; the approval card slides up over everything.
 struct VegaScreen: View {
     @ObservedObject var model: VegaCallModel
+    @StateObject private var follower = VegaScrollFollower()
     @State private var confirmRevoke = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .bottom) {
             Color(.systemBackground).ignoresSafeArea()
-            LinearGradient(
-                stops: [.init(color: Color.accentColor.opacity(0.12), location: 0), .init(color: .clear, location: 0.5)],
-                startPoint: .bottom,
-                endPoint: .top
-            )
-                .ignoresSafeArea()
-                .accessibilityHidden(true)
-
-            VStack(spacing: 0) {
-                header
-                if let notice {
-                    Text(notice)
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
-                        .padding(.top, 8)
-                }
-                VegaTranscriptList(model: model)
-                ForEach(questions) { item in
-                    VegaQuestionCard(item: item) { model.answer(item, text: $0) }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                }
-                TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
-                    let status = activityStatus(now: timeline.date)
-                    VStack(spacing: 4) {
-                        VegaStatusFade(value: status) {
-                            Image(systemName: status?.symbol ?? "circle")
-                                .font(.footnote)
-                                .foregroundColor(.secondary)
-                                .opacity(status == nil ? 0 : 1)
-                        }
-                        .frame(height: 18)
-                        .accessibilityHidden(true)
-                        VegaAvatarView(state: model.avatarState, level: model.avatarLevel)
-                            .frame(width: 60, height: 60)
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.interrupt() }
-                        VegaStatusFade(value: status?.label ?? statusText) {
-                            Text(status?.label ?? statusText)
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                }
-                .padding(.top, 8)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                VegaActivityRows(activities: model.activities)
-                    .padding(.top, 8)
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                controls
-            }
+            VegaTranscriptList(model: model, follower: follower)
+                .safeAreaInset(edge: .top, spacing: 0) { topBar }
+                .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
 
             if let approval = model.approval {
                 Color.black.opacity(0.25)
@@ -100,6 +51,64 @@ struct VegaScreen: View {
             Button("Otomatik onayı kapat", role: .destructive) { model.revokeAutoApprove() }
         } message: {
             Text("Sonraki her izin yeniden Face ID ister.")
+        }
+    }
+
+    private var topBar: some View {
+        VStack(spacing: 0) {
+            header
+            if let notice {
+                Text(notice)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 8)
+            }
+        }
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 0) {
+            ForEach(questions) { item in
+                VegaQuestionCard(item: item) { model.answer(item, text: $0) }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            }
+            VegaActivityRows(activities: model.activities)
+                .allowsHitTesting(false)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            cube
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .trailing) { VegaJumpButton(follower: follower) }
+                .padding(.top, 8)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            controls
+        }
+    }
+
+    private var cube: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
+            let status = activityStatus(now: timeline.date)
+            VStack(spacing: 4) {
+                VegaStatusFade(value: status) {
+                    Image(systemName: status?.symbol ?? "circle")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                        .opacity(status == nil ? 0 : 1)
+                }
+                .frame(height: 18)
+                .accessibilityHidden(true)
+                VegaAvatarView(state: model.avatarState, level: model.avatarLevel)
+                    .frame(width: 60, height: 60)
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.interrupt() }
+                VegaStatusFade(value: status?.label ?? statusText) {
+                    Text(status?.label ?? statusText)
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+            }
         }
     }
 
@@ -397,104 +406,192 @@ private enum VegaTimelineItem: Identifiable {
     }
 }
 
-private struct VegaBottomOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+/// Keeps the conversation at its end while it grows. SwiftUI can not tell a finger from its own scrolling before
+/// iOS 18, so this reads the scroll view underneath: any scroll up stops the following, and coming back to the end
+/// or the jump button starts it again.
+@MainActor private final class VegaScrollFollower: NSObject, ObservableObject {
+    @Published private(set) var following = true
+    private weak var scrollView: UIScrollView?
+    private var observations: [NSKeyValueObservation] = []
+    private var displayLink: CADisplayLink?
+    private var isGliding = false
+    private var lastOffset: CGFloat = 0
+    private var lastContentHeight: CGFloat = 0
+    private static let stickThreshold: CGFloat = 48
+    /// The distance left shrinks by this factor every second, whatever the frame rate.
+    private static let glideRate = 12.0
+
+    func attach(to scrollView: UIScrollView) {
+        guard scrollView !== self.scrollView else { return }
+        self.scrollView = scrollView
+        observations = [
+            scrollView.observe(\.contentOffset) { [weak self] _, _ in MainActor.assumeIsolated { self?.scrolled() } },
+            scrollView.observe(\.contentSize) { [weak self] _, _ in MainActor.assumeIsolated { self?.settle() } },
+        ]
+        settle()
+    }
+
+    func detach() {
+        observations = []
+        scrollView = nil
+        stopGliding()
+    }
+
+    func jumpToEnd() {
+        following = true
+        settle()
+    }
+
+    /// Call when the content, the viewport or the bars over it change size.
+    func settle() {
+        guard following, let scrollView, abs(distanceToEnd(scrollView)) > 0.5, displayLink == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(glide))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    private func scrolled() {
+        guard let scrollView else { return }
+        let end = endOffset(scrollView)
+        // Past either edge the list only bounces, which is not the user leaving the end.
+        let offset = min(max(scrollView.contentOffset.y, -scrollView.adjustedContentInset.top), end)
+        let moved = offset - lastOffset
+        let resized = scrollView.contentSize.height != lastContentHeight
+        lastOffset = offset
+        lastContentHeight = scrollView.contentSize.height
+        guard !isGliding, scrollView.isTracking || scrollView.isDecelerating || !resized else { return }
+        if moved < -0.5, end - offset > 1 {
+            setFollowing(false)
+        } else if moved > 0, end - offset < Self.stickThreshold {
+            setFollowing(true)
+            settle()
+        }
+    }
+
+    private func setFollowing(_ value: Bool) {
+        if following != value { following = value }
+    }
+
+    @objc private func glide(_ link: CADisplayLink) {
+        guard following, let scrollView else { return stopGliding() }
+        // A finger on the list holds it still; the glide goes on once it lifts.
+        if scrollView.isTracking || scrollView.isDecelerating { return }
+        let distance = distanceToEnd(scrollView)
+        let step = max(abs(distance) * (1 - exp(-Self.glideRate * (link.targetTimestamp - link.timestamp))), 1 / scrollView.traitCollection.displayScale)
+        isGliding = true
+        defer { isGliding = false }
+        if UIAccessibility.isReduceMotionEnabled || abs(distance) > scrollView.bounds.height || step >= abs(distance) {
+            scrollView.contentOffset.y = endOffset(scrollView)
+            stopGliding()
+        } else {
+            scrollView.contentOffset.y += distance < 0 ? -step : step
+        }
+    }
+
+    private func stopGliding() {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    private func endOffset(_ scrollView: UIScrollView) -> CGFloat {
+        let inset = scrollView.adjustedContentInset
+        return max(-inset.top, scrollView.contentSize.height - scrollView.bounds.height + inset.bottom)
+    }
+
+    private func distanceToEnd(_ scrollView: UIScrollView) -> CGFloat {
+        endOffset(scrollView) - scrollView.contentOffset.y
+    }
 }
 
-/// The conversation with job rows in time order. It follows new lines while the end is in view; dragging up
-/// stops that and shows a button that jumps back down. Reaching the end by hand starts following again.
+/// Hands the scroll view around it to the follower.
+private struct VegaScrollProbe: UIViewRepresentable {
+    let follower: VegaScrollFollower
+
+    func makeUIView(context: Context) -> ProbeView { ProbeView(follower: follower) }
+    func updateUIView(_ view: ProbeView, context: Context) {}
+
+    final class ProbeView: UIView {
+        private let follower: VegaScrollFollower
+
+        init(follower: VegaScrollFollower) {
+            self.follower = follower
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return follower.detach() }
+            let ancestors = sequence(first: self as UIView, next: \.superview)
+            if let scrollView = ancestors.lazy.compactMap({ $0 as? UIScrollView }).first { follower.attach(to: scrollView) }
+        }
+    }
+}
+
+private struct VegaJumpButton: View {
+    @ObservedObject var follower: VegaScrollFollower
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: follower.jumpToEnd) {
+            Image(systemName: "arrow.down")
+                .font(.body.weight(.semibold))
+                .foregroundColor(.primary)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(Color(.secondarySystemFill)))
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, 16)
+        .opacity(follower.following ? 0 : 1)
+        .allowsHitTesting(!follower.following)
+        .accessibilityHidden(follower.following)
+        .accessibilityLabel(Text("En son mesaja in"))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: follower.following)
+    }
+}
+
+/// The conversation with job rows in time order. It scrolls behind the bars above and below it, which lie in its
+/// safe area, and fades out before it reaches them.
 private struct VegaTranscriptList: View {
     @ObservedObject var model: VegaCallModel
-    @State private var following = true
-    @State private var dragging = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private static let bottomID = "vega-bottom"
-    private static let stickThreshold: CGFloat = 48
+    let follower: VegaScrollFollower
+    /// The first and last rows rest clear of the fades.
+    private static let fadeHeight: CGFloat = 28
 
     var body: some View {
         let items = VegaTimelineItem.build(lines: model.transcript, jobs: model.jobs)
         let lastVegaID = model.transcript.last(where: { !$0.isUser })?.id
-        GeometryReader { viewport in
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(items) { item in
-                            switch item {
-                            case .line(let line):
-                                VegaTranscriptRow(
-                                    line: line,
-                                    speaking: line.id == lastVegaID && model.avatarState == .speaking
-                                )
-                            case .job(let job):
-                                VegaJobRow(job: job, onOpen: { model.open(job) }, onShow: { model.show(job) })
-                            }
-                        }
-                        // While the jump button shows, the end of the list leaves room for it plus the re-pin distance,
-                        // so the last bubble clears the button before following resumes.
-                        Color.clear
-                            .frame(height: following ? 1 : 104)
-                            .id(Self.bottomID)
-                            .background(GeometryReader { geometry in
-                                Color.clear.preference(key: VegaBottomOffsetKey.self, value: geometry.frame(in: .named("vega-list")).maxY)
-                            })
+        ScrollView {
+            LazyVStack(spacing: 8) {
+                ForEach(items) { item in
+                    switch item {
+                    case .line(let line):
+                        VegaTranscriptRow(
+                            line: line,
+                            speaking: line.id == lastVegaID && model.avatarState == .speaking
+                        )
+                    case .job(let job):
+                        VegaJobRow(job: job, onOpen: { model.open(job) }, onShow: { model.show(job) })
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                }
-                .coordinateSpace(name: "vega-list")
-                .simultaneousGesture(
-                    DragGesture()
-                        .onChanged { _ in dragging = true }
-                        .onEnded { _ in dragging = false }
-                )
-                .onPreferenceChange(VegaBottomOffsetKey.self) { bottom in
-                    let atBottom = bottom - viewport.size.height < Self.stickThreshold
-                    if atBottom { following = true } else if dragging { following = false }
-                }
-                .onChange(of: items.map(\.id)) { _ in follow(proxy) }
-                .onChange(of: model.transcript.last?.text) { _ in follow(proxy) }
-                .overlay(alignment: .bottomTrailing) {
-                    Button {
-                        following = true
-                        jump(proxy, animated: !reduceMotion)
-                    } label: {
-                        Image(systemName: "arrow.down")
-                            .font(.body.weight(.semibold))
-                            .foregroundColor(.primary)
-                            .frame(width: 36, height: 36)
-                            .background(Circle().fill(Color(.secondarySystemBackground)).shadow(radius: 2, y: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 12)
-                    .opacity(following ? 0 : 1)
-                    .allowsHitTesting(!following)
-                    .accessibilityHidden(following)
-                    .accessibilityLabel(Text("En son mesaja in"))
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: following)
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, Self.fadeHeight)
+            .background(VegaScrollProbe(follower: follower))
         }
+        .background(GeometryReader { geometry in
+            Color.clear
+                .onChange(of: geometry.safeAreaInsets) { _ in follower.settle() }
+                .onChange(of: geometry.size) { _ in follower.settle() }
+        })
         .mask {
             VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Self.fadeHeight)
                 Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 20)
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Self.fadeHeight)
             }
-        }
-        .frame(maxHeight: .infinity)
-    }
-
-    private func follow(_ proxy: ScrollViewProxy) {
-        guard following else { return }
-        jump(proxy, animated: !reduceMotion)
-    }
-
-    private func jump(_ proxy: ScrollViewProxy, animated: Bool) {
-        if animated {
-            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
-        } else {
-            proxy.scrollTo(Self.bottomID, anchor: .bottom)
         }
     }
 }
@@ -589,10 +686,20 @@ private struct VegaJobRow: View {
 /// Lines already revealed once, so a row LazyVStack recreates does not type its text again.
 @MainActor private var vegaRevealedLines = Set<String>()
 
+private struct VegaFadingLetters {
+    let start: Int
+    let end: Int
+    let appeared: Date
+}
+
 private struct VegaTranscriptRow: View {
     let line: VegaTranscriptLine
     let speaking: Bool
     @State private var shown: Double = 0
+    /// The letters still fading in, in groups that appeared together, and the time they are drawn at.
+    @State private var fading: [VegaFadingLetters] = []
+    @State private var clock = Date()
+    @State private var finished = false
     @State private var rowWidth: CGFloat = 0
     @State private var textSize = CGSize.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -602,8 +709,7 @@ private struct VegaTranscriptRow: View {
     /// iOS moves a word down so the last line never holds just one, and back up when the next word comes. Zero-width
     /// spaces at the end switch that off, so written words stay on their line.
     private static let keepsLines = "\u{200B}\u{200B}\u{200B}\u{200B}"
-    /// The newest letters fade in over this many characters.
-    private static let fadingLetters = 12
+    private static let fadeSeconds: TimeInterval = 0.22
 
     var body: some View {
         HStack(spacing: Self.spacing) {
@@ -631,16 +737,14 @@ private struct VegaTranscriptRow: View {
         }
         .background(sizeReader { rowWidth = $0.width })
         .accessibilityElement(children: .combine)
-        .task(id: line.text) { await reveal() }
+        .task(id: [line.text, String(line.final)]) { await reveal() }
     }
 
-    /// The user's own words keep one colour from the first interim to the final text, so finishing them is not a jump.
-    private var textColor: Color {
-        line.role == "narrator" || (!line.isUser && !line.final) ? .secondary : .primary
-    }
+    /// One colour from the first interim to the final text, so finishing a line is not a jump.
+    private var textColor: Color { line.role == "narrator" ? .secondary : .primary }
 
     private var animates: Bool {
-        line.streamed && !reduceMotion && !vegaRevealedLines.contains(line.id)
+        line.streamed && !reduceMotion && !finished && !vegaRevealedLines.contains(line.id)
     }
 
     @ViewBuilder private var revealedText: some View {
@@ -660,10 +764,13 @@ private struct VegaTranscriptRow: View {
     private var growingText: Text {
         let characters = Array(line.text)
         let count = min(Int(shown), characters.count)
-        let settled = max(0, count - Self.fadingLetters)
+        let settled = min(fading.first?.start ?? count, count)
         let wordEnd = characters[count...].firstIndex(where: \.isWhitespace) ?? characters.count
         return Text(String(characters[..<settled]))
-            + fadingTail(Array(characters[settled..<count]))
+            + fading.reduce(Text("")) { text, group in
+                let letters = String(characters[min(group.start, count)..<min(group.end, count)])
+                return text + Text(letters).foregroundColor(textColor.opacity(min(1, clock.timeIntervalSince(group.appeared) / Self.fadeSeconds)))
+            }
             + Text(String(characters[count..<wordEnd]) + Self.keepsLines).foregroundColor(.clear)
     }
 
@@ -675,29 +782,26 @@ private struct VegaTranscriptRow: View {
         }
     }
 
-    /// The newest letters, the newest faintest, so text appears to fade in letter by letter. Concatenated `Text`
-    /// can not move single letters, so iOS keeps the fade and leaves out the web's slide.
-    private func fadingTail(_ letters: [Character]) -> Text {
-        letters.enumerated().reduce(Text("")) { text, entry in
-            let age = Double(letters.count - entry.offset)
-            return text + Text(String(entry.element)).foregroundColor(textColor.opacity(age / Double(Self.fadingLetters + 1)))
-        }
-    }
-
+    /// Runs until every letter is out and has finished its own fade, so a line that ends or pauses is left fully drawn.
+    /// Concatenated `Text` can not move single letters, so iOS keeps the web's fade and leaves out its slide.
     private func reveal() async {
         guard animates else { return }
+        let target = line.text.count
         var last = Date()
-        while !Task.isCancelled {
-            let target = Double(line.text.count)
-            if shown >= target {
-                if line.final { vegaRevealedLines.insert(line.id) }
-                return
-            }
+        while Int(shown) < target || !fading.isEmpty {
             try? await Task.sleep(nanoseconds: 16_000_000)
+            if Task.isCancelled { return }
             let now = Date()
-            shown = Self.nextRevealLength(shown, target: target, elapsed: now.timeIntervalSince(last), spoken: speaking || line.isUser || !line.final)
+            let before = Int(shown)
+            shown = Self.nextRevealLength(shown, target: Double(target), elapsed: now.timeIntervalSince(last), spoken: speaking || line.isUser || !line.final)
+            fading.removeAll { now.timeIntervalSince($0.appeared) >= Self.fadeSeconds }
+            if Int(shown) > before { fading.append(VegaFadingLetters(start: before, end: Int(shown), appeared: now)) }
+            clock = now
             last = now
         }
+        guard line.final else { return }
+        vegaRevealedLines.insert(line.id)
+        finished = true
     }
 
     /// Same pacing as the web: spoken text chases the voice transcript within 0.35 s; written text flows at 40

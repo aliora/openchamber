@@ -21,12 +21,11 @@ import { useUIStore } from '@/stores/useUIStore';
 import { VegaActivityFeed } from './VegaActivityFeed';
 import { VegaApprovalSheet } from './VegaApprovalSheet';
 import { VegaAvatar } from './VegaAvatar';
-import { VegaCallControls } from './VegaCallControls';
+import { VegaCallControls, VegaCallToggles } from './VegaCallControls';
 import { VegaConversation } from './VegaConversation';
 import { VegaCubeStatus } from './VegaCubeStatus';
 import type { VegaJobActions } from './VegaJobCards';
 import { VegaMediaViewer } from './VegaMediaViewer';
-import { VegaMicButton } from './VegaMicButton';
 import { toDisplayState } from './vega-display';
 import { VegaAutoApproveBadge, VegaEngineBadge, VegaStatusPill } from './VegaStatus';
 import { useVegaSession, useVegaSessionStore } from './useVegaSession';
@@ -274,93 +273,105 @@ const WebVegaView: React.FC<VegaViewProps> = ({ onClose, onLeave, callRequested,
   const sheetItem = approvedItem ?? (pending?.kind === 'permission' && !handledIds.has(pending.id) ? pending : null);
   const avatarLevel = voiceState === 'speaking' ? session.subscribeVoiceLevel : voiceState === 'listening' ? session.subscribeLevel : null;
 
+  const toggles = {
+    micStatus: session.micStatus,
+    callActive,
+    speakerMuted: session.speakerMuted,
+    onPressMic: session.pressMic,
+    onToggleSpeaker: session.toggleSpeaker,
+  };
+
   return (
     <div className="@container relative flex h-full min-h-0 flex-col">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2"
-        style={{ background: 'linear-gradient(to top, color-mix(in srgb, var(--primary-base) 12%, transparent), transparent)' }}
-      />
-      <header className="relative flex h-12 shrink-0 items-center gap-2 px-2 @md:gap-3 @md:px-3">
-        <VegaStatusPill state={displayState} />
-        {connection === 'open' && voiceAvailable ? <VegaEngineBadge engine={voiceEngine} /> : null}
-        {autoApprove ? <VegaAutoApproveBadge until={autoApproveUntil} onRevoke={() => void revokeAutoApprove()} /> : null}
-        <p className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">
-          {t('vega.header.host', { host: hostLabel })}
-          {voiceEngine === 'gemini' ? (
-            <span className="hidden @xl:inline"> · {t('vega.header.voice', { voice: header.voice })} · {header.model}</span>
-          ) : null}
-        </p>
-        <Button
-          size="icon"
-          variant="ghost"
-          disabled={transcript.length === 0}
-          onClick={() => void clearHistory()}
-          aria-label={t('vega.history.clear')}
-          title={t('vega.history.clear')}
-        >
-          <Icon name="delete-bin" className="size-4" />
-        </Button>
-        {offerCall && !callMode ? (
-          <Button size="sm" variant="outline" onClick={startCall}>
-            <Icon name="phone" className="size-4" />
-            {t('vega.call.start')}
-          </Button>
-        ) : null}
-        <CloseButton onClick={close} />
-      </header>
-
-      {connection !== 'open' ? <Banner tone="info">{t('vega.banner.reconnecting')}</Banner> : null}
-      {connection === 'open' && !voiceAvailable ? (
-        <Banner tone="warning">{reason ? t('vega.banner.voiceOffReason', { reason }) : t('vega.banner.voiceOff')}</Banner>
-      ) : null}
-      {connection === 'open' && voiceAvailable && reason ? <Banner tone="info">{reason}</Banner> : null}
-      {session.micStatus === 'denied' ? <Banner tone="warning">{t('vega.banner.micDenied')}</Banner> : null}
-
-      <div className="relative mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
-        <VegaConversation transcript={transcript} jobs={jobs} pending={pending} actions={jobActions} speaking={voiceState === 'speaking'} />
-        <VegaActivityFeed rows={activity} className="absolute inset-x-4 bottom-2 z-10" />
-      </div>
-
-      <div className="relative mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-3 px-4 pb-[calc(1rem+var(--oc-safe-area-bottom,0px))] pt-2">
-        <VegaCubeStatus state={displayState} activity={activity}>
-          <VegaAvatar state={displayState} subscribeLevel={avatarLevel} className="size-12 shrink-0" />
-        </VegaCubeStatus>
-        {callMode ? (
-          <VegaCallControls
-            micOn={session.micStatus === 'on'}
-            speakerMuted={session.speakerMuted}
-            onToggleMic={session.pressMic}
-            onToggleSpeaker={session.toggleSpeaker}
-            onEnd={endCall}
-          />
-        ) : (
-          <form
-            className="flex items-center gap-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              submitDraft();
-            }}
-          >
-            <VegaMicButton status={session.micStatus} callActive={callActive} onPress={session.pressMic} />
-            {voiceState === 'speaking' ? (
-              <Button type="button" size="icon" variant="ghost" onClick={session.interrupt} aria-label={t('vega.mic.interrupt')} title={t('vega.mic.interrupt')}>
-                <Icon name="stop" className="size-4" />
+      <VegaConversation
+        transcript={transcript}
+        jobs={jobs}
+        pending={pending}
+        actions={jobActions}
+        speaking={voiceState === 'speaking'}
+        header={(
+          <>
+            <header className="relative flex h-12 shrink-0 items-center gap-2 px-2 @md:gap-3 @md:px-3">
+              <VegaStatusPill state={displayState} />
+              {connection === 'open' && voiceAvailable ? <VegaEngineBadge engine={voiceEngine} /> : null}
+              {autoApprove ? <VegaAutoApproveBadge until={autoApproveUntil} onRevoke={() => void revokeAutoApprove()} /> : null}
+              <p className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">
+                {t('vega.header.host', { host: hostLabel })}
+                {voiceEngine === 'gemini' ? (
+                  <span className="hidden @xl:inline"> · {t('vega.header.voice', { voice: header.voice })} · {header.model}</span>
+                ) : null}
+              </p>
+              <Button
+                size="icon"
+                variant="ghost"
+                disabled={transcript.length === 0}
+                onClick={() => void clearHistory()}
+                aria-label={t('vega.history.clear')}
+                title={t('vega.history.clear')}
+              >
+                <Icon name="delete-bin" className="size-4" />
               </Button>
+              {offerCall && !callMode ? (
+                <Button size="sm" variant="outline" onClick={startCall}>
+                  <Icon name="phone" className="size-4" />
+                  {t('vega.call.start')}
+                </Button>
+              ) : null}
+              <CloseButton onClick={close} />
+            </header>
+
+            {connection !== 'open' ? <Banner tone="info">{t('vega.banner.reconnecting')}</Banner> : null}
+            {connection === 'open' && !voiceAvailable ? (
+              <Banner tone="warning">{reason ? t('vega.banner.voiceOffReason', { reason }) : t('vega.banner.voiceOff')}</Banner>
             ) : null}
-            <input
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              placeholder={t('vega.composer.placeholder')}
-              aria-label={t('vega.composer.placeholder')}
-              className="oc-raised oc-field h-10 min-w-0 flex-1 rounded-lg bg-surface-elevated px-3 typography-ui-label text-foreground placeholder:text-muted-foreground focus:outline-none"
-            />
-            <Button type="submit" size="icon" variant="ghost" disabled={!draft.trim()} aria-label={t('vega.composer.send')}>
-              <Icon name="send-plane-2" className="size-4" />
-            </Button>
-          </form>
+            {connection === 'open' && voiceAvailable && reason ? <Banner tone="info">{reason}</Banner> : null}
+            {session.micStatus === 'denied' ? <Banner tone="warning">{t('vega.banner.micDenied')}</Banner> : null}
+          </>
         )}
-      </div>
+        renderDock={(jumpButton) => (
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pb-[calc(1rem+var(--oc-safe-area-bottom,0px))] pt-2">
+            <VegaActivityFeed rows={activity} />
+            <div className="relative">
+              <VegaCubeStatus state={displayState} activity={activity}>
+                <VegaAvatar state={displayState} subscribeLevel={avatarLevel} className="size-12 shrink-0" />
+              </VegaCubeStatus>
+              <div className="absolute end-0 top-1/2 -translate-y-1/2">{jumpButton}</div>
+            </div>
+            {callMode ? (
+              <VegaCallControls {...toggles} onEnd={endCall} />
+            ) : (
+              <>
+                <div className="flex justify-center gap-4">
+                  <VegaCallToggles {...toggles} />
+                </div>
+                <form
+                  className="pointer-events-auto flex items-center gap-3"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    submitDraft();
+                  }}
+                >
+                  {voiceState === 'speaking' ? (
+                    <Button type="button" size="icon" variant="ghost" onClick={session.interrupt} aria-label={t('vega.mic.interrupt')} title={t('vega.mic.interrupt')}>
+                      <Icon name="stop" className="size-4" />
+                    </Button>
+                  ) : null}
+                  <input
+                    value={draft}
+                    onChange={(event) => setDraft(event.target.value)}
+                    placeholder={t('vega.composer.placeholder')}
+                    aria-label={t('vega.composer.placeholder')}
+                    className="oc-raised oc-field h-10 min-w-0 flex-1 rounded-lg bg-surface-elevated px-3 typography-ui-label text-foreground placeholder:text-muted-foreground focus:outline-none"
+                  />
+                  <Button type="submit" size="icon" variant="ghost" disabled={!draft.trim()} aria-label={t('vega.composer.send')}>
+                    <Icon name="send-plane-2" className="size-4" />
+                  </Button>
+                </form>
+              </>
+            )}
+          </div>
+        )}
+      />
 
       <VegaApprovalSheet
         item={sheetItem}
@@ -434,15 +445,15 @@ const NativeVegaShell: React.FC<VegaViewProps> = ({ onClose, onLeave, callReques
 };
 
 /**
- * The Vega tab, one layout at every width: the close button at the top right,
- * the saved conversation, and at the bottom a small cube over the jobs Vega
- * runs, stacked over the microphone and text field (the call controls during a
- * call). The page has no panel of its own; a tint rising from the bottom is
- * its only background. `onClose` is the close button (closing mid-call ends
- * the call first); `onLeave` closes the surface before a session opens.
- * `callRequested` (the iOS "Call Vega" shortcut) opens the call once and is
- * handed back through `onCallRequestHandled`. On iOS the native call screen
- * takes the place of the page.
+ * The Vega tab, one layout at every width: the saved conversation fills the
+ * page and runs behind the close button at the top right and, at the bottom,
+ * a small cube over the microphone, the speaker and the text field (during a
+ * phone call, the call controls). All of it lies on the page's own background,
+ * with no panel or tint between the parts. `onClose` is the close button
+ * (closing mid-call ends the call first); `onLeave` closes the surface before
+ * a session opens. `callRequested` (the iOS "Call Vega" shortcut) opens the
+ * call once and is handed back through `onCallRequestHandled`. On iOS the
+ * native call screen takes the place of the page.
  */
 export const VegaView: React.FC<VegaViewProps> = (props) => (hasNativeVegaScreen() ? <NativeVegaShell {...props} /> : <WebVegaView {...props} />);
 
