@@ -35,8 +35,17 @@ const STATE_ORDER = ['waiting-input', 'waiting-permission', 'running', 'failed',
 const VOICE_SETTING =
   /^(?:notifyOn\w+|nativeNotificationsEnabled|agentNotifyToolEnabled|theme\w*|useSystemTheme|lightThemeId|darkThemeId|showReasoningTraces|collapsibleThinkingBlocks|timeFormatPreference|weekStartPreference|sidebar\w*SortOrder|usageDisplayMode|toolJsonViewMode|workStatusPanelEnabled|vegaVoice|vegaSilenceTimeoutSec|vegaEndOfSpeechMs)$/;
 // A message or answer that asks another session to delete, push, deploy or pay: the four Face ID classes.
-const IRREVERSIBLE_INTENT =
-  /\b(?:sil|kaldir|delete|remove|rm|drop|wipe|purge|erase|temizle|sifirla|bosalt|reset|truncate|push|merge|birlestir|deploy|canli|prod|production|yayinla|release|publish|restart|reboot|ode|payment|pay|paypal|satin|purchase|checkout|siparis|order|stripe|iyzico)/;
+const IRREVERSIBLE_INTENTS = {
+  delete: /\b(?:sil|kaldir|delete|remove|rm|drop|wipe|purge|erase|temizle|sifirla|bosalt|reset|truncate)/,
+  push: /\b(?:push|merge|birlestir)/,
+  deploy: /\b(?:deploy|canli|prod|production|yayinla|release|publish|restart|reboot)/,
+  payment: /\b(?:ode|payment|pay|paypal|satin|purchase|checkout|siparis|order|stripe|iyzico)/,
+};
+const intentsOf = (text) => Object.keys(IRREVERSIBLE_INTENTS).filter((intent) => IRREVERSIBLE_INTENTS[intent].test(fold(text)));
+/** The write runs tools without anyone being asked. */
+const UNATTENDED = 'unattended';
+/** `rule` names every reason the write is irreversible; "always approve" covers only the same set of reasons. */
+const irreversibleBy = (reasons) => (reasons.length > 0 ? { irreversible: true, rule: reasons.join('+') } : { irreversible: false });
 // A setting named like a secret is never shown, whatever its value looks like.
 const SECRET_SETTING = /token|secret|password|passwd|pwd|credential|auth|cookie|private|key$/i;
 // An answer that declines: the question's own intent does not carry over to it.
@@ -488,15 +497,12 @@ export function createOpenChamberTools({ hosts, classify, accounts, isOwnSession
   /** A mode that cannot be read counts as one that runs tools without asking. */
   const runsWithoutAsking = (row) => hosts.sessionAsks(row.hostId, row.id).then((asks) => !asks, () => true);
 
-  const needsFaceId = async (row, text) => IRREVERSIBLE_INTENT.test(fold(text)) || (await runsWithoutAsking(row));
+  const writeRisk = async (row, text) => irreversibleBy([...intentsOf(text), ...((await runsWithoutAsking(row)) ? [UNATTENDED] : [])]);
 
-  /** A scheduled task runs on its own, so its own mode, auto-accept and prompt decide; an unknown engine counts as unsafe. */
-  const taskNeedsFaceId = async ({ task, hostId }) => {
+  /** A scheduled task runs on its own, so its own mode and auto-accept decide; an unknown engine counts as unsafe. */
+  const taskRunsWithoutAsking = async ({ task, hostId }) => {
     const execution = task.execution ?? {};
-    const prompt = String(execution.prompt ?? '');
     if (execution.permissionAutoAccept === true) return true;
-    if (IRREVERSIBLE_INTENT.test(fold(`${task.name ?? ''} ${prompt}`))) return true;
-    if (classify({ tool: 'bash', input: { command: prompt } }) === 'irreversible') return true;
     // A task aimed at an existing session runs in that session's own mode; execution.permissionMode is not applied.
     if (task.targetSessionId) return runsWithoutAsking({ hostId, id: task.targetSessionId });
     try {
@@ -506,6 +512,17 @@ export function createOpenChamberTools({ hosts, classify, accounts, isOwnSession
     } catch {
       return true;
     }
+  };
+
+  const taskRisk = async (row) => {
+    const { name, execution } = row.task;
+    const prompt = String(execution?.prompt ?? '');
+    const { tier, rule } = classify({ tool: 'bash', input: { command: prompt } });
+    return irreversibleBy([
+      ...intentsOf(`${name ?? ''} ${prompt}`),
+      ...(tier === 'irreversible' ? [rule] : []),
+      ...((await taskRunsWithoutAsking(row)) ? [UNATTENDED] : []),
+    ]);
   };
 
   const taskCardDetail = ({ task }) => cardDetail([task.name ?? task.id, task.execution?.prompt].filter(Boolean).join('\n'));
@@ -527,7 +544,7 @@ export function createOpenChamberTools({ hosts, classify, accounts, isOwnSession
         kind: 'answer_question',
         hostId: row.hostId,
         sessionId: row.id,
-        irreversible: await needsFaceId(row, built.lines.map((line) => (DECLINING_ANSWER.test(fold(line.value)) ? line.value : `${form.title ?? ''} ${line.title} ${line.description} ${line.value}`)).join(' ')),
+        ...(await writeRisk(row, built.lines.map((line) => (DECLINING_ANSWER.test(fold(line.value)) ? line.value : `${form.title ?? ''} ${line.title} ${line.description} ${line.value}`)).join(' '))),
         card: {
           title: `${row.hostLabel} · ${shortTitle(row)} sorusuna cevap`,
           detail: cardDetail([form.title, ...built.lines.map((line) => `${line.description || line.title}: ${line.value}`)].filter(Boolean).join('\n')),
@@ -551,7 +568,8 @@ export function createOpenChamberTools({ hosts, classify, accounts, isOwnSession
         kind: 'reply_permission',
         hostId: row.hostId,
         sessionId: row.id,
-        irreversible: approve && classify({ tool: permission.action, input: permission.metadata?.input }) === 'irreversible',
+        irreversible: approve && classify({ tool: permission.action, input: permission.metadata?.input }).tier === 'irreversible',
+        permission: approve ? { tool: permission.action, input: permission.metadata?.input } : undefined,
         card: { title: `${row.hostLabel} · ${shortTitle(row)}: izni ${approve ? 'ver' : 'reddet'}`, detail: cardDetail(`${described.tool}: ${permission.resources?.[0] ?? permission.message ?? ''}`) },
         confirm: `${shortTitle(row)} oturumunun iznini ${approve ? 'veriyorum' : 'reddediyorum'}.`,
         run: () => hosts.replyPermission(row.hostId, row.id, permission.id, approve ? 'once' : 'reject'),
@@ -576,7 +594,7 @@ export function createOpenChamberTools({ hosts, classify, accounts, isOwnSession
         kind: 'send_to_session',
         hostId: row.hostId,
         sessionId: row.id,
-        irreversible: await needsFaceId(row, text),
+        ...(await writeRisk(row, text)),
         card: { title: `${row.hostLabel} · ${shortTitle(row)} oturumuna mesaj`, detail: cardDetail(text) },
         confirm: `${viaMain}${shortTitle(row)} oturumuna yazıyorum.`,
         run: () => hosts.execute(row.hostId, 'session.send', { sessionId: row.id, prompt: text }),
@@ -593,7 +611,7 @@ export function createOpenChamberTools({ hosts, classify, accounts, isOwnSession
       action: {
         kind: 'run_scheduled',
         hostId: row.hostId,
-        irreversible: await taskNeedsFaceId(row),
+        ...(await taskRisk(row)),
         card: { title: `${hosts.labelOf(row.hostId)} · planlı görevi çalıştır`, detail: taskCardDetail(row) },
         confirm: `${name} görevini çalıştırıyorum.`,
         run: () => hosts.execute(row.hostId, 'schedule.run', { projectId: row.projectId, taskId: row.task.id }),
@@ -612,7 +630,7 @@ export function createOpenChamberTools({ hosts, classify, accounts, isOwnSession
       action: {
         kind: 'toggle_scheduled',
         hostId: row.hostId,
-        irreversible: wanted && (await taskNeedsFaceId(row)),
+        ...(wanted ? await taskRisk(row) : irreversibleBy([])),
         card: { title: `${hosts.labelOf(row.hostId)} · planlı görevi ${wanted ? 'aç' : 'kapat'}`, detail: taskCardDetail(row) },
         confirm: `${name} görevini ${wanted ? 'açıyorum' : 'kapatıyorum'}.`,
         run: () => hosts.execute(row.hostId, 'schedule.toggle', { projectId: row.projectId, taskId: row.task.id, disabled: !wanted }),

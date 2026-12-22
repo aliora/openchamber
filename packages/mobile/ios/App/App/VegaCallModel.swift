@@ -7,14 +7,13 @@ enum VegaAvatarState {
     case asleep, listening, thinking, speaking
 }
 
-/// The approval sheet: one permission card, approved by looking at the phone, denied by swiping it away.
+/// The approval sheet: one permission card with Approve, Deny and Always approve; Face ID confirms both approvals.
 struct VegaApproval: Equatable {
     enum Phase {
+        case idle
         case authenticating
-        /// Face ID was cancelled or failed; a tap on the glyph tries again.
+        /// Face ID was cancelled or failed; the buttons try again.
         case retry
-        /// The device has no passcode or biometrics; a tap on the glyph approves.
-        case tapToApprove
         /// The device has no passcode or biometrics and the action is irreversible: it can only be denied.
         case passcodeRequired
         case approved
@@ -22,9 +21,10 @@ struct VegaApproval: Equatable {
 
     let item: VegaPendingItem
     let hostLabel: String?
-    /// The first Face ID of a conversation also opens the conversation grant.
-    let opensGrant: Bool
-    var phase: Phase
+    let canAlwaysApprove: Bool
+    /// Which of the two approve buttons was pressed last.
+    var always = false
+    var phase: Phase = .idle
 }
 
 /// The native Vega call: the broker connection, the microphone gate and everything the screen shows.
@@ -63,7 +63,6 @@ final class VegaCallModel: ObservableObject {
     private let onShow: (VegaShowRequest) -> Void
     private let onEnd: () -> Void
 
-    private var conversationId: String?
     private var grantAvailable = false
     private var detector = VegaSpeechDetector()
     private var preRoll = VegaPreRoll()
@@ -288,7 +287,6 @@ final class VegaCallModel: ObservableObject {
             lastServerState = state.state
             voiceAvailable = state.voiceAvailable
             reason = state.reason
-            conversationId = state.conversationId
             grantAvailable = state.grantAvailable ?? false
             autoApprove = state.autoApprove ?? false
             autoApproveUntil = autoApprove ? state.autoApproveExpiresInMs.map { Date().addingTimeInterval($0 / 1000) } : nil
@@ -309,8 +307,9 @@ final class VegaCallModel: ObservableObject {
             pendingChanged(item)
         case .show(let request):
             onShow(request)
-        case .error(let text):
+        case .error(let text, let itemId):
             showError(text)
+            if let itemId { replyFailed(itemId) }
         case .audioFlush:
             audio?.player.flush()
         case .activity(let activity):
@@ -359,24 +358,27 @@ final class VegaCallModel: ObservableObject {
             if current.phase != .approved { approval = nil }
         }
         guard let item, item.isPermission, !handledItems.contains(item.id), approval?.item.id != item.id else { return }
-        let opensGrant = !item.irreversible && !autoApprove && grantAvailable && voiceAvailable && conversationId != nil
         let host = jobs.first { $0.id == item.jobId }?.hostLabel
-        approval = VegaApproval(item: item, hostLabel: host, opensGrant: opensGrant, phase: .authenticating)
-        // Let the card finish sliding up so its title is read before the Face ID window opens.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            if self?.approval?.item.id == item.id { self?.authenticate() }
+        approval = VegaApproval(item: item, hostLabel: host, canAlwaysApprove: item.approvalType != nil && grantAvailable)
+    }
+
+    /// The server could not save or send the answer: the request still waits, so its card comes back.
+    private func replyFailed(_ itemId: String) {
+        guard handledItems.remove(itemId) != nil else { return }
+        if var current = approval, current.item.id == itemId {
+            current.phase = .retry
+            approval = current
+        } else {
+            pendingChanged(pending)
         }
     }
 
     /// A fresh context every time with no reuse window, so one glance never approves two cards.
-    func authenticate() {
-        guard var current = approval, current.phase != .approved, current.phase != .passcodeRequired else { return }
-        if current.phase == .tapToApprove {
-            approve(current, method: .button)
-            return
-        }
+    func authenticate(always: Bool) {
+        guard var current = approval, current.phase == .idle || current.phase == .retry else { return }
         let context = LAContext()
         context.touchIDAuthenticationAllowableReuseDuration = 0
+        current.always = always
         current.phase = .authenticating
         approval = current
         authContext = context
@@ -385,15 +387,19 @@ final class VegaCallModel: ObservableObject {
             ? String(localized: "Geri dönüşsüz işlemi onayla: \(current.item.title)")
             : String(localized: "Vega'nın isteğini onayla: \(current.item.title)")
         // No canEvaluatePolicy pre-check: it reports false transiently (right after unlock, before the app is fully
-        // in front), which would skip Face ID. Only a device without a passcode falls back to a tap.
+        // in front), which would skip Face ID. Only on a device without a passcode is the button press itself enough.
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, error in
             DispatchQueue.main.async { [weak self] in
                 guard let self, var latest = self.approval, latest.item.id == itemId else { return }
                 if success {
                     self.approve(latest, method: .faceid)
                 } else if (error as? LAError)?.code == .passcodeNotSet {
-                    latest.phase = latest.item.irreversible ? .passcodeRequired : .tapToApprove
-                    self.approval = latest
+                    if latest.item.irreversible {
+                        latest.phase = .passcodeRequired
+                        self.approval = latest
+                    } else {
+                        self.approve(latest, method: .button)
+                    }
                 } else {
                     latest.phase = .retry
                     self.approval = latest
@@ -403,12 +409,9 @@ final class VegaCallModel: ObservableObject {
     }
 
     private func approve(_ current: VegaApproval, method: VegaGrantMethod) {
-        let message: VegaClientMessage
-        if current.opensGrant, let conversationId {
-            message = .approveForConversation(current.item, conversationId: conversationId, method: method)
-        } else {
-            message = .approve(current.item, approved: true)
-        }
+        let message: VegaClientMessage = current.always
+            ? .approveAlways(current.item, method: method)
+            : .approve(current.item, approved: true)
         guard transport.send(text: message.json) else {
             var retry = current
             retry.phase = .retry
@@ -423,7 +426,7 @@ final class VegaCallModel: ObservableObject {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         let itemId = current.item.id
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in
-            if self?.approval?.item.id == itemId { self?.approval = nil }
+            if self?.approval?.item.id == itemId, self?.approval?.phase == .approved { self?.approval = nil }
         }
     }
 

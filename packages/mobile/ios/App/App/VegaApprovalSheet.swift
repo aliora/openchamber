@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// Apple Pay–style card for a permission: Face ID starts by itself, a glance approves, swiping the card
-/// down denies. There are no approve/deny buttons; VoiceOver gets both as named actions.
+/// Bottom sheet for a permission: Approve, Deny or Always approve. Face ID opens on either approve button;
+/// swiping the card down denies.
 struct VegaApprovalSheet: View {
     let approval: VegaApproval
-    let onAuthenticate: () -> Void
+    let onApprove: (_ always: Bool) -> Void
     let onDeny: () -> Void
 
     @State private var dragOffset: CGFloat = 0
@@ -25,20 +25,12 @@ struct VegaApprovalSheet: View {
 
             header
             details.padding(.top, 16)
-            // The system's Face ID window shows in the middle of the screen; nothing of the card sits there.
-            Spacer(minLength: 24)
-            glyph
-
-            Text(footnote)
-                .font(.footnote)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.top, 20)
-                .padding(.bottom, 8)
+            actions.padding(.top, 20)
         }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 24)
-        .frame(maxWidth: 520, maxHeight: .infinity)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 20)
+        .frame(maxWidth: 520)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .background(
             RoundedRectangle(cornerRadius: 38, style: .continuous)
                 .fill(Color(.secondarySystemGroupedBackground))
@@ -53,6 +45,7 @@ struct VegaApprovalSheet: View {
                 .strokeBorder(approval.item.irreversible ? Color.red : Color.clear, lineWidth: 3)
         )
         .padding(.horizontal, 8)
+        // The slide moves the card by its own height; this carries it past the home indicator and its shadow too.
         .padding(.top, 72)
         .offset(y: max(dragOffset, 0))
         .gesture(
@@ -67,8 +60,7 @@ struct VegaApprovalSheet: View {
                 }
         )
         .accessibilityElement(children: .contain)
-        .accessibilityAction(named: Text("Onayla")) { onAuthenticate() }
-        .accessibilityAction(named: Text("Reddet")) { onDeny() }
+        .accessibilityAction(.escape, onDeny)
     }
 
     private var header: some View {
@@ -121,53 +113,73 @@ struct VegaApprovalSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var glyph: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                if approval.phase == .approved {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 64))
-                        .foregroundColor(.green)
-                        .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
-                } else {
-                    Image(systemName: "faceid")
-                        .font(.system(size: 56, weight: .light))
-                        .foregroundColor(tint)
-                        .opacity(approval.phase == .authenticating ? 1 : 0.75)
-                        .transition(.opacity)
+    private var actions: some View {
+        VStack(spacing: 10) {
+            approveButton(always: false)
+                .buttonStyle(.borderedProminent)
+                .tint(tint)
+            HStack(spacing: 10) {
+                Button(action: onDeny) { buttonLabel(Text("Reddet")) }
+                    .buttonStyle(.bordered)
+                    .tint(.secondary)
+                    .foregroundColor(.primary)
+                if approval.canAlwaysApprove {
+                    approveButton(always: true)
+                        .buttonStyle(.bordered)
+                        .tint(tint)
                 }
             }
-            .frame(width: 80, height: 80)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if approval.phase == .retry || approval.phase == .tapToApprove { onAuthenticate() }
+            if let note {
+                Text(note)
+                    .font(.footnote)
+                    .foregroundColor(approval.phase == .passcodeRequired ? .red : .secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
             }
-            .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.35, dampingFraction: 0.6), value: approval.phase)
-            .accessibilityHidden(true)
-
-            Text(prompt)
-                .font(.headline)
-                .foregroundColor(approval.phase == .approved ? .green : .primary)
         }
+        .controlSize(.large)
+        .buttonBorderShape(.roundedRectangle(radius: 14))
+        .opacity(isApproved ? 0 : 1)
+        .allowsHitTesting(!isApproved)
+        .accessibilityHidden(isApproved)
+        .overlay {
+            if isApproved {
+                Label("Onaylandı", systemImage: "checkmark.circle.fill")
+                    .font(.title3.weight(.semibold))
+                    .foregroundColor(.green)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.35, dampingFraction: 0.8), value: approval.phase)
     }
 
-    private var prompt: String {
-        switch approval.phase {
-        case .authenticating: return String(localized: "Onaylamak için telefona bak")
-        case .retry: return String(localized: "Tekrar denemek için Face ID'ye dokun")
-        case .tapToApprove: return String(localized: "Onaylamak için dokun")
-        case .passcodeRequired: return String(localized: "Bu işlem için Face ID ya da parola gerekli")
-        case .approved: return String(localized: "Onaylandı")
+    private func approveButton(always: Bool) -> some View {
+        Button { onApprove(always) } label: {
+            if always {
+                buttonLabel(Text("Her zaman onayla"))
+            } else {
+                buttonLabel(Label("Onayla", systemImage: "faceid"))
+            }
         }
+        .disabled(approval.phase == .authenticating || approval.phase == .passcodeRequired)
     }
 
-    private var footnote: String {
-        if approval.item.irreversible {
-            return String(localized: "Her geri dönüşsüz işlem ayrı onay ister. Reddetmek için aşağı kaydır.")
+    private func buttonLabel(_ label: some View) -> some View {
+        label
+            .font(.body.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity)
+    }
+
+    private var isApproved: Bool { approval.phase == .approved }
+
+    private var note: String? {
+        if approval.phase == .passcodeRequired {
+            return String(localized: "Bu işlem için Face ID ya da parola gerekli")
         }
-        if approval.opensGrant {
-            return String(localized: "Bu onay, konuşma boyunca geri dönüşsüz olmayan izinleri de açar. Reddetmek için aşağı kaydır.")
-        }
-        return String(localized: "Reddetmek için aşağı kaydır.")
+        guard approval.canAlwaysApprove, let type = approval.item.approvalType else { return nil }
+        return String(localized: "Her zaman onayla şunu kapsar: \(type.label). Ayarlar › Vega’dan geri alabilirsin.")
     }
 }

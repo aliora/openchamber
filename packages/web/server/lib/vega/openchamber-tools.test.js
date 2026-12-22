@@ -140,7 +140,7 @@ describe('OpenChamber writes are prepared, not run', () => {
     const hosts = fakeOpenChamberHosts({
       permissions: { msi: [{ id: 'perm-1', sessionID: 'ash-0680019f', action: 'bash', resources: ['git push origin master'], metadata: { input: { command: 'git push origin master' } } }] },
     });
-    const tools = toolsFor(hosts, { classify: ({ input }) => (input.command.includes('push') ? 'irreversible' : 'conversation') });
+    const tools = toolsFor(hosts, { classify: ({ input }) => (input.command.includes('push') ? { tier: 'irreversible', rule: 'git-push-main' } : { tier: 'conversation', rule: null }) });
     const approve = await tools.prepare('reply_permission', { session: 'Ashbound Görev', decision: 'approve' }, null);
     expect(approve.action.irreversible).toBe(true);
     const deny = await tools.prepare('reply_permission', { session: 'Ashbound Görev', decision: 'deny' }, null);
@@ -200,7 +200,7 @@ describe('OpenChamber writes are prepared, not run', () => {
         { ...task('into-asking', { providerID: 'anthropic', permissionMode: 'bypassPermissions', prompt: 'özetle' }), targetSessionId: 'ash-0680019f' },
       ],
     };
-    const tools = toolsFor(fakeOpenChamberHosts({ tasks, modes: { 'ash-22222222': 'bypassPermissions', 'sub-1': null } }), { classify: ({ input }) => (/git push origin master/.test(input?.command ?? '') ? 'irreversible' : 'conversation') });
+    const tools = toolsFor(fakeOpenChamberHosts({ tasks, modes: { 'ash-22222222': 'bypassPermissions', 'sub-1': null } }), { classify: ({ input }) => (/git push origin master/.test(input?.command ?? '') ? { tier: 'irreversible', rule: 'git-push-main' } : { tier: 'conversation', rule: null }) });
     const run = async (name) => (await tools.prepare('run_scheduled', { task: name }, 'local')).action;
     expect((await run('safe')).irreversible).toBe(false);
     for (const name of ['bypass', 'auto-default', 'dont-ask', 'auto-accept', 'cleanup', 'shell', 'unknown-engine', 'into-bypass', 'into-unreadable']) expect((await run(name)).irreversible, name).toBe(true);

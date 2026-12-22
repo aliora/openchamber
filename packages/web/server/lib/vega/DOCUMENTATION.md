@@ -39,7 +39,8 @@ shows the conversation, the jobs and anything waiting for an answer.
   picture and clip paths and resolves them inside the allowed directories,
   `critical.js` sorts permission requests into `voice`, `conversation` and
   `irreversible` (`classifyPermission`), `approval-audit.js` writes the
-  permission audit log,
+  permission audit log, `always-approvals.js` keeps the owner's "always
+  approve" rules and `always-approvals-routes.js` serves them to Settings,
   `settings.js` reads the `vega*` settings with defaults. `grounding.js` decides
   whether a user turn asks about the user's own systems, `read-drift.js`
   compares a line Gemini was asked to read with what it said, and
@@ -72,7 +73,7 @@ Text frames are JSON, binary frames are audio: client to server PCM16 LE
 
 Client to server: `hello {clientId, platform}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
 `text {text}`, `interrupt`,
-`approve {jobId, itemId, decision, scope?: 'conversation', conversationId?, method?}`,
+`approve {jobId, itemId, decision, scope?: 'conversation' | 'always', conversationId?, method?}`,
 `answer {jobId, itemId, answer}`, `grant {conversationId, method}`, `revoke`.
 
 Server to client: `state {state, voiceAvailable, voiceEngine, reason?,
@@ -85,7 +86,9 @@ autoApproveExpiresInMs?}`, `transcript {role, text, final, id, at, source?, flag
 command, search, web, agent, other, approval; label at most 80 characters),
 `media {id, jobId, kind: 'image'|'video', url, caption}`. A pending permission carries `critical`
 (not voice-approvable) and `irreversible` (delete, push to master/main,
-deploy, payment: never approved for the conversation). `conversationId` goes
+deploy, payment: never approved for the conversation), and `approvalType
+{kind, tool?, rule?, irreversible}`, what `scope: 'always'` on it would cover;
+a client offers "Always approve" only when it is there. `conversationId` goes
 only to the client that holds the voice. `voiceEngine` is `gemini` or
 `fallback`; a client older than the field ignores it. A Vega or narrator
 transcript carries `source` (`gemini`, `manager`, `narrator`, `system`) and
@@ -177,6 +180,38 @@ lines and jobs (`startedAt`) are ordered on one clock.
   the host took the reply is it said (one line, later ones within 10 s in one
   line per host, without waking or keeping Gemini awake) and logged. Cards
   already waiting are not approved. A failed reply leaves the card.
+- Always approve (G27): `approve` with `scope: 'always'` answers the item and
+  saves a rule for its `approvalType` in `$DATA/vega/always-approvals.json`
+  (0600). The rule outlives the conversation and holds for every device, until
+  `DELETE /api/vega/always-approvals/:id` (Settings › Vega) removes it. The type
+  is the kind of write Vega makes (`send_to_session`), or the tool a job asks
+  for. An irreversible type also carries `rule`, every reason joined with `+`:
+  for a command all classification rules it matched (`delete-rm+git-push-force`),
+  for Vega's own writes `delete`, `push`, `deploy`, `payment` and `unattended`
+  (the target runs tools without asking). A rule in `critical.js` names the program
+  and its action (`deploy-kubectl-delete`), never a family of actions, because
+  one "always approve" lets all of its commands through; `git-push-main` and
+  `remote` are added when the target is main or another machine. Only the same set of reasons matches,
+  so always approving `rm` covers neither a deploy nor `rm x && git push -f`,
+  and the ordinary and irreversible forms never cover each other. For an
+  ordinary shell command `rule` is the programs it runs (`cd+ls`; also
+  `redirect` when it writes a file, `sudo`, and each variable it sets, `PATH=`); a later command is covered when each of its programs
+  was always approved. An item has no
+  `approvalType`, so no "always approve", when its content is not on the card
+  (scripts, playbooks, `$CMD`, inline code), when it pays or sends an HTTP
+  DELETE, when it matched the owner's critical
+  patterns, and when it denies a permission. If the rule or the reply fails, the
+  `error` message carries `itemId` and the item keeps waiting. It is
+  checked before the grant, is not counted on it, and is taken under the grant's
+  condition: never on a LAN-exposed server without UI auth, where saved rules
+  also do not apply. Other waiting requests of the type are answered with it.
+  Permission modes: the rule answers what reaches Vega. A session that asks
+  nothing (bypass) is unaffected; one that asks through `permission.asked` is
+  answered here. A future gate that stops a tool before it runs must ask
+  `alwaysApprovals.covers(permissionType(...))` before it opens a card (a null
+  type is never covered). An action that would switch a session to bypass must
+  not offer "always approve". The clients no longer send `scope:
+  'conversation'`; the grant stays for older ones.
 - Activity rows (G4) are screen-only: one per `session.tool.called` of a
   followed job and one per automatic approval. They never reach `injectText`.
 - Media (G5) opens from `show_media`, from a picture or clip a job's write
@@ -197,7 +232,8 @@ lines and jobs (`startedAt`) are ordered on one clock.
   Reads are masked and need no approval. A write (`answer_question`,
   `reply_permission`, `send_to_session`, `run_scheduled`, `toggle_scheduled`,
   `change_setting`) runs only through the broker's `authorizeWrite`: with the
-  conversation grant at once, counted on the grant and said in one line,
+  conversation grant at once, counted on the grant and said in one line, or at
+  once by an always-approve rule,
   otherwise as an action card (`pending` with `jobId: 'vega'`) that only the
   owner's `approve` for its id and conversation runs, once. No voice tool
   approves it. Approving an irreversible permission of another session asks
@@ -240,7 +276,8 @@ lines and jobs (`startedAt`) are ordered on one clock.
   the reader, a separate long-lived `anthropic/haiku` session without tools
   (`Vega Okuyucu`, replaced after 10 turns), and injects its answer.
 - `$DATA/vega/auto-approvals.jsonl` (0600, rotated at 5 MB, one old file) logs
-  `grant`, `revoke`, `expired`, `auto_approved` and `irreversible_blocked`
+  `grant`, `revoke`, `expired`, `auto_approved`, `irreversible_blocked`,
+  `always_granted` and `always_revoked`
   with the command or path, secrets masked, never file contents.
 - Sessions Vega opens, the manager's included, are created without a prompt,
   switched to an asking permission mode (Claude `manual`, never `dontAsk`) and

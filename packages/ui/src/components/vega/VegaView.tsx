@@ -139,12 +139,13 @@ const WebVegaView: React.FC<VegaViewProps> = ({ onClose, onLeave, callRequested,
   const jobs = useVegaSessionStore((state) => state.jobs);
   const pending = useVegaSessionStore((state) => state.pending);
   const error = useVegaSessionStore((state) => state.error);
+  const failedReply = useVegaSessionStore((state) => state.failedReply);
   const show = useVegaSessionStore((state) => state.show);
   const autoApprove = useVegaSessionStore((state) => state.autoApprove);
   const autoApproveUntil = useVegaSessionStore((state) => state.autoApproveUntil);
   const activity = useVegaSessionStore((state) => state.activity);
   const media = useVegaSessionStore((state) => state.media);
-  const canGrant = useVegaSessionStore((state) => state.grantAvailable && state.voiceAvailable && !state.autoApprove && state.conversationId !== null);
+  const canGrant = useVegaSessionStore((state) => state.grantAvailable);
   const header = useHeaderInfo();
   const { confirm, dialog } = useConfirmDialog();
   const clearHistory = useClearHistory(confirm);
@@ -177,8 +178,15 @@ const WebVegaView: React.FC<VegaViewProps> = ({ onClose, onLeave, callRequested,
     setHandledIds((current) => new Set(current).add(item.id));
   }, []);
 
-  const approveFromSheet = React.useCallback((item: VegaPendingItem, opensGrant: boolean, method: VegaGrantMethod): boolean => {
-    const sent = opensGrant ? session.approveForConversation(item, method) : session.approve(item, 'approve');
+  // The server could not save or send the answer: the request still waits, so its card comes back.
+  React.useEffect(() => {
+    if (!failedReply) return;
+    setHandledIds((current) => new Set([...current].filter((id) => id !== failedReply.itemId)));
+    setApprovedItem((current) => (current?.id === failedReply.itemId ? null : current));
+  }, [failedReply]);
+
+  const approveFromSheet = React.useCallback((item: VegaPendingItem, always: boolean, method: VegaGrantMethod): boolean => {
+    const sent = always ? session.approveAlways(item, method) : session.approve(item, 'approve');
     if (!sent) {
       toast.error(t('vega.toast.notConnected'));
       return false;
@@ -189,9 +197,10 @@ const WebVegaView: React.FC<VegaViewProps> = ({ onClose, onLeave, callRequested,
   }, [markHandled, session, t]);
 
   const denyFromSheet = React.useCallback((item: VegaPendingItem) => {
+    if (handledIds.has(item.id)) return;
     markHandled(item);
     if (!session.approve(item, 'deny')) toast.error(t('vega.toast.notConnected'));
-  }, [markHandled, session, t]);
+  }, [handledIds, markHandled, session, t]);
 
   const revokeAutoApprove = React.useCallback(async () => {
     const confirmed = await confirm({
@@ -263,7 +272,6 @@ const WebVegaView: React.FC<VegaViewProps> = ({ onClose, onLeave, callRequested,
 
   const offerCall = isMobile || getClientPlatform() === 'ios';
   const sheetItem = approvedItem ?? (pending?.kind === 'permission' && !handledIds.has(pending.id) ? pending : null);
-  const sheetOpensGrant = sheetItem !== null && !sheetItem.irreversible && canGrant;
   const avatarLevel = voiceState === 'speaking' ? session.subscribeVoiceLevel : voiceState === 'listening' ? session.subscribeLevel : null;
 
   return (
@@ -354,17 +362,15 @@ const WebVegaView: React.FC<VegaViewProps> = ({ onClose, onLeave, callRequested,
         )}
       </div>
 
-      {sheetItem ? (
-        <VegaApprovalSheet
-          key={sheetItem.id}
-          item={sheetItem}
-          hostLabel={jobs.find((job) => job.id === sheetItem.jobId)?.hostLabel ?? null}
-          opensGrant={sheetOpensGrant}
-          onApprove={(method) => approveFromSheet(sheetItem, sheetOpensGrant, method)}
-          onDeny={() => denyFromSheet(sheetItem)}
-          onDone={() => setApprovedItem(null)}
-        />
-      ) : null}
+      <VegaApprovalSheet
+        item={sheetItem}
+        hostLabelOf={(item) => jobs.find((job) => job.id === item.jobId)?.hostLabel ?? null}
+        canAlwaysApprove={canGrant}
+        failedReply={failedReply}
+        onApprove={approveFromSheet}
+        onDeny={denyFromSheet}
+        onDone={() => setApprovedItem(null)}
+      />
       {media ? <VegaMediaViewer media={media} onClose={session.closeMedia} /> : null}
       {dialog}
     </div>

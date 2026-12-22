@@ -7,6 +7,7 @@ import SwiftUI
 struct VegaScreen: View {
     @ObservedObject var model: VegaCallModel
     @State private var confirmRevoke = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -69,10 +70,13 @@ struct VegaScreen: View {
                 Color.black.opacity(0.25)
                     .ignoresSafeArea()
                     .transition(.opacity)
+                    // Without its own zIndex a removed view falls behind the background, and closing shows as a cut.
+                    .zIndex(1)
                     .accessibilityHidden(true)
-                VegaApprovalSheet(approval: approval, onAuthenticate: model.authenticate, onDeny: model.deny)
+                VegaApprovalSheet(approval: approval, onApprove: model.authenticate(always:), onDeny: model.deny)
                     .id(approval.item.id)
-                    .transition(.move(edge: .bottom))
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+                    .zIndex(2)
             }
 
             if let error = model.errorMessage {
@@ -84,9 +88,10 @@ struct VegaScreen: View {
                     .frame(maxHeight: .infinity, alignment: .top)
                     .padding(.top, 56)
                     .transition(.opacity)
+                    .zIndex(3)
             }
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: model.approval?.item.id)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.4, dampingFraction: 0.85), value: model.approval?.item.id)
         .animation(.easeInOut(duration: 0.2), value: model.errorMessage)
         .fullScreenCover(item: $model.media) { media in
             VegaMediaView(media: media, url: model.mediaURL(media)) { model.media = nil }

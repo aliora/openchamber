@@ -86,9 +86,14 @@ const DEPLOY_TARGET = /deploy|release|publish/;
 const SEGMENT_SPLIT = /\r?\n|&&|\|\||\$\(|<\(|>\(|(?<!\\);|[&|(){}`]/;
 // find's quoted terminator and `{}` placeholder, rewritten so splitting keeps all of find's actions together.
 const FIND_TERMINATOR = /(^|\s)(['"]);\2(?=\s|$)/g;
+const FIND_EXEC = /^-(exec|execdir|ok|okdir)$/;
 const FIND_PLACEHOLDER = /\{\}/g;
 // `&>` and `2>&1` would be split at `&`; neither empties a file without a command in front of it.
-const FD_REDIRECT = /\d*>&\d*|&(?=>)/g;
+const FD_REDIRECT = /\d*>&(\d+|-)(?=[\s;&|)'"]|$)|&(?=>)/g;
+// `>& file` writes the file, like `> file`.
+const FILE_REDIRECT = />&/g;
+// `A="x y" cmd`: words are split at spaces, so the value would be read as the command.
+const QUOTED_ASSIGNMENT = /(^|[\s;&|("'`])([A-Za-z_]\w*=)("(\\.|[^"\\`$]|\$(?!\())*"|'[^']*')/g;
 const DEV_NULL_REDIRECT = /\d?>>?\s*\/dev\/null/g;
 // `> f`, `: > f`, `cat /dev/null > f`, `echo -n "" > f`: the file is left empty (or holds one newline).
 const EMPTY_OUTPUT = String.raw`(:|true|cat\s+\/dev\/null|echo(\s+-[neE]+)*(\s+(''|""))?|printf(\s+(''|""))?)`;
@@ -102,7 +107,7 @@ const ANSIBLE_DRY_RUN = new Set(['--check', '-C', '--syntax-check', '--list-host
 const ARTISAN_WIPE = /^(migrate:(fresh|reset|refresh|rollback)|db:wipe)$/;
 const RAILS_WIPE = new Set(['db:drop', 'db:reset', 'db:schema:load', 'db:rollback', 'db:migrate:reset']);
 const SQL_CLIENTS = new Set(['psql', 'mysql', 'mariadb', 'sqlite3', 'sqlcmd', 'duckdb', 'clickhouse-client']);
-const SQL_WIPE = /\b(drop|truncate)\b/i;
+const SQL_WIPE = /\b(drop\s+[a-z]+|drop|truncate)\b/gi;
 // Ansible modules that only read; any other module changes the target hosts.
 const ANSIBLE_READ_MODULES = new Set(['ping', 'setup', 'gather_facts', 'stat', 'debug', 'slurp', 'find', 'service_facts', 'package_facts', 'assert', 'wait_for', 'uri', 'fetch']);
 const ANSIBLE_COMMAND_MODULES = new Set(['shell', 'command', 'raw']);
@@ -114,7 +119,8 @@ const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'cargo', 'dart',
 const TASK_RUNNERS = new Set(['make', 'just', 'task', 'rake', 'gradle', 'gradlew', 'mage']);
 const REMOTE_WRITERS = new Set(['tee', 'cp', 'mv', 'install', 'ln', 'scp', 'rsync', 'dd']);
 const PROTECTED_BRANCHES = new Set(['master', 'main']);
-const PASS_THROUGH = new Set(['sudo', 'doas', 'env', 'nohup', 'time', 'command', 'builtin', 'exec', 'eval', 'nice', 'ionice', 'stdbuf', 'caffeinate', 'xargs', 'timeout', 'gtimeout', 'watch', 'npx', 'bunx', 'pnpx', 'systemd-run']);
+// `do rm x` and `then rm x` are what splitting a loop or a condition at `;` leaves.
+const PASS_THROUGH = new Set(['do', 'then', 'else', 'elif', 'if', 'while', 'until', '!', 'sudo', 'doas', 'env', 'nohup', 'time', 'command', 'builtin', 'exec', 'eval', 'nice', 'ionice', 'stdbuf', 'caffeinate', 'xargs', 'timeout', 'gtimeout', 'watch', 'npx', 'bunx', 'pnpx', 'systemd-run']);
 // The command these wrappers run starts after one positional argument: the duration.
 const WRAPPER_FIRST_ARG = new Set(['timeout', 'gtimeout']);
 const OPTIONS_WITH_VALUE = {
@@ -133,7 +139,7 @@ const OPTIONS_WITH_VALUE = {
   ssh: ['-p', '-i', '-l', '-o', '-F', '-J', '-L', '-R', '-D', '-E', '-b', '-c', '-m', '-O', '-Q', '-S', '-W', '-w', '-B', '-e', '-I'],
   docker: ['-e', '-u', '-w', '--env', '--user', '--workdir', '--env-file', '--name', '-v', '--volume', '-p', '--publish'],
   dockerGlobal: ['-H', '--host', '-c', '--context', '--config', '-l', '--log-level', '--tlscacert', '--tlscert', '--tlskey'],
-  kubectl: ['-n', '--namespace', '--context', '--cluster', '--user', '--kubeconfig', '-s', '--server', '--token', '--as', '--as-group', '-v', '--request-timeout', '-l', '--selector', '-o', '--output', '-f', '--filename', '-c', '--container'],
+  kubectl: ['-n', '--namespace', '--context', '--cluster', '--user', '--kubeconfig', '-s', '--server', '--token', '--as', '--as-group', '-v', '--request-timeout', '-l', '--selector', '-o', '--output', '-f', '--filename', '-k', '--kustomize', '--grace-period', '--timeout', '-c', '--container'],
   helm: ['-n', '--namespace', '--kube-context', '--kubeconfig', '--kube-apiserver', '--kube-token', '--registry-config', '--repository-config', '--repository-cache'],
   rsync: ['-e', '--rsh', '--rsync-path', '--exclude', '--include', '--exclude-from', '--include-from', '--files-from', '-f', '--filter', '--chmod', '--chown', '--log-file', '--partial-dir', '-T', '--temp-dir', '--port', '--password-file', '--bwlimit', '-B', '--block-size', '--compare-dest', '--copy-dest', '--link-dest', '--backup-dir', '--suffix'],
   scp: ['-P', '-i', '-o', '-F', '-l', '-c', '-J', '-S', '-D', '-X'],
@@ -144,6 +150,11 @@ const OPTIONS_WITH_VALUE = {
 };
 
 const irreversible = (rule) => ({ tier: 'irreversible', rule });
+/** Every rule that caught a part of the command, as one rule (`delete-rm+git-push-force`); null when none did. */
+const combine = (results) => {
+  const rules = new Set(results.flatMap((result) => result?.rule.split('+') ?? []));
+  return rules.size > 0 ? irreversible([...rules].join('+')) : null;
+};
 
 // A Windows path keeps its backslashes; elsewhere a backslash only escapes the next character.
 const cleanToken = (token) => {
@@ -195,22 +206,23 @@ const unwrap = (tokens) => {
   return { tokens: tokens.slice(index), readsStdin: false };
 };
 
-const pushTarget = (refspec) => (refspec.includes(':') ? refspec.split(':').pop() : refspec).replace(/^refs\/heads\//, '');
+const pushTarget = (refspec) => refspec.split(':').pop().replace(/^\+/, '').replace(/^(refs\/)?heads\//, '');
+// HEAD, a wildcard or a variable may turn out to be main.
+const mayBeProtected = (target) => PROTECTED_BRANCHES.has(target) || target === 'HEAD' || target === '@' || /[*$]/.test(target);
 
 const classifyGitPush = (args) => {
-  if (args.some((arg) => /^(--force.*|--delete|--mirror|--prune)$/.test(arg) || /^-[a-zA-Z]*[fd]/.test(arg))) return irreversible('git-push-force');
-  if (args.includes('--all')) return irreversible('git-push-main');
-  const positional = [];
-  for (let index = 0; index < args.length; index += 1) {
-    if (OPTIONS_WITH_VALUE.gitPush.includes(args[index])) index += 1;
-    else if (!args[index].startsWith('-')) positional.push(args[index]);
-  }
-  const refspecs = positional.slice(1);
-  if (refspecs.some((refspec) => refspec.startsWith('+') || refspec.startsWith(':'))) return irreversible('git-push-force');
-  // No refspec pushes whatever the current branch tracks, and HEAD is the current branch: either may be main.
-  if (refspecs.length === 0) return irreversible('git-push-main');
-  const targets = refspecs.map(pushTarget);
-  return targets.some((target) => PROTECTED_BRANCHES.has(target) || target === 'HEAD' || target === '@') ? irreversible('git-push-main') : null;
+  const has = (long, short) => args.some((arg) => long.test(arg) || short?.test(arg));
+  const refspecs = positionals(args, OPTIONS_WITH_VALUE.gitPush).slice(1);
+  const mirrors = has(/^--(mirror|prune)$/);
+  const forces = mirrors || has(/^--force/, /^-[a-zA-Z]*f/) || refspecs.some((refspec) => refspec.startsWith('+'));
+  const deletes = mirrors || has(/^--delete$/, /^-[a-zA-Z]*d/) || refspecs.some((refspec) => refspec.startsWith(':'));
+  // No refspec pushes whatever the current branch tracks, which may be main.
+  const reachesMain = mirrors || args.includes('--all') || refspecs.length === 0 || refspecs.map(pushTarget).some(mayBeProtected);
+  return combine([
+    forces ? irreversible('git-push-force') : null,
+    deletes ? irreversible('git-push-delete') : null,
+    reachesMain ? irreversible('git-push-main') : null,
+  ]);
 };
 
 const classifyGit = (args) => {
@@ -224,13 +236,14 @@ const classifyGit = (args) => {
     case 'push':
       return classifyGitPush(subArgs);
     case 'clean':
-      return irreversible('git-clean');
+      return irreversible(subArgs.some((arg) => /^(--dry-run|-[dfiqxX]*n[dfiqxX]*)$/.test(arg)) ? 'git-clean-dry-run' : 'git-clean');
     case 'reset':
       return has('--hard', '--merge', '--keep') ? irreversible('git-reset-hard') : null;
     case 'branch':
-      return subArgs.some((arg) => /^(-[a-zA-Z]*[dD]|--delete)$/.test(arg)) ? irreversible('git-branch-delete') : null;
+      if (!subArgs.some((arg) => /^(-[a-zA-Z]*[dD][a-zA-Z]*|--delete)$/.test(arg))) return null;
+      return irreversible(subArgs.some((arg) => /^(-[a-zA-Z]*[Df][a-zA-Z]*|--force)$/.test(arg)) ? 'git-branch-delete-force' : 'git-branch-delete');
     case 'stash':
-      return has('drop', 'clear') ? irreversible('git-stash-drop') : null;
+      return has('drop', 'clear') ? irreversible(`git-stash-${has('clear') ? 'clear' : 'drop'}`) : null;
     case 'checkout':
       // A tree-ish followed by paths (`git checkout HEAD file`) overwrites them; `-B` resets an existing branch.
       return has('--', '.', '-f', '--force', '-B') || positionals(subArgs, ['-b', '--orphan']).length > 1 ? irreversible('git-discard') : null;
@@ -241,11 +254,11 @@ const classifyGit = (args) => {
     case 'rm':
       return has('--cached') ? null : irreversible('git-rm');
     case 'worktree':
-      return has('remove', 'prune') ? irreversible('git-worktree-remove') : null;
+      return ['remove', 'prune'].includes(subArgs[0]) ? irreversible(`git-worktree-${subArgs[0]}`) : null;
     case 'update-ref':
       return has('-d', '--delete') ? irreversible('git-update-ref-delete') : null;
     case 'reflog':
-      return has('expire', 'delete') ? irreversible('git-reflog-expire') : null;
+      return ['expire', 'delete'].includes(subArgs[0]) ? irreversible(`git-reflog-${subArgs[0]}`) : null;
     case 'gc':
       return has('--prune=now', '--prune=all') ? irreversible('git-gc-prune') : null;
     default:
@@ -255,15 +268,24 @@ const classifyGit = (args) => {
 
 const classifyCompose = (args) => {
   const action = args[skipOptions(args, 0, OPTIONS_WITH_VALUE.compose)];
-  if (action === 'down' && args.some((arg) => arg === '-v' || arg === '--volumes')) return irreversible('delete-docker');
-  return ['up', 'restart', 'start', 'stop', 'down'].includes(action) ? irreversible('deploy-docker-compose') : null;
+  if (action === 'down') {
+    const deleted = combine([
+      args.some((arg) => arg === '-v' || arg === '--volumes') ? irreversible('delete-docker-volume') : null,
+      args.some((arg) => arg.startsWith('--rmi')) ? irreversible('delete-docker-image') : null,
+    ]);
+    if (deleted) return deleted;
+  }
+  return ['up', 'restart', 'start', 'stop', 'down'].includes(action) ? irreversible(`deploy-docker-compose-${action}`) : null;
 };
 
 const classifyDocker = (globalArgs) => {
   const [sub, ...rest] = globalArgs.slice(skipOptions(globalArgs, 0, OPTIONS_WITH_VALUE.dockerGlobal));
   if (sub === 'compose') return classifyCompose(rest);
-  if (sub === 'rm' || sub === 'rmi') return irreversible('delete-docker');
-  if (['volume', 'image', 'container', 'network', 'system', 'builder'].includes(sub) && ['rm', 'prune'].includes(rest[0])) return irreversible('delete-docker');
+  if (sub === 'rm') return irreversible('delete-docker-container');
+  if (sub === 'rmi') return irreversible('delete-docker-image');
+  if (['volume', 'image', 'container', 'network', 'system', 'builder'].includes(sub) && ['rm', 'prune'].includes(rest[0])) {
+    return irreversible(`delete-docker-${sub}-${rest[0]}${sub === 'system' && rest.some((arg) => arg.startsWith('--volumes')) ? '-volumes' : ''}`);
+  }
   if (sub !== 'exec' && sub !== 'run') return null;
   const index = skipOptions(rest, 0, OPTIONS_WITH_VALUE.docker);
   return classifyTokens(rest.slice(index + 1), true);
@@ -276,7 +298,7 @@ const classifyInlineCode = (args) => {
     // An interpreter with no script reads its program from stdin, e.g. `curl … | python3`.
     if (!script) return irreversible('opaque-stdin');
     if (DEPLOY_SCRIPT.test(baseName(script))) return irreversible('deploy-script');
-    return PAYMENT_WORD.test(baseName(script)) ? irreversible('payment') : null;
+    return PAYMENT_WORD.test(baseName(script)) ? irreversible('payment-script') : null;
   }
   const code = args.slice(flag + 1);
   if (code.some((token) => DELETE_PROGRAMS.has(baseName(token)))) return irreversible('delete-in-code');
@@ -300,9 +322,9 @@ const classifyCmd = (args) => {
 };
 
 const httpMethod = (args) => {
-  const flag = args.findIndex((arg) => arg === '-X' || arg === '--method' || arg === '--request');
+  const flag = args.findIndex((arg) => /^(-[a-zA-Z]*X|--method|--request)$/.test(arg));
   if (flag >= 0) return args[flag + 1];
-  return args.find((arg) => /^(-X.|--method=|--request=)/.test(arg))?.replace(/^(-X|--method=|--request=)/, '');
+  return args.find((arg) => /^(-[a-zA-Z]*X[a-zA-Z]+$|--method=|--request=)/.test(arg))?.replace(/^(-[a-zA-Z]*?X|--method=|--request=)/, '');
 };
 // HTTPie and xh take the method as the first positional argument: `http DELETE url`.
 const METHOD_FIRST_TOOLS = new Set(['http', 'https', 'xh']);
@@ -311,19 +333,29 @@ const isHttpDelete = (name, args) => {
   return method?.toUpperCase() === 'DELETE';
 };
 
+const STRIPE_READS = new Set(['list', 'retrieve', 'get']);
+// An allow-list: an option that may send data (`-sd`, `--json`, `-K file`) or a variable must not pass for a read.
+const FETCH_OPTION = /^(-[sSfLkiIvgoOqHuAmb46]+-?|--(silent|show-error|fail|location|header|include|head|compressed|max-time|user|output|quiet))$/;
+const readsPayments = (name, args) => {
+  if (name === 'stripe') return STRIPE_READS.has(args[0]) || STRIPE_READS.has(args[1]);
+  return ['curl', 'wget'].includes(name) && args.every((arg) => !arg.startsWith('$') && (!arg.startsWith('-') || FETCH_OPTION.test(arg)));
+};
+
 // REST endpoints that merge into, or move, a branch: a pull request merge, the merges API, a ref update on main.
 const GH_API_MERGE = /\/pulls\/\d+\/merge\b|\/merges\b|\/git\/refs\/heads\/(main|master)\b/;
 
 const classifyGh = (args) => {
   const [group, action] = args;
   if (group === 'pr' && action === 'merge') return irreversible('git-push-main');
-  if (action?.startsWith('delete')) return irreversible('delete-gh');
-  if (group === 'release' && (action === 'create' || action === 'upload')) return irreversible('deploy-publish');
+  if (action?.startsWith('delete')) return irreversible(`delete-gh-${group}${action.slice('delete'.length)}`);
+  if (group === 'release' && (action === 'create' || action === 'upload')) return irreversible('deploy-publish-gh');
   if (group === 'workflow' && action === 'run' && DEPLOY_TARGET.test(args[2] ?? '')) return irreversible('deploy-workflow');
   if (group !== 'api') return null;
   const method = httpMethod(args)?.toUpperCase();
-  if (method === 'DELETE') return irreversible('delete-gh');
-  return ['PUT', 'POST', 'PATCH'].includes(method) && args.some((arg) => GH_API_MERGE.test(arg)) ? irreversible('git-push-main') : null;
+  if (method === 'DELETE') return irreversible('delete-gh-api');
+  if (!['PUT', 'POST', 'PATCH'].includes(method) || !args.some((arg) => GH_API_MERGE.test(arg))) return null;
+  // A ref update can move the branch back as well as forward.
+  return irreversible(args.some((arg) => arg.includes('/git/refs/')) ? 'git-push-force+git-push-main' : 'git-push-main');
 };
 
 const classifyAnsible = (rawArgs) => {
@@ -337,18 +369,31 @@ const classifyAnsible = (rawArgs) => {
   }
   if (module === 'uri' && /\bmethod=["']?delete\b/i.test(args.join(' '))) return irreversible('delete-http');
   if (ANSIBLE_READ_MODULES.has(module) || args.some((arg) => ANSIBLE_DRY_RUN.has(arg))) return null;
-  return args.includes('state=absent') ? irreversible('delete-ansible') : irreversible('deploy-ansible');
+  return args.includes('state=absent') ? irreversible(`delete-ansible-${module}`) : irreversible('deploy-ansible');
 };
 
 const classifyArtisan = (args) => {
   const artisan = args.findIndex((arg) => baseName(arg) === 'artisan');
   const command = args.slice(artisan + 1).find((arg) => !arg.startsWith('-'));
-  return artisan >= 0 && ARTISAN_WIPE.test(command ?? '') ? irreversible('delete-database') : null;
+  return artisan >= 0 && ARTISAN_WIPE.test(command ?? '') ? irreversible(`delete-database-${command}`) : null;
 };
-const classifyRails = (args) => (args.some((arg) => RAILS_WIPE.has(arg)) ? irreversible('delete-database') : null);
+const classifyRails = (args) => combine(args.filter((arg) => RAILS_WIPE.has(arg)).map((arg) => irreversible(`delete-database-${arg}`)));
 const deleteCommand = () => irreversible('delete-rm');
-const serviceCommand = () => irreversible('deploy-service');
+const serviceCommand = (action) => () => irreversible(`deploy-service-${action}`);
 const subcommand = (args, name) => args[skipOptions(args, 0, OPTIONS_WITH_VALUE[name])];
+const CLOUD_DELETE = /^(rm|rb|(delete|terminate|purge|remove|deregister|destroy)(-[a-z-]+)?)$/;
+/** `aws s3 rm`, `gcloud compute instances delete`: named by every word up to the deleting one. */
+const cloudCommand = (name) => (args) => {
+  const words = positionals(args);
+  const action = words.findIndex((word) => CLOUD_DELETE.test(word));
+  if (action >= 0) return irreversible(`delete-${[name, ...words.slice(0, action + 1)].join('-')}`);
+  return args.includes('--delete') ? irreversible(`delete-${[name, ...words.slice(0, 2)].join('-')}`) : null;
+};
+const destroyCommand = (name) => (args) => (subcommand(args) === 'destroy' ? irreversible(`delete-${name}-destroy`) : null);
+const terraformCommand = (name) => (args) => {
+  if (subcommand(args) !== 'apply') return destroyCommand(name)(args);
+  return irreversible(args.some((arg) => /^--?destroy$/.test(arg)) ? `delete-${name}-destroy` : `deploy-${name}-apply`);
+};
 const remoteCopy = (name) => (args) => (isRemotePath(lastPositional(args, OPTIONS_WITH_VALUE[name])) ? irreversible('deploy-copy-remote') : null);
 
 const RULES = {
@@ -360,52 +405,77 @@ const RULES = {
   truncate: () => irreversible('delete-truncate'),
   cp: (args) => (args.filter((arg) => !arg.startsWith('-'))[0] === '/dev/null' ? irreversible('delete-empty-file') : null),
   dd: (args) => (args.some((arg) => arg.startsWith('of=')) ? irreversible('delete-dd') : null),
-  diskutil: (args) => (/^(erase|zerodisk|secureerase|reformat|partitiondisk)/i.test(args[0] ?? '') ? irreversible('delete-disk') : null),
+  diskutil: (args) => (/^(erase|zerodisk|secureerase|reformat|partitiondisk)/i.test(args[0] ?? '') ? irreversible(`delete-disk-${args[0].toLowerCase()}`) : null),
   crontab: (args) => (args.includes('-r') ? irreversible('delete-crontab') : null),
-  security: (args) => (/^delete/.test(args[0] ?? '') ? irreversible('delete-keychain') : null),
+  security: (args) => (/^delete/.test(args[0] ?? '') ? irreversible(`delete-keychain-${args[0]}`) : null),
   find: (args) => {
-    if (args.includes('-delete')) return irreversible('delete-find');
+    const found = args.includes('-delete') ? [irreversible('delete-find')] : [];
     for (const [index, arg] of args.entries()) {
-      if (!/^-(exec|execdir|ok|okdir)$/.test(arg)) continue;
+      if (!FIND_EXEC.test(arg)) continue;
       const end = args.findIndex((token, at) => at > index && (token === ';' || token === '+'));
-      const result = classifyTokens(args.slice(index + 1, end < 0 ? undefined : end));
-      if (result) return result;
+      found.push(classifyTokens(args.slice(index + 1, end < 0 ? undefined : end)));
     }
-    return null;
+    return combine(found);
   },
   git: classifyGit,
   docker: classifyDocker,
   'docker-compose': classifyCompose,
   launchctl: (args) => {
     if (['remove', 'bootout'].includes(args[0])) return irreversible('delete-launchd');
-    return ['kickstart', 'load', 'unload', 'bootstrap', 'start', 'stop', 'restart', 'enable', 'disable'].includes(args[0]) ? irreversible('deploy-launchd') : null;
+    return ['kickstart', 'load', 'unload', 'bootstrap', 'start', 'stop', 'restart', 'enable', 'disable'].includes(args[0]) ? irreversible(`deploy-launchd-${args[0]}`) : null;
   },
   systemctl: (args) => {
     const action = args[skipOptions(args, 0, ['-H', '--host', '-M', '--machine'])];
     return ['restart', 'start', 'stop', 'reload', 'enable', 'disable', 'try-restart', 'reload-or-restart', 'mask', 'kill'].includes(action)
-      ? irreversible('deploy-systemctl')
+      ? irreversible(`deploy-systemctl-${action}`)
       : null;
   },
-  service: (args) => (['restart', 'start', 'stop', 'reload'].includes(args[1]) ? irreversible('deploy-service') : null),
-  pm2: (args) => (['restart', 'reload', 'delete', 'start', 'stop', 'deploy'].includes(args[0]) ? irreversible('deploy-pm2') : null),
+  service: (args) => (['restart', 'start', 'stop', 'reload'].includes(args[1]) ? irreversible(`deploy-service-${args[1]}`) : null),
+  pm2: (args) => (['restart', 'reload', 'delete', 'start', 'stop', 'deploy'].includes(args[0]) ? irreversible(`deploy-pm2-${args[0]}`) : null),
   kubectl: (args) => {
     const action = subcommand(args, 'kubectl');
     if (action === 'exec' && args.includes('--')) return classifyTokens(args.slice(args.indexOf('--') + 1), true);
-    return ['apply', 'delete', 'rollout', 'scale', 'create', 'replace', 'patch', 'set', 'drain', 'cordon'].includes(action) ? irreversible('deploy-kubectl') : null;
+    if (!['apply', 'delete', 'rollout', 'scale', 'create', 'replace', 'patch', 'set', 'drain', 'cordon'].includes(action)) return null;
+    if (action === 'apply') return irreversible(args.some((arg) => arg.startsWith('--prune')) ? 'deploy-kubectl-apply-prune' : 'deploy-kubectl-apply');
+    // `rollout status` only reads and `delete pod` is not `delete namespace`: the next word belongs to the action.
+    const next = ['delete', 'rollout', 'create', 'set'].includes(action) ? subcommand(args.slice(args.indexOf(action) + 1), 'kubectl')?.split('/')[0] : undefined;
+    return irreversible(['deploy-kubectl', action, next].filter(Boolean).join('-'));
   },
-  helm: (args) => (['install', 'upgrade', 'uninstall', 'rollback', 'delete'].includes(subcommand(args, 'helm')) ? irreversible('deploy-helm') : null),
+  helm: (args) => {
+    const action = subcommand(args, 'helm');
+    return ['install', 'upgrade', 'uninstall', 'rollback', 'delete'].includes(action) ? irreversible(`deploy-helm-${action}`) : null;
+  },
+  terraform: terraformCommand('terraform'),
+  tofu: terraformCommand('tofu'),
+  terragrunt: terraformCommand('terragrunt'),
+  pulumi: destroyCommand('pulumi'),
+  cdk: destroyCommand('cdk'),
+  vagrant: destroyCommand('vagrant'),
+  cdktf: destroyCommand('cdktf'),
+  sst: destroyCommand('sst'),
+  zfs: destroyCommand('zfs'),
+  zpool: destroyCommand('zpool'),
+  virsh: destroyCommand('virsh'),
+  aws: cloudCommand('aws'),
+  gcloud: cloudCommand('gcloud'),
+  gsutil: cloudCommand('gsutil'),
+  az: cloudCommand('az'),
+  fly: cloudCommand('fly'),
+  flyctl: cloudCommand('flyctl'),
+  sls: cloudCommand('sls'),
+  serverless: cloudCommand('serverless'),
   eas: (args) => (['submit', 'update'].includes(args[0]) ? irreversible('deploy-store') : null),
   fastlane: () => irreversible('deploy-store'),
   xcrun: (args) => (['altool', 'notarytool'].includes(args[0]) ? irreversible('deploy-store') : null),
   vercel: (args) => (args.includes('--prod') ? irreversible('deploy-command') : null),
   reboot: () => irreversible('deploy-reboot'),
-  shutdown: () => irreversible('deploy-reboot'),
-  halt: () => irreversible('deploy-reboot'),
-  poweroff: () => irreversible('deploy-reboot'),
+  shutdown: (args) => irreversible(args[0] === '-c' ? 'deploy-shutdown-cancel' : 'deploy-shutdown'),
+  halt: () => irreversible('deploy-shutdown'),
+  poweroff: () => irreversible('deploy-shutdown'),
   scp: remoteCopy('scp'),
   rsync: (args) => {
-    if (args.some((arg) => arg.startsWith('--delete') || arg === '--remove-source-files')) return irreversible('delete-rsync');
-    return remoteCopy('rsync')(args);
+    const deletes = args.some((arg) => arg.startsWith('--delete') || arg === '--remove-source-files');
+    return combine([deletes ? irreversible('delete-rsync') : null, remoteCopy('rsync')(args)]);
   },
   ssh: (args) => classifyTokens(args.slice(skipOptions(args, 0, OPTIONS_WITH_VALUE.ssh) + 1), true),
   powershell: classifyPowerShell,
@@ -417,15 +487,19 @@ const RULES = {
   erase: deleteCommand,
   rd: deleteCommand,
   'clear-content': deleteCommand,
-  'stop-service': serviceCommand,
-  'start-service': serviceCommand,
-  'restart-service': serviceCommand,
-  net: (args) => (['stop', 'start', 'pause', 'continue'].includes(args[0]?.toLowerCase()) ? irreversible('deploy-service') : null),
+  'stop-service': serviceCommand('stop'),
+  'start-service': serviceCommand('start'),
+  'restart-service': serviceCommand('restart'),
+  net: (args) => {
+    const action = args[0]?.toLowerCase();
+    return ['stop', 'start', 'pause', 'continue'].includes(action) ? irreversible(`deploy-service-${action}`) : null;
+  },
   // `sc delete` removes the service's registration, not just its state.
   sc: (args) => {
     const lower = args.map((arg) => arg.toLowerCase());
     if (lower.includes('delete')) return irreversible('delete-service');
-    return lower.some((arg) => ['stop', 'start', 'config', 'pause', 'continue', 'failure'].includes(arg)) ? irreversible('deploy-service') : null;
+    const action = lower.find((arg) => ['stop', 'start', 'config', 'pause', 'continue', 'failure'].includes(arg));
+    return action ? irreversible(`deploy-service-${action}`) : null;
   },
   gh: classifyGh,
   'ansible-playbook': (args) => (args.some((arg) => ANSIBLE_DRY_RUN.has(arg)) ? null : irreversible('deploy-ansible')),
@@ -435,21 +509,26 @@ const RULES = {
   rails: classifyRails,
   rake: classifyRails,
   prisma: (args) => {
-    if (args[0] === 'migrate' && args[1] === 'reset') return irreversible('delete-database');
-    return args[0] === 'db' && args[1] === 'push' && args.includes('--force-reset') ? irreversible('delete-database') : null;
+    if (args[0] === 'migrate' && args[1] === 'reset') return irreversible('delete-database-prisma');
+    return args[0] === 'db' && args[1] === 'push' && args.includes('--force-reset') ? irreversible('delete-database-prisma') : null;
   },
-  dropdb: () => irreversible('delete-database'),
+  dropdb: () => irreversible('delete-database-drop-database'),
 };
 
 const classifyPackageScript = (name, args) => {
-  if (args.includes('publish') || (name === 'twine' && args[0] === 'upload') || (name === 'gem' && args[0] === 'push')) return irreversible('deploy-publish');
+  if (args.includes('publish') || (name === 'twine' && args[0] === 'upload') || (name === 'gem' && args[0] === 'push')) return irreversible(`deploy-publish-${name}`);
   const script = args[args[0] === 'run' || args[0] === 'run-script' ? 1 : 0] ?? '';
   if (DEPLOY_TARGET.test(script)) return irreversible('deploy-script');
-  return PAYMENT_WORD.test(script.toLowerCase()) ? irreversible('payment') : null;
+  return PAYMENT_WORD.test(script.toLowerCase()) ? irreversible('payment-script') : null;
 };
 
-/** One simple command, wrappers peeled. `remote` marks a command that runs on another machine (ssh, docker exec). */
+/** One simple command. `remote` marks a command that runs on another machine (ssh, docker exec), which its rule names. */
 function classifyTokens(rawTokens, remote = false) {
+  const result = classifySimple(rawTokens, remote);
+  return result && remote ? combine([result, irreversible('remote')]) : result;
+}
+
+function classifySimple(rawTokens, remote) {
   const { tokens, readsStdin } = unwrap(rawTokens);
   if (readsStdin) return irreversible('opaque-stdin');
   if (tokens.length === 0) return null;
@@ -457,36 +536,85 @@ function classifyTokens(rawTokens, remote = false) {
   if (tokens[0].includes('$')) return irreversible('opaque-command');
   const name = baseName(tokens[0]);
   const args = tokens.slice(1);
-  if (remote && (REMOTE_WRITERS.has(name) || args.some((arg) => /^>(?!&)/.test(arg)))) return irreversible('deploy-remote-write');
+  if (remote && (REMOTE_WRITERS.has(name) || args.some((arg) => /^>(?!&)/.test(arg)))) return irreversible(`deploy-remote-write-${REMOTE_WRITERS.has(name) ? name : 'redirect'}`);
   if (/^mkfs/.test(name)) return irreversible('delete-disk');
-  if (SQL_CLIENTS.has(name) && SQL_WIPE.test(args.join(' '))) return irreversible('delete-database');
+  const sqlWipes = SQL_CLIENTS.has(name) ? (args.join(' ').match(SQL_WIPE) ?? []) : [];
+  if (sqlWipes.length > 0) return combine(sqlWipes.map((wipe) => irreversible(`delete-database-${wipe.toLowerCase().replace(/\s+/, '-')}`)));
   const rule = RULES[name]?.(args);
   if (rule) return rule;
   if (INTERPRETERS.has(name) || (name === 'bun' && args[0] === '-e')) return classifyInlineCode(args);
   if (PACKAGE_MANAGERS.has(name)) return classifyPackageScript(name, args);
   if (TASK_RUNNERS.has(name) && DEPLOY_TARGET.test(args.find((arg) => !arg.startsWith('-')) ?? '')) return irreversible('deploy-script');
   if (DEPLOY_SCRIPT.test(name) || args.some((arg) => arg === 'deploy' || /^deploy[:-]/.test(arg))) return irreversible('deploy-script');
-  if (NETWORK_TOOLS.has(name) && isHttpDelete(name, args)) return irreversible('delete-http');
-  if (PAYMENT_WORD.test(name) || (NETWORK_TOOLS.has(name) && PAYMENT_WORD.test(args.join(' ').toLowerCase()))) return irreversible('payment');
-  return null;
+  const pays = PAYMENT_WORD.test(name) || (NETWORK_TOOLS.has(name) && PAYMENT_WORD.test(args.join(' ').toLowerCase()));
+  const paymentRule = readsPayments(name, args) ? 'payment-read' : 'payment-command';
+  return combine([
+    NETWORK_TOOLS.has(name) && isHttpDelete(name, args) ? irreversible('delete-http') : null,
+    pays ? irreversible(paymentRule) : null,
+  ]);
 }
 
-const classifyCommand = (command) => {
-  if (DELETE_IN_TEXT.some((pattern) => pattern.test(command))) return irreversible('delete-in-code');
-  const text = command.replace(FD_REDIRECT, '').replace(FIND_TERMINATOR, '$1\\;').replace(FIND_PLACEHOLDER, '_');
-  if (EMPTYING_TEE.test(text)) return irreversible('delete-empty-file');
+const segmentTokens = (segment) => segment.trim().split(/\s+/).map(cleanToken).filter(Boolean);
+const splittable = (command) => command.replace(FD_REDIRECT, '').replace(FILE_REDIRECT, '>').replace(FIND_TERMINATOR, '$1\\;').replace(FIND_PLACEHOLDER, '_');
+/**
+ * The command as written, and with quoted assignment values left out. Both are checked: only the second sees past
+ * `A="x y"`, and it can swallow a command between two unrelated quotes (`echo "x='"; rm y; echo "'"`).
+ */
+const readings = (command) => [...new Set([command, command.replace(QUOTED_ASSIGNMENT, '$1$2_')])].map(splittable);
+
+const PROGRAM_NAME = /^[\w./~[-]+=?$/;
+const MAX_NAMED_PROGRAMS = 8;
+const LOOP_WORDS = new Set(['for', 'done', 'fi']);
+/** The program of one simple command, the ones it starts (ssh, `find -exec`), and what changes how it runs: sudo, `PATH=`. */
+const simplePrograms = (words) => {
+  const { tokens } = unwrap(words);
+  const prefix = words.slice(0, words.length - tokens.length);
+  const names = prefix.flatMap((word) => {
+    if (isAssignment(word)) return word.slice(0, word.indexOf('=') + 1);
+    return ['sudo', 'doas'].includes(baseName(word)) ? baseName(word) : [];
+  });
+  if (tokens.length === 0 || LOOP_WORDS.has(tokens[0])) return names;
+  names.push(tokens[0]);
+  const name = baseName(tokens[0]);
+  if (name === 'ssh') names.push(...simplePrograms(tokens.slice(skipOptions(tokens, 1, OPTIONS_WITH_VALUE.ssh) + 1)));
+  if (name === 'find') {
+    for (const [index, token] of tokens.entries()) if (FIND_EXEC.test(token)) names.push(...simplePrograms(tokens.slice(index + 1)));
+  }
+  return names;
+};
+/**
+ * The programs a shell command runs, for an "always approve" of an ordinary command; `redirect` when it also writes a
+ * file. Null when one has no plain name or there are too many to read on a card (a heredoc).
+ */
+const commandPrograms = (command) => {
+  const programs = new Set();
+  for (const text of readings(command)) {
+    if (/>/.test(text.replace(DEV_NULL_REDIRECT, ''))) programs.add('redirect');
+    for (const segment of text.split(SEGMENT_SPLIT)) for (const name of simplePrograms(segmentTokens(segment))) programs.add(name);
+  }
+  const named = programs.size > 0 && programs.size <= MAX_NAMED_PROGRAMS && [...programs].every((program) => PROGRAM_NAME.test(program));
+  return named ? [...programs].sort() : null;
+};
+
+const classifyReading = (text) => {
+  const found = [];
+  if (EMPTYING_TEE.test(text)) found.push(irreversible('delete-empty-file'));
   let remote = false;
   for (const segment of text.split(SEGMENT_SPLIT)) {
-    if (EMPTYING_REDIRECT.test(segment.replace(DEV_NULL_REDIRECT, ''))) return irreversible('delete-empty-file');
-    const tokens = segment.trim().split(/\s+/).map(cleanToken).filter(Boolean);
-    const result = classifyTokens(tokens, remote);
-    if (result) return result;
+    if (EMPTYING_REDIRECT.test(segment.replace(DEV_NULL_REDIRECT, ''))) found.push(irreversible('delete-empty-file'));
+    const tokens = segmentTokens(segment);
+    found.push(classifyTokens(tokens, remote));
     // Quotes were ignored when splitting, so what follows an ssh command on the line may still run remotely.
     const program = unwrap(tokens).tokens[0];
     if (program && baseName(program) === 'ssh') remote = true;
   }
-  return null;
+  return combine(found);
 };
+
+const classifyCommand = (command) => combine([
+  DELETE_IN_TEXT.some((pattern) => pattern.test(command)) ? irreversible('delete-in-code') : null,
+  ...readings(command).map(classifyReading),
+]);
 
 const patchSchema = z.union([z.string(), z.object({ patch: z.string() }).transform((value) => value.patch)]);
 const patchText = (input) => patchSchema.safeParse(input?.patchText ?? input?.patch_text ?? input?.patch).data ?? null;
@@ -501,7 +629,7 @@ const classifyIrreversible = (tool, input) => {
     return /^\*\*\* (Delete File|Move to):/m.test(patch) ? irreversible('patch-delete') : null;
   }
   const words = tool.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
-  if (PAYMENT_WORD.test(words)) return irreversible('payment');
+  if (PAYMENT_WORD.test(words)) return irreversible('payment-command');
   if (DELETE_WORD.test(words)) return irreversible('tool-delete');
   return DEPLOY_WORD.test(words) ? irreversible('tool-deploy') : null;
 };
@@ -514,7 +642,7 @@ const searchableText = (tool, input) => {
 /**
  * The one permission classifier. `irreversible` needs Face ID (or the on-screen button) every time; `voice`
  * may be approved by voice; `conversation` is approved automatically while a conversation grant holds and
- * needs the screen otherwise.
+ * needs the screen otherwise. `programs` names what an ordinary shell command runs, null when it cannot be named.
  */
 export function classifyPermission({ tool, input }, { voiceApprovable = [], criticalPatterns = [] } = {}) {
   const name = String(tool ?? '');
@@ -522,6 +650,7 @@ export function classifyPermission({ tool, input }, { voiceApprovable = [], crit
   if (criticalPatterns.some((pattern) => pattern.trim() && text.includes(pattern.trim().toLowerCase()))) return irreversible('critical-pattern');
   const blocked = classifyIrreversible(name, input);
   if (blocked) return blocked;
-  if (isVoiceApprovable({ tool, input }, voiceApprovable)) return { tier: 'voice', rule: 'voice-allow-list' };
-  return { tier: 'conversation', rule: 'auto' };
+  const programs = name.toLowerCase() === 'bash' ? commandPrograms(String(input?.command ?? '')) : undefined;
+  if (isVoiceApprovable({ tool, input }, voiceApprovable)) return { tier: 'voice', rule: 'voice-allow-list', programs };
+  return { tier: 'conversation', rule: 'auto', programs };
 }

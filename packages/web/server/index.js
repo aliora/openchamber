@@ -67,6 +67,7 @@ import { registerTtsRoutes } from './lib/tts/routes.js';
 import { detectSayTtsCapability } from './lib/tts/capability-runtime.js';
 import { createTerminalRuntime } from './lib/terminal/runtime.js';
 import { createDictationRuntime } from './lib/dictation/runtime.js';
+import { registerVegaAlwaysApprovalsRoutes } from './lib/vega/always-approvals-routes.js';
 import { registerVegaHistoryRoutes } from './lib/vega/history-routes.js';
 import { registerVegaConfigRoutes } from './lib/vega/config-routes.js';
 import { createVegaRuntime } from './lib/vega/runtime.js';
@@ -1609,6 +1610,7 @@ const bootstrapRuntime = createBootstrapRuntime({
   registerCommonRequestMiddleware,
   registerAuthAndAccessRoutes,
   registerTtsRoutes,
+  registerVegaAlwaysApprovalsRoutes,
   registerVegaHistoryRoutes,
   registerVegaConfigRoutes,
   registerNotificationRoutes,

@@ -25,6 +25,11 @@ describe('parseVegaServerMessage', () => {
     for (const message of messages) expect(parseVegaServerMessage(JSON.stringify(message))).toEqual(message);
   });
 
+  test('reads what Always approve would cover', () => {
+    const item = { id: 'p', jobId: 'j', kind: 'permission', title: 'bash', detail: 'rm x', critical: true, irreversible: true, approvalType: { kind: 'permission', tool: 'bash', rule: 'delete-rm', irreversible: true } };
+    expect(parseVegaServerMessage(JSON.stringify({ type: 'pending', item }))).toEqual({ type: 'pending', item });
+  });
+
   test('reads the conversation grant fields and treats a pending item without irreversible as reversible', () => {
     const state = { type: 'state', state: 'listening', voiceAvailable: true, grantAvailable: true, autoApprove: true, conversationId: 'c1', autoApproveBy: { platform: 'web', method: 'button' }, autoApproveExpiresInMs: 5 };
     expect(parseVegaServerMessage(JSON.stringify(state))).toEqual(state);

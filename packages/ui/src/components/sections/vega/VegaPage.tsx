@@ -32,6 +32,7 @@ import {
 } from '@/lib/vega/vega-settings';
 import { useUIStore } from '@/stores/useUIStore';
 import { VegaAdvancedConnection } from './VegaAdvancedConnection';
+import { VegaAlwaysApprovals } from './VegaAlwaysApprovals';
 import { VegaBrainModelChoices, VegaEngineChoices, VegaHostChoices, VegaVoiceChoices } from './VegaChoices';
 import { VegaHearingSettings } from './VegaHearingSettings';
 import { VegaSetupWizard } from './VegaSetupWizard';
@@ -244,6 +245,8 @@ export const VegaPage: React.FC = () => {
                     onCommit={(value) => savePatterns('vegaCriticalPatterns', value)}
                 />
             </SettingsSection>
+
+            <VegaAlwaysApprovals />
 
             <SettingsSection
                 title={t('vega.settings.limitFallback.title')}

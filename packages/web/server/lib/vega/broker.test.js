@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createAlwaysApprovals } from './always-approvals.js';
 import { FALLBACK_SWITCH_LINE, KEY_REJECTED_LINE, createBroker } from './broker.js';
 import { createConversationLog } from './conversation-log.js';
 import { startFakeGeminiServer } from './fake-gemini-server.js';
@@ -143,6 +144,7 @@ const setup = async ({
   const notify = vi.fn();
   const jobs = createJobStore({ persistPath: jobsPath ?? path.join(dir, 'jobs.json') });
   const conversationLog = logConversation ? createConversationLog({ dir: logDir ?? path.join(dir, 'conversations') }) : undefined;
+  const alwaysApprovals = createAlwaysApprovals({ file: path.join(dir, 'always-approvals.json') });
   const broker = createBroker({
     createGemini: createGeminiLiveSession,
     createFallback,
@@ -162,6 +164,7 @@ const setup = async ({
     honestyLogPath: path.join(dir, 'honesty.log'),
     auditLogPath: path.join(dir, 'auto-approvals.jsonl'),
     isConversationGrantAllowed: () => grantAllowed,
+    alwaysApprovals,
     conversationLog,
     logger: { warn: () => {}, info: () => {} },
     now,
@@ -173,7 +176,7 @@ const setup = async ({
     client.say({ type: 'hello', clientId: `c-${running.length}`, platform: 'web' });
     return client;
   };
-  return { broker, fake, hosts, manager, jobs, notify, connect, dir, conversationLog };
+  return { broker, fake, hosts, manager, jobs, notify, connect, dir, conversationLog, alwaysApprovals };
 };
 
 const wakeWith = async (env, client = env.connect()) => {
@@ -1068,6 +1071,30 @@ const grantFor = async (client, method = 'faceid') => {
   await waitFor(() => client.lastState().autoApprove === true);
 };
 
+describe('always approve for a job permission', () => {
+  const repliesOf = (env) => env.hosts.replyPermission.mock.calls.map(([, , id, decision]) => [id, decision]);
+
+  it('answers the next request of the same type itself, but not another irreversible type', async () => {
+    const env = await setup({ script: delegateScript });
+    const client = await wakeWith(env);
+    const job = await startJob(env);
+    askPermission(env, 'perm-1', 'rm -rf build');
+    await waitFor(() => client.of('pending').at(-1)?.item?.id === 'perm-1');
+    expect(client.of('pending').at(-1).item.approvalType).toMatchObject({ kind: 'permission', tool: 'bash', irreversible: true });
+    client.say({ type: 'approve', jobId: job.id, itemId: 'perm-1', decision: 'approve', scope: 'always', method: 'faceid' });
+    await waitFor(() => repliesOf(env).length === 1);
+
+    askPermission(env, 'perm-2', 'rm -rf dist');
+    await waitFor(() => auditEntries(env).some((entry) => entry.event === 'auto_approved'));
+    expect(repliesOf(env)).toEqual([['perm-1', 'once'], ['perm-2', 'once']]);
+    expect(auditEntries(env).at(-1)).toMatchObject({ event: 'auto_approved', via: 'always' });
+
+    askPermission(env, 'perm-3', 'git push origin master');
+    await waitFor(() => client.of('pending').at(-1)?.item?.id === 'perm-3');
+    expect(repliesOf(env)).toHaveLength(2);
+  });
+});
+
 const shortApprovalWindow = {
   setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms === 10000 ? 80 : ms),
   clearTimeout: (timer) => globalThis.clearTimeout(timer),
@@ -1872,6 +1899,94 @@ describe('OpenChamber writes pass the server gate', () => {
     await waitFor(() => env.openChamber.replyPermission.mock.calls.length === 1);
     expect(env.openChamber.replyPermission).toHaveBeenCalledWith('msi', 'ash-0680019f', 'perm-1', 'once');
     expect(client.lastState().autoApprove).toBe(false);
+  });
+
+  it('sends a message without a card after "always approve", also in a later conversation, until the rule is removed', async () => {
+    const env = await openChamberSetup();
+    const client = await wakeWith(env);
+    const write = (message) => env.broker.handleToolCall({ name: 'send_to_session', args: { session: 'Vega G11', message } });
+    await write('durumu yaz');
+    await waitFor(() => lastPending(client)?.jobId === 'vega');
+    expect(lastPending(client).approvalType).toEqual({ kind: 'send_to_session', irreversible: false });
+    client.say({ type: 'approve', jobId: 'vega', itemId: lastPending(client).id, decision: 'approve', scope: 'always', method: 'faceid' });
+    await waitFor(() => env.openChamber.execute.mock.calls.filter(([, action]) => action === 'session.send').length === 1);
+    expect(client.lastState().autoApprove).toBe(false);
+
+    client.say({ type: 'sleep' });
+    await waitFor(() => client.lastState().state === 'asleep');
+    await wakeWith(env, client);
+    expect(await write('testleri koş')).toEqual({ ok: true });
+    expect(auditEntries(env).filter((entry) => entry.event === 'vega_action').map((entry) => entry.via)).toEqual(['card', 'always']);
+
+    const [rule] = env.alwaysApprovals.list();
+    expect(rule).toMatchObject({ kind: 'send_to_session', platform: 'web', method: 'faceid' });
+    env.alwaysApprovals.remove(rule.id);
+    expect(await write('bir daha')).toMatchObject({ pending: true });
+  });
+
+  it('still asks for an irreversible message when "always approve" was given on an ordinary one', async () => {
+    const env = await openChamberSetup({ modes: { 'ash-22222222': 'bypassPermissions' } });
+    await wakeWith(env);
+    env.alwaysApprovals.add({ kind: 'send_to_session', irreversible: false }, { example: '', platform: 'web', method: 'button' });
+    expect(await env.broker.handleToolCall({ name: 'send_to_session', args: { session: 'Ashbound boss', message: 'delete prod db' } })).toMatchObject({ pending: true });
+  });
+
+  it.each([
+    ['delete db', 'deploy it'],
+    ['delete db', 'pay the invoice'],
+    ['delete db', 'delete db and push'],
+    ['özetle', 'delete db'],
+  ])('asks for a message of another kind after "always approve" of "%s": %s', async (approved, next) => {
+    const env = await openChamberSetup({ modes: { 'ash-22222222': 'bypassPermissions' } });
+    const client = await wakeWith(env);
+    const write = (message) => env.broker.handleToolCall({ name: 'send_to_session', args: { session: 'Ashbound boss', message } });
+    await write(approved);
+    await waitFor(() => lastPending(client)?.irreversible === true);
+    client.say({ type: 'approve', jobId: 'vega', itemId: lastPending(client).id, decision: 'approve', scope: 'always', method: 'faceid' });
+    await waitFor(() => env.alwaysApprovals.list().length === 1);
+    expect(await write(approved)).toEqual({ ok: true });
+    expect(await write(next)).toMatchObject({ pending: true });
+  });
+
+  it('offers no "always approve" on a card that denies another session\'s permission', async () => {
+    const env = await openChamberSetup({
+      permissions: { msi: [{ id: 'perm-1', sessionID: 'ash-0680019f', action: 'bash', resources: ['ls'], metadata: { input: { command: 'ls' } } }] },
+    });
+    const client = await wakeWith(env);
+    await env.broker.handleToolCall({ name: 'reply_permission', args: { session: 'Ashbound Görev', decision: 'deny' } });
+    await waitFor(() => lastPending(client)?.jobId === 'vega');
+    expect(lastPending(client)).not.toHaveProperty('approvalType');
+  });
+
+  it('names the card and keeps it waiting when the "always approve" rule cannot be saved', async () => {
+    const env = await openChamberSetup();
+    const client = await wakeWith(env);
+    await env.broker.handleToolCall({ name: 'send_to_session', args: { session: 'Vega G11', message: 'durumu yaz' } });
+    await waitFor(() => lastPending(client)?.jobId === 'vega');
+    const item = lastPending(client);
+    const add = vi.spyOn(env.alwaysApprovals, 'add').mockImplementation(() => { throw new Error('ENOSPC'); });
+    const always = { type: 'approve', jobId: 'vega', itemId: item.id, decision: 'approve', scope: 'always', method: 'button' };
+    client.say(always);
+    await waitFor(() => client.of('error').length === 1);
+    expect(client.of('error')[0].itemId).toBe(item.id);
+    expect(env.openChamber.execute).not.toHaveBeenCalledWith('local', 'session.send', expect.anything());
+    add.mockRestore();
+    client.say(always);
+    await waitFor(() => env.openChamber.execute.mock.calls.some(([, action]) => action === 'session.send'));
+  });
+
+  it('takes no "always approve" from a client that does not own the card, and none on an open network', async () => {
+    const env = await openChamberSetup({}, { grantAllowed: false });
+    const client = await wakeWith(env);
+    const other = env.connect();
+    await env.broker.handleToolCall({ name: 'send_to_session', args: { session: 'Vega G11', message: 'durumu yaz' } });
+    await waitFor(() => lastPending(client)?.jobId === 'vega');
+    const always = { type: 'approve', jobId: 'vega', itemId: lastPending(client).id, decision: 'approve', scope: 'always', method: 'button' };
+    other.say(always);
+    client.say(always);
+    await waitFor(() => other.of('error').length === 1 && client.of('error').length === 1);
+    expect(env.alwaysApprovals.list()).toEqual([]);
+    expect(env.openChamber.execute).not.toHaveBeenCalledWith('local', 'session.send', expect.anything());
   });
 
   it('asks Face ID under the grant to run a scheduled task that runs without asking', async () => {

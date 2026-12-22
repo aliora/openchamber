@@ -50,6 +50,8 @@ export type VegaSessionState = {
   jobs: VegaJob[];
   pending: VegaPendingItem | null;
   error: string | null;
+  /** The last answer to a card that the server could not carry out; a new object for each failure. */
+  failedReply: { itemId: string } | null;
   show: VegaShowRequest | null;
   /** Texts the user typed and the broker has not echoed yet. */
   typed: string[];
@@ -84,6 +86,7 @@ export const INITIAL_VEGA_SESSION: VegaSessionState = {
   jobs: [],
   pending: null,
   error: null,
+  failedReply: null,
   show: null,
   typed: [],
   conversationId: null,
@@ -173,7 +176,7 @@ const applyServerMessage = (state: VegaSessionState, message: VegaServerMessage)
     case 'show':
       return { ...state, show: { jobId: message.jobId, sessionId: message.sessionId, hostId: message.hostId, seq: (state.show?.seq ?? 0) + 1 } };
     case 'error':
-      return { ...state, error: message.message };
+      return { ...state, error: message.message, failedReply: message.itemId ? { itemId: message.itemId } : state.failedReply };
     case 'audio.flush':
       return state;
     case 'activity':
@@ -367,12 +370,10 @@ export const useVegaSession = () => {
     clientRef.current?.send({ type: 'approve', jobId: item.jobId, itemId: item.id, decision }) ?? false
   ), []);
 
-  /** Approves the item and opens the grant for the rest of the conversation, in one message. */
-  const approveForConversation = React.useCallback((item: VegaPendingItem, method: VegaGrantMethod): boolean => {
-    const { conversationId } = useVegaSessionStore.getState();
-    if (!conversationId) return false;
-    return clientRef.current?.send({ type: 'approve', jobId: item.jobId, itemId: item.id, decision: 'approve', scope: 'conversation', conversationId, method }) ?? false;
-  }, []);
+  /** Approves the item and every later one of its type, on every device, until the rule is removed in Settings. */
+  const approveAlways = React.useCallback((item: VegaPendingItem, method: VegaGrantMethod): boolean => (
+    clientRef.current?.send({ type: 'approve', jobId: item.jobId, itemId: item.id, decision: 'approve', scope: 'always', method }) ?? false
+  ), []);
 
   const revokeAutoApprove = React.useCallback((): boolean => clientRef.current?.send({ type: 'revoke' }) ?? false, []);
 
@@ -401,5 +402,5 @@ export const useVegaSession = () => {
 
   const closeMedia = React.useCallback(() => dispatch({ type: 'media.closed' }), [dispatch]);
 
-  return { closeMedia, micStatus, callActive, pressMic, interrupt, startMic, speakerMuted, toggleSpeaker, endCall, sendText, approve, approveForConversation, revokeAutoApprove, answer, subscribeLevel: microphone.subscribeLevel, subscribeVoiceLevel };
+  return { closeMedia, micStatus, callActive, pressMic, interrupt, startMic, speakerMuted, toggleSpeaker, endCall, sendText, approve, approveAlways, revokeAutoApprove, answer, subscribeLevel: microphone.subscribeLevel, subscribeVoiceLevel };
 };

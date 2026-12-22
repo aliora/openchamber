@@ -13,6 +13,14 @@ import type { RelayTunnelWebSocket } from '@/lib/relay/tunnel-client';
 import { refreshRuntimeUrlAuthToken } from '@/lib/runtime-auth';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 
+/** What Always approve would cover, named by the server: an own action or a job's tool. */
+export const approvalTypeSchema = z.object({
+  kind: z.string(),
+  tool: z.string().optional(),
+  rule: z.string().optional(),
+  irreversible: z.boolean(),
+});
+
 const pendingItemSchema = z.object({
   id: z.string(),
   jobId: z.string(),
@@ -21,6 +29,7 @@ const pendingItemSchema = z.object({
   detail: z.string(),
   critical: z.boolean(),
   irreversible: z.boolean().default(false),
+  approvalType: approvalTypeSchema.optional(),
 });
 
 const jobSchema = z.object({
@@ -97,7 +106,7 @@ const serverMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('jobs'), jobs: z.array(jobSchema) }),
   z.object({ type: z.literal('pending'), item: pendingItemSchema.nullable() }),
   z.object({ type: z.literal('show'), jobId: z.string(), sessionId: z.string(), hostId: z.string() }),
-  z.object({ type: z.literal('error'), message: z.string() }),
+  z.object({ type: z.literal('error'), message: z.string(), itemId: z.string().optional() }),
   z.object({ type: z.literal('audio.flush') }),
   activitySchema,
   mediaSchema,
@@ -111,6 +120,7 @@ export type VegaJob = z.infer<typeof jobSchema>;
 export type VegaServerMessage = z.infer<typeof serverMessageSchema>;
 export type VegaActivity = z.infer<typeof activitySchema>;
 export type VegaMedia = z.infer<typeof mediaSchema>;
+export type VegaApprovalType = z.infer<typeof approvalTypeSchema>;
 export type VegaGrantMethod = z.infer<typeof grantMethodSchema>;
 type VegaPlatform = 'web' | 'desktop' | 'ios';
 
@@ -124,7 +134,7 @@ export type VegaClientMessage =
   | { type: 'text'; text: string }
   | { type: 'interrupt' }
   | { type: 'approve'; jobId: string; itemId: string; decision: 'approve' | 'deny' }
-  | { type: 'approve'; jobId: string; itemId: string; decision: 'approve'; scope: 'conversation'; conversationId: string; method: VegaGrantMethod }
+  | { type: 'approve'; jobId: string; itemId: string; decision: 'approve'; scope: 'always'; method: VegaGrantMethod }
   | { type: 'revoke' }
   | { type: 'answer'; jobId: string; itemId: string; answer: string };
 

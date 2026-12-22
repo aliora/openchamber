@@ -122,6 +122,14 @@ describe('vegaSessionReducer', () => {
     expect(second.show?.seq).toBe(2);
   });
 
+  test('reports each failed answer to a card, also a second one for the same card', () => {
+    const first = server(INITIAL_VEGA_SESSION, { type: 'error', message: 'ENOSPC', itemId: 'p1' });
+    const second = server(first, { type: 'error', message: 'ENOSPC', itemId: 'p1' });
+    expect(first.failedReply).toEqual({ itemId: 'p1' });
+    expect(second.failedReply).not.toBe(first.failedReply);
+    expect(server(first, { type: 'error', message: 'Pi5 unreachable' }).failedReply).toBe(first.failedReply);
+  });
+
   test('keeps the last error and clears it when the connection opens again', () => {
     const failed = server(INITIAL_VEGA_SESSION, { type: 'error', message: 'Pi5 unreachable' });
     expect(failed.error).toBe('Pi5 unreachable');

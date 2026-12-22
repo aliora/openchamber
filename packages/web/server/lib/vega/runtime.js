@@ -12,6 +12,8 @@ import { internalAuthHeaders } from '../ui-auth/internal-credential.js';
 import { createAccountChoice } from './accounts.js';
 import { createBrain, isBrainTitle } from './brain.js';
 import { mainSessionFor } from './main-session.js';
+import { createAlwaysApprovals } from './always-approvals.js';
+import { createApprovalAudit } from './approval-audit.js';
 import { createBroker } from './broker.js';
 import { resolveGeminiKey } from './config.js';
 import { createConversationLog } from './conversation-log.js';
@@ -69,6 +71,8 @@ export function createVegaRuntime({
 }) {
   const vegaDir = path.join(dataDir, 'vega');
   const conversationLog = createConversationLog({ dir: path.join(vegaDir, 'conversations'), logger });
+  const alwaysApprovals = createAlwaysApprovals({ file: path.join(vegaDir, 'always-approvals.json'), logger });
+  const auditLogPath = path.join(vegaDir, 'auto-approvals.jsonl');
   let settings = readVegaSettings({});
   let broker = null;
   let starting = null;
@@ -213,7 +217,8 @@ export function createVegaRuntime({
       geminiUrl: env.VEGA_GEMINI_URL || undefined,
       injectMode: env.VEGA_INJECT_MODE === 'realtimeText' ? 'realtime' : 'clientContent',
       honestyLogPath: path.join(vegaDir, 'honesty.log'),
-      auditLogPath: path.join(vegaDir, 'auto-approvals.jsonl'),
+      auditLogPath,
+      alwaysApprovals,
       // Without UI auth on a LAN-exposed server anyone on the network could open the grant.
       isConversationGrantAllowed: () => Boolean(uiAuthController?.enabled) || !isUnsafeUnauthenticatedLanAllowed(env),
       conversationLog,
@@ -310,6 +315,11 @@ export function createVegaRuntime({
   return {
     /** The session a prompt sent through OpenChamber's session.send goes to; the brain's input reaches a job's main session. */
     routeSessionSend: (request) => (routeBrainSend ? routeBrainSend(request) : request.sessionId),
+    listAlwaysApprovals: alwaysApprovals.list,
+    revokeAlwaysApproval(id) {
+      const { id: ruleId, kind, tool, rule, irreversible } = alwaysApprovals.remove(id) ?? {};
+      if (ruleId) createApprovalAudit({ logPath: auditLogPath, logger })({ event: 'always_revoked', ruleId, kind, tool, rule, irreversible });
+    },
     /** Deletes the conversation history; a running broker also forgets it in memory and tells every client. */
     async clearHistory() {
       const running = broker ?? (await starting?.catch(() => null));

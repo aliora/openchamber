@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { activityKind, activityLabel } from './activity.js';
 import { createApprovalAudit, maskSecrets } from './approval-audit.js';
+import { approvalTypeOf, permissionType } from './always-approvals.js';
 import { classifyPermission } from './critical.js';
 import { createAccountTools } from './accounts.js';
 import { KEY_REJECTED_PATTERN, describeFailure, failureDetail } from './errors.js';
@@ -76,6 +77,9 @@ const permissionDetail = (data) => {
   return String(input.command ?? input.file_path ?? input.filePath ?? input.path ?? input.url ?? data.resources?.[0] ?? '');
 };
 
+const MAX_RULE_EXAMPLE_CHARS = 160;
+const NO_ALWAYS_APPROVALS = { covers: () => false };
+
 /**
  * The voice broker: bridges one active client's microphone to Gemini Live or the fallback engine, runs their
  * tool calls, turns agent events into narrator lines, and is the only place a spoken line is injected.
@@ -102,6 +106,7 @@ export function createBroker({
   honestyLogPath,
   auditLogPath,
   isConversationGrantAllowed = () => true,
+  alwaysApprovals = NO_ALWAYS_APPROVALS,
   conversationLog = NO_LOG,
   platform = process.platform,
   now = Date.now,
@@ -222,6 +227,16 @@ export function createBroker({
     publishState();
   };
 
+  /** What "always approve" on this write's card covers: its kind, or for a permission it grants, that permission. */
+  const actionType = (action) => {
+    if (action.permission) return permissionType(action.kind, action.permission.tool, classifyPermission(action.permission, settings()));
+    // Declining a permission has no tool to name, so its rule would read as covering every reply.
+    return action.kind === 'reply_permission' ? null : approvalTypeOf(action);
+  };
+
+  // On an open network anyone could drive Vega, so saved rules wait there as the conversation grant does.
+  const alwaysHolds = (type) => Boolean(type) && isConversationGrantAllowed() && alwaysApprovals.covers(type);
+
   const actionCardItem = () =>
     actionCard && {
       id: actionCard.id,
@@ -231,6 +246,7 @@ export function createBroker({
       detail: actionCard.action.card.detail,
       critical: true,
       irreversible: Boolean(actionCard.action.irreversible),
+      approvalType: actionType(actionCard.action) ?? undefined,
     };
   const currentPending = () => actionCardItem() ?? jobs.list().find((job) => job.pending)?.pending ?? null;
   const publishJobs = () => {
@@ -353,6 +369,30 @@ export function createBroker({
     audit({ event: 'grant', conversationId, clientId: client.clientId, platform: grant.platform, method });
     publishState();
     return true;
+  };
+
+  /** Saves the rule behind "always approve"; false leaves the card open. As with the grant, the owner check ran on the client. */
+  const addAlwaysApproval = (ws, message, { type, title, detail, host }) => {
+    if (!isConversationGrantAllowed()) {
+      send(ws, { type: 'error', itemId: message.itemId, message: 'Her zaman onay bu sunucuda kapalı: kimliksiz ağ modu açık.' });
+      return false;
+    }
+    if (!type) {
+      send(ws, { type: 'error', itemId: message.itemId, message: 'Bu istek için her zaman onay verilemez.' });
+      return false;
+    }
+    const client = clients.get(ws) ?? {};
+    const example = `${title}: ${detail}`.replace(/\s+/g, ' ').slice(0, MAX_RULE_EXAMPLE_CHARS);
+    const by = { platform: client.platform ?? 'web', method: message.method === 'faceid' ? 'faceid' : 'button' };
+    try {
+      const rule = alwaysApprovals.add(type, { example, ...by });
+      audit({ event: 'always_granted', ruleId: rule.id, ...type, example, host, clientId: client.clientId, ...by });
+      return true;
+    } catch (error) {
+      logger.warn('[vega] always-approve rule was not saved:', error.message);
+      send(ws, { type: 'error', itemId: message.itemId, message: 'Her zaman onay kaydedilemedi.' });
+      return false;
+    }
   };
 
   const voiceLive = () => Boolean(voice) && state !== 'asleep' && state !== 'connecting';
@@ -1060,8 +1100,8 @@ export function createBroker({
   });
 
   /**
-   * Runs one write Vega makes itself. Called only after the gate: with the conversation grant (counted before the
-   * write is awaited, as G3 counts automatic approvals) or from the owner's approval of its card.
+   * Runs one write Vega makes itself. Called only after the gate: with an always-approve rule, with the conversation
+   * grant (counted before the write is awaited, as G3 counts automatic approvals) or from the owner's approval of its card.
    */
   const runWrite = async (action, via) => {
     const held = via === 'grant' ? grant : null;
@@ -1088,6 +1128,7 @@ export function createBroker({
    * mode that asks before every tool, so each of their tools already passes the permission gate.
    */
   const authorizeWrite = async (action) => {
+    if (alwaysHolds(actionType(action))) return runWrite(action, 'always');
     if (!action.irreversible && grantHolds()) return runWrite(action, 'grant');
     actionCard = { id: nextId('action'), action, conversationId, ownerWs: owner };
     audit({ event: 'vega_action_card', ...actionAuditFields(action, 'card') });
@@ -1176,7 +1217,7 @@ export function createBroker({
     now,
     accounts: accountTools,
     isVegaHome: (hostId, sessionId) => vegaHome.isHome(hostId, sessionId),
-    classify: (request) => classifyPermission(request, settings()).tier,
+    classify: (request) => classifyPermission(request, settings()),
     isOwnSession: (hostId, sessionId) => hostId === LOCAL_HOST_ID && ownSessionIds().includes(sessionId),
   });
   // Empty means every machine for these tools, where hostIdFor would read it as the default host.
@@ -1343,22 +1384,22 @@ export function createBroker({
    * Said and logged only once the host took the reply; a failed reply leaves the usual card. The approval is
    * counted before the reply is awaited, so requests arriving together cannot pass the ceiling.
    */
-  const autoApprove = async (job, data, { pending, line, spoken, rule }) => {
-    const fields = { ...permissionAuditFields(job, data), rule, decision: 'once' };
-    const held = grant;
-    held.count += 1;
+  const autoApprove = async (job, data, { pending, line, spoken, rule, via }) => {
+    const fields = { ...permissionAuditFields(job, data), rule, via, decision: 'once' };
+    const held = via === 'grant' ? grant : null;
+    if (held) held.count += 1;
     try {
       await hosts.replyPermission(job.hostId, job.sessionId, data.id, 'once');
     } catch (error) {
-      held.count -= 1;
+      if (held) held.count -= 1;
       logger.warn('[vega] automatic approval failed:', error.message);
       audit({ event: 'auto_approved', ...fields, outcome: 'reply_failed' });
       readPendingAloud(job, pending, line, spoken);
       return;
     }
     audit({ event: 'auto_approved', ...fields, outcome: 'ok' });
-    logApproval(job, pending, 'auto', 'approve');
-    if (grant === held && held.count >= GRANT_MAX_APPROVALS) dropGrant('expired');
+    logApproval(job, pending, via === 'always' ? 'always' : 'auto', 'approve');
+    if (held && grant === held && held.count >= GRANT_MAX_APPROVALS) dropGrant('expired');
     publishActivity(job, 'approval', data.action, data.metadata?.input);
     announceAutoApproval(job.hostLabel, data.action);
   };
@@ -1485,12 +1526,17 @@ export function createBroker({
           detail: maskSecrets(permissionDetail(data)),
           critical: tier !== 'voice',
           irreversible: tier === 'irreversible',
+          approvalType: permissionType('permission', data.action, { tier, rule }) ?? undefined,
         };
         const spoken = { action: data.action, input };
         const line = formatPermission({ hostLabel: job.hostLabel, ...spoken });
+        if (alwaysHolds(pending.approvalType)) {
+          void autoApprove(job, data, { pending, line, spoken, rule, via: 'always' });
+          return;
+        }
         if (grantHolds()) {
           if (tier !== 'irreversible') {
-            void autoApprove(job, data, { pending, line, spoken, rule });
+            void autoApprove(job, data, { pending, line, spoken, rule, via: 'grant' });
             return;
           }
           audit({ event: 'irreversible_blocked', rule, ...permissionAuditFields(job, data) });
@@ -1614,7 +1660,7 @@ export function createBroker({
 
   const handleScreenReply = async (ws, message) => {
     if (!owner || ws !== owner) {
-      send(ws, { type: 'error', message: 'Onayı yalnız konuşan cihaz verebilir.' });
+      send(ws, { type: 'error', itemId: message.itemId, message: 'Onayı yalnız konuşan cihaz verebilir.' });
       return;
     }
     if (actionCard && message.itemId === actionCard.id) {
@@ -1624,22 +1670,35 @@ export function createBroker({
     const job = jobs.get(message.jobId);
     const pending = job?.pending;
     if (!pending || pending.id !== message.itemId) {
-      send(ws, { type: 'error', message: 'Bu istek artık geçerli değil.' });
+      send(ws, { type: 'error', itemId: message.itemId, message: 'Bu istek artık geçerli değil.' });
       return;
     }
     // An irreversible card never opens the grant; its scope is ignored and it is approved once.
     if (message.type === 'approve' && message.scope === 'conversation' && !pending.irreversible) {
       if (message.decision !== 'approve') {
-        send(ws, { type: 'error', message: 'Konuşma boyunca yalnız onay verilebilir.' });
+        send(ws, { type: 'error', itemId: message.itemId, message: 'Konuşma boyunca yalnız onay verilebilir.' });
         return;
       }
       if (!grantConversation(ws, message)) return;
     }
+    const always = message.type === 'approve' && message.scope === 'always' && message.decision === 'approve';
+    if (always && !addAlwaysApproval(ws, message, { type: pending.approvalType, title: pending.title, detail: pending.detail, host: job.hostId })) return;
     const reply = message.type === 'answer'
       ? { answer: String(message.answer ?? '') }
       : { decision: message.decision === 'approve' ? 'once' : 'reject' };
     const result = await replyToPending(job, pending, reply, 'screen');
-    if (!result.ok) send(ws, { type: 'error', message: result.reason });
+    if (!result.ok) send(ws, { type: 'error', itemId: message.itemId, message: result.reason });
+    if (always) await releaseCovered();
+  };
+
+  /** Requests of the newly always-approved type that were already waiting must not ask again either. */
+  const releaseCovered = async () => {
+    for (const job of jobs.list()) {
+      const { pending } = job;
+      if (!pending?.approvalType || !alwaysHolds(pending.approvalType)) continue;
+      const result = await replyToPending(job, pending, { decision: 'once' }, 'always');
+      if (!result.ok) logger.warn('[vega] always-approved request stays on screen:', result.reason);
+    }
   };
 
   /** The owner's answer to a card for Vega's own write; the only way such a write runs without the grant. */
@@ -1653,11 +1712,14 @@ export function createBroker({
   const handleActionCardReply = async (ws, message) => {
     const card = actionCard;
     if (message.type !== 'approve' || card.conversationId !== conversationId || card.ownerWs !== ws) {
-      send(ws, { type: 'error', message: 'Bu istek artık geçerli değil.' });
+      send(ws, { type: 'error', itemId: message.itemId, message: 'Bu istek artık geçerli değil.' });
       return;
     }
     const approved = message.decision === 'approve';
     if (approved && message.scope === 'conversation' && !card.action.irreversible && !grantConversation(ws, message)) return;
+    if (approved && message.scope === 'always') {
+      if (!addAlwaysApproval(ws, message, { type: actionType(card.action), ...card.action.card, host: card.action.hostId })) return;
+    }
     actionCard = null;
     publishJobs();
     if (!approved) {

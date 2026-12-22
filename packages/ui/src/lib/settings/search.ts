@@ -1426,6 +1426,13 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['vega', 'assistant', 'gemini', 'live', 'voice conversation', 'call', 'voice engine', 'fallback', 'yelda', 'privacy'],
   },
   {
+    id: 'vega.always-approvals',
+    page: 'vega',
+    titleKey: 'settings.vega.section.alwaysApprovals',
+    descriptionKey: 'settings.vega.alwaysApprovals.description',
+    keywords: ['vega', 'always approve', 'approval', 'permission', 'allow', 'touch id', 'face id', 'revoke'],
+  },
+  {
     id: 'tunnel.provider',
     page: 'tunnel',
     titleKey: 'settings.openchamber.tunnel.field.provider',

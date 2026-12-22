@@ -8,6 +8,44 @@ enum VegaVoiceState: String, Decodable {
     case asleep, connecting, listening, thinking, speaking
 }
 
+/// The kind of action a permission is; an always-approve rule on the server covers every later one of the same kind.
+struct VegaApprovalType: Decodable, Equatable {
+    let kind: String
+    let tool: String?
+    let rule: String?
+
+    var label: String {
+        let toolLabel = tool.map { String(localized: "Araç: \($0)") }
+        return [kindLabel ?? (toolLabel == nil ? kind : nil), toolLabel, ruleLabel].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Every reason the action is irreversible (`delete+unattended`), in words.
+    private var ruleLabel: String? {
+        rule?.split(separator: "+").map { name in
+            switch name {
+            case "delete": return String(localized: "silme")
+            case "push": return String(localized: "push ya da birleştirme")
+            case "deploy": return String(localized: "deploy ya da yeniden başlatma")
+            case "payment": return String(localized: "ödeme")
+            case "unattended": return String(localized: "araçları sormadan çalıştırır")
+            default: return String(name)
+            }
+        }.joined(separator: " + ")
+    }
+
+    private var kindLabel: String? {
+        switch kind {
+        case "answer_question": return String(localized: "Oturum sorularına yanıtlar")
+        case "reply_permission": return String(localized: "Oturum izinlerine yanıtlar")
+        case "send_to_session": return String(localized: "Başka oturumlara mesajlar")
+        case "run_scheduled": return String(localized: "Zamanlanmış görevleri çalıştırma")
+        case "toggle_scheduled": return String(localized: "Zamanlanmış görevleri açıp kapatma")
+        case "change_setting": return String(localized: "Ayarları değiştirme")
+        default: return nil
+        }
+    }
+}
+
 struct VegaPendingItem: Decodable, Equatable, Identifiable {
     let id: String
     let jobId: String
@@ -16,14 +54,16 @@ struct VegaPendingItem: Decodable, Equatable, Identifiable {
     let detail: String
     let critical: Bool
     let irreversible: Bool
+    /// Absent when the server offers no always-approve rule for this item.
+    let approvalType: VegaApprovalType?
 
     var isPermission: Bool { kind == "permission" }
 
     private enum CodingKeys: String, CodingKey {
-        case id, jobId, kind, title, detail, critical, irreversible
+        case id, jobId, kind, title, detail, critical, irreversible, approvalType
     }
 
-    init(id: String, jobId: String, kind: String, title: String, detail: String, critical: Bool, irreversible: Bool) {
+    init(id: String, jobId: String, kind: String, title: String, detail: String, critical: Bool, irreversible: Bool, approvalType: VegaApprovalType? = nil) {
         self.id = id
         self.jobId = jobId
         self.kind = kind
@@ -31,6 +71,7 @@ struct VegaPendingItem: Decodable, Equatable, Identifiable {
         self.detail = detail
         self.critical = critical
         self.irreversible = irreversible
+        self.approvalType = approvalType
     }
 
     init(from decoder: Decoder) throws {
@@ -42,6 +83,7 @@ struct VegaPendingItem: Decodable, Equatable, Identifiable {
         detail = try container.decodeIfPresent(String.self, forKey: .detail) ?? ""
         critical = try container.decodeIfPresent(Bool.self, forKey: .critical) ?? false
         irreversible = try container.decodeIfPresent(Bool.self, forKey: .irreversible) ?? false
+        approvalType = try container.decodeIfPresent(VegaApprovalType.self, forKey: .approvalType)
     }
 }
 
@@ -123,7 +165,8 @@ enum VegaServerMessage {
     case jobs([VegaJob])
     case pending(VegaPendingItem?)
     case show(VegaShowRequest)
-    case error(String)
+    /// `itemId` names the card whose answer could not be carried out.
+    case error(String, itemId: String?)
     case audioFlush
     case activity(VegaActivity)
     case media(VegaMedia)
@@ -146,6 +189,7 @@ enum VegaServerMessage {
 
     private struct ErrorBody: Decodable {
         let message: String
+        let itemId: String?
     }
 
     static func parse(_ text: String) -> VegaServerMessage? {
@@ -160,7 +204,9 @@ enum VegaServerMessage {
             case "jobs": return .jobs(try decoder.decode(JobsBody.self, from: data).jobs)
             case "pending": return .pending(try decoder.decode(PendingBody.self, from: data).item)
             case "show": return .show(try decoder.decode(VegaShowRequest.self, from: data))
-            case "error": return .error(try decoder.decode(ErrorBody.self, from: data).message)
+            case "error":
+                let body = try decoder.decode(ErrorBody.self, from: data)
+                return .error(body.message, itemId: body.itemId)
             case "audio.flush": return .audioFlush
             case "activity": return .activity(try decoder.decode(VegaActivity.self, from: data))
             case "media": return .media(try decoder.decode(VegaMedia.self, from: data))
@@ -185,7 +231,7 @@ enum VegaClientMessage {
     case mic(on: Bool)
     case interrupt
     case approve(VegaPendingItem, approved: Bool)
-    case approveForConversation(VegaPendingItem, conversationId: String, method: VegaGrantMethod)
+    case approveAlways(VegaPendingItem, method: VegaGrantMethod)
     case revoke
     case answer(VegaPendingItem, text: String)
     case text(String)
@@ -205,10 +251,10 @@ enum VegaClientMessage {
             body = ["type": "interrupt"]
         case .approve(let item, let approved):
             body = ["type": "approve", "jobId": item.jobId, "itemId": item.id, "decision": approved ? "approve" : "deny"]
-        case .approveForConversation(let item, let conversationId, let method):
+        case .approveAlways(let item, let method):
             body = [
                 "type": "approve", "jobId": item.jobId, "itemId": item.id, "decision": "approve",
-                "scope": "conversation", "conversationId": conversationId, "method": method.rawValue,
+                "scope": "always", "method": method.rawValue,
             ]
         case .revoke:
             body = ["type": "revoke"]
