@@ -1,7 +1,8 @@
-import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
+import type { RunInTerminal } from '@/hooks/useRunInTerminal';
 import type { LimitReset } from '@/types';
 
 const dom = new Window({ url: 'http://localhost' });
@@ -20,6 +21,9 @@ for (const [name, value] of Object.entries({
   Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
 }
 
+let runInTerminal: RunInTerminal | null = null;
+mock.module('@/hooks/useRunInTerminal', () => ({ useRunInTerminal: () => runInTerminal }));
+
 // These read the DOM globals while they load.
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
@@ -36,7 +40,9 @@ let sent: { url: string; body: unknown }[];
 let answer: () => Promise<Response>;
 let network: ReturnType<typeof mockNetwork>;
 const mockNetwork = () => spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-  sent.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+  // Settings are saved in the background and are not part of this.
+  if (!String(input).includes('/limit-reset')) return new Response('{}');
+  sent.push({ url: String(input), body: init?.body ? JSON.parse(String(init.body)) : null });
   return answer();
 });
 const outcome = (body: { outcome: string; reason?: string }) => async () => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
@@ -49,6 +55,7 @@ beforeEach(() => {
   opened = [];
   refreshed = [];
   sent = [];
+  runInTerminal = null;
   answer = outcome({ outcome: 'reset' });
   network = mockNetwork();
   openPage = async (url) => { opened.push(url); };
@@ -83,7 +90,7 @@ const press = (label: string, detail = 1) => act(async () => {
   button.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail }));
 });
 
-test('without a usable reset the row is a plain link that claims none', async () => {
+test('without a terminal the row is a plain link that claims no reset', async () => {
   for (const limitReset of [null, { ...RESET, expiresAt: Date.now() - 1 }]) {
     await render(limitReset);
     expect(rowText()).toContain('Limit reset');
@@ -148,7 +155,7 @@ test('a double click neither skips the confirmation nor sends twice', async () =
   await act(async () => finish());
 });
 
-test('a reset that cannot be used now offers only the page', async () => {
+test('without a terminal a reset that cannot be used now offers only the page', async () => {
   for (const [status, note] of [
     ['needsLimit', 'works once you reach a limit'],
     ['blocked', 'not usable right now'],
@@ -204,4 +211,76 @@ test('a page that does not open says so and can be tried again', async () => {
   await press('Open reset page');
   expect(opened).toHaveLength(1);
   popup.mockRestore();
+});
+
+const withTerminal = () => {
+  const runs: { command: string; ownerId: string; label?: string }[] = [];
+  let exit = () => {};
+  runInTerminal = (command, ownerId, label) => {
+    runs.push({ command, ownerId, label });
+    return new Promise((resolve) => { exit = () => resolve({ command, terminalSessionId: 't', exitCode: 0, signal: null, output: '' }); });
+  };
+  return { runs, exit: () => act(async () => exit()) };
+};
+const command = (value: string | null) => async () => new Response(JSON.stringify({ command: value }), { headers: { 'content-type': 'application/json' } });
+
+test('opens Claude Code for the shown account and reads usage again once it closes', async () => {
+  const { runs, exit } = withTerminal();
+  answer = command('claude-for-work');
+  for (const limitReset of [null, { ...RESET, status: 'needsLimit' }, { ...RESET, status: 'blocked' }] as const) {
+    await render(limitReset);
+    await press('Reset in Claude Code');
+    expect(dialogText()).toContain('Claude (Work)');
+    expect(dialogText()).toContain('typed in, not sent');
+    await press('Cancel');
+  }
+  expect(sent).toEqual([]);
+
+  await press('Reset in Claude Code');
+  await press('Open in terminal');
+  expect(sent).toHaveLength(1);
+  expect(sent[0].url).toContain('/api/quota/claude/limit-reset/terminal-command?accountId=work');
+  expect(runs).toEqual([{ command: 'claude-for-work', ownerId: expect.stringMatching(/^limit-reset-work-[\da-f-]{36}$/), label: 'Claude (Work)' }]);
+  expect(dialogText()).toBe('');
+  expect(refreshed).toEqual([]);
+  await exit();
+  expect(refreshed).toEqual(['claude']);
+  expect(opened).toEqual([]);
+});
+
+test('falls back to the page when Claude Code or the command is missing', async () => {
+  const { runs } = withTerminal();
+  for (const missing of [command(null), async () => new Response('Not found', { status: 404 })]) {
+    answer = missing;
+    await render(null);
+    await press('Reset in Claude Code');
+    await press('Open in terminal');
+    expect(dialogText()).toContain('could not be opened on this machine');
+    await press('Open reset page');
+  }
+  expect(opened).toEqual(['https://clau.de/reset', 'https://clau.de/reset']);
+  expect(runs).toEqual([]);
+});
+
+test('a window closed while it asks for the command opens nothing', async () => {
+  const { runs } = withTerminal();
+  let finish = () => {};
+  answer = () => new Promise((resolve) => { finish = () => void command('late')().then(resolve); });
+  await render(null);
+  await press('Reset in Claude Code');
+  await press('Open in terminal');
+  await press('Cancel');
+  await act(async () => finish());
+  expect(runs).toEqual([]);
+});
+
+test('with a terminal a usable reset still goes direct and an unclear one to the page', async () => {
+  withTerminal();
+  await render(RESET);
+  await press('Reset');
+  expect(dialogText()).toContain('Use the limit reset?');
+  await press('Cancel');
+  await render({ ...RESET, status: 'unconfirmed' });
+  await press('Reset page');
+  expect(opened).toHaveLength(1);
 });

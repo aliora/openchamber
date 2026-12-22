@@ -41,6 +41,12 @@ const fixture = ({ limitReset, onLimitReset, limitResetClaims, claimClaudeLimitR
     await handlers.get('/api/quota/:providerId')({ params: { providerId }, query: { accountId } }, res);
     return { body, status };
   };
+  const terminalCommand = async (accountId) => {
+    let status = 200;
+    const res = { json: () => {}, status: (next) => { status = next; return res; } };
+    await handlers.get('/api/quota/claude/limit-reset/terminal-command')({ query: { accountId } }, res);
+    return { status };
+  };
   const sendLimitReset = async (requestBody) => {
     let body;
     let status = 200;
@@ -55,7 +61,7 @@ const fixture = ({ limitReset, onLimitReset, limitResetClaims, claimClaudeLimitR
     await handlers.get('/api/quota/providers')({}, res);
     return { body, status };
   };
-  return { accounts, request, requestProviders, sendLimitReset, calls, providerListCalls };
+  return { accounts, request, requestProviders, terminalCommand, sendLimitReset, calls, providerListCalls };
 };
 
 describe('quota account scope', () => {
@@ -139,6 +145,13 @@ describe('quota account scope', () => {
     expect(claimed).toHaveLength(1);
     expect(claimed[0].scope.accountId).toBe(profile.id);
     expect(claimed[0].request).toEqual({ grantId: 'reset-1', claims: limitResetClaims });
+  });
+
+  it('names the terminal command only for a known account', async () => {
+    const f = fixture();
+    expect((await f.terminalCommand(undefined)).status).toBe(400);
+    expect((await f.terminalCommand('missing')).status).toBe(404);
+    expect((await f.terminalCommand({ id: 'default' })).status).toBe(404);
   });
 
   it('fails closed when registry metadata is unreadable', async () => {

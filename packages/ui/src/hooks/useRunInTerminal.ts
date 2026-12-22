@@ -20,7 +20,7 @@ export const useTerminalCommandOptions = (): TerminalCommandOptions => {
   }), [currentTheme, loginShell, shell]);
 };
 
-export type RunInTerminal = (command: string, ownerId: string) => Promise<ChatCommandResult>;
+export type RunInTerminal = (command: string, ownerId: string, label?: string) => Promise<ChatCommandResult>;
 
 export const useRunInTerminal = (): RunInTerminal | null => {
   const { terminal, runtime } = useRuntimeAPIs();
@@ -30,6 +30,6 @@ export const useRunInTerminal = (): RunInTerminal | null => {
   return React.useMemo(() => {
     const target = resolveTerminalTarget(effectiveDirectory, homeDirectory);
     if (runtime.isVSCode || !target) return null;
-    return (command: string, ownerId: string) => runInTerminal({ terminal, command, target, ownerId, createOptions });
+    return (command: string, ownerId: string, label?: string) => runInTerminal({ terminal, command, label, target, ownerId, createOptions });
   }, [createOptions, effectiveDirectory, homeDirectory, runtime.isVSCode, terminal]);
 };

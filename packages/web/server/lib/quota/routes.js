@@ -1,4 +1,5 @@
 import { EngineAccounts } from '../engine/accounts.js';
+import { limitResetTerminalCommand } from './limit-reset-terminal.js';
 
 const SCOPED_PROVIDERS = ['claude', 'codex', 'antigravity'];
 
@@ -45,6 +46,17 @@ export function registerQuotaRoutes(app, { getQuotaProviders, accounts = new Eng
     } catch (error) {
       console.error('Failed to fetch quota:', error);
       res.status(error.status || 500).json({ error: error.message || 'Failed to fetch quota' });
+    }
+  });
+
+  app.get('/api/quota/claude/limit-reset/terminal-command', async (req, res) => {
+    try {
+      const { accountId } = req.query;
+      if (!accountId) return res.status(400).json({ error: 'accountId is required' });
+      res.json({ command: await limitResetTerminalCommand(accounts, accountId) });
+    } catch (error) {
+      console.error('Failed to prepare the limit reset terminal:', error?.message);
+      res.status(error.status || 500).json({ error: 'Failed to prepare the limit reset terminal' });
     }
   });
 

@@ -28,6 +28,7 @@ type RunChatCommandOptions = {
   terminal: TerminalAPI;
   ownerId: string;
   command: string;
+  label?: string;
   directory: string;
   createOptions: ChatCommandCreateOptions;
   revealTerminal: () => void;
@@ -99,6 +100,7 @@ const appendBounded = (buffer: string, chunk: string): string => {
 export const runChatCommand = async ({
   terminal,
   command,
+  label,
   directory,
   createOptions,
   revealTerminal,
@@ -116,7 +118,7 @@ export const runChatCommand = async ({
     await terminal.close(ownTab.terminalSessionId).catch(() => undefined);
   }
   const tabId = ownTab?.id ?? store.createTab(directory);
-  store.setTabLabel(directory, tabId, summarizeCommand(normalizedCommand));
+  store.setTabLabel(directory, tabId, label ?? summarizeCommand(normalizedCommand));
   store.setTabIconKey(directory, tabId, 'play');
   store.setTabPurpose(directory, tabId, { type: 'project-action', actionId, executionId });
   store.setActiveTab(directory, tabId);

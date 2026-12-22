@@ -152,6 +152,14 @@ describe('chat command run', () => {
     expect((await second).exitCode).toBe(0);
   });
 
+  test('a given label names the tab instead of the command', async () => {
+    const directory = '/repo-chat-run-label';
+    const fake = fakeCommandTerminal();
+    void runChatCommand({ terminal: fake.terminal, ownerId: 'chat-1', command: 'env -u A claude', label: 'Claude · Work', directory, createOptions: {}, revealTerminal: () => {} });
+    await flush();
+    expect(useTerminalStore.getState().getDirectoryState(directory)?.tabs.at(-1)?.label).toBe('Claude · Work');
+  });
+
   test('chats get separate tabs', async () => {
     const directory = '/repo-chat-run-owners';
     const fake = fakeCommandTerminal();

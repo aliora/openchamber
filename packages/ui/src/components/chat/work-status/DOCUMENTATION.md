@@ -621,13 +621,20 @@ cannot close and the button stays off until the answer. Usage is read again
 after every answer. A refusal offers Anthropic's reset page; an unclear answer
 says that the reset may be spent and is never sent again.
 
-A reset that cannot be used now (no limit reached, held back, or an earlier
-request without a clear answer) says why and links to the reset page instead.
+Anthropic may hide a reset from OpenChamber, so without a reported one the row
+neither claims a reset nor says there is none. There, and for a reset that
+cannot be used now (no limit reached or held back, which the row says), the
+button leads to Claude Code's own reset screen. A window names the account, then
+the terminal of the focused machine opens Claude Code with that account's
+sign-in and `/limit-reset` typed in. OpenChamber never presses Enter and does
+not read the output: the decision stays in Claude Code. Usage is read again when
+the terminal command ends.
 
-Without a reported reset the row is a plain link to that page. Anthropic may
-hide a reset from OpenChamber, so the row neither claims one nor says there is
-none, and its tooltip warns that the browser may be signed in to another
-account. The request itself: `packages/web/server/lib/quota/DOCUMENTATION.md`.
+The reset page is the fallback: in VS Code, which has no such terminal, when
+Claude Code is not installed or the server cannot name the command, and for an
+earlier request without a clear answer, which is to be looked up, not repeated.
+Its tooltip warns that the browser may be signed in to another account. The
+request and the terminal command: `packages/web/server/lib/quota/DOCUMENTATION.md`.
 
 ## Actions
 

@@ -35,15 +35,17 @@ export const revealTerminal = (target: TerminalTarget): void => {
 type RunInTerminalOptions = {
   terminal: TerminalAPI;
   command: string;
+  label?: string;
   target: TerminalTarget;
   ownerId: string;
   createOptions: TerminalCommandOptions;
 };
 
-export const runInTerminal = ({ terminal, command, target, ownerId, createOptions }: RunInTerminalOptions): Promise<ChatCommandResult> => runChatCommand({
+export const runInTerminal = ({ terminal, command, label, target, ownerId, createOptions }: RunInTerminalOptions): Promise<ChatCommandResult> => runChatCommand({
   terminal,
   ownerId,
   command,
+  label,
   directory: target.directory,
   createOptions,
   revealTerminal: () => revealTerminal(target),

@@ -9,9 +9,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { toast } from '@/components/ui';
+import { useRunInTerminal, type RunInTerminal } from '@/hooks/useRunInTerminal';
+import { readFocusedHostId, useFocusedHostId } from '@/lib/hosts/runtime/useFocusedHostId';
 import { useI18n } from '@/lib/i18n';
 import { formatQuotaResetLabel } from '@/lib/quota';
 import { claimLimitReset, type LimitResetOutcome } from '@/lib/quota/claimLimitReset';
+import { readLimitResetCommand } from '@/lib/quota/limitResetTerminal';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { useQuotaStore } from '@/stores/useQuotaStore';
@@ -58,8 +61,9 @@ const failureMessage = ({ outcome, reason }: LimitResetOutcome) => {
 
 /**
  * Claude's one-time limit reset: a row for an unused reset behind a two-step
- * confirmation, or a link to the reset page when it cannot be used here. Each
- * usage surface draws the row in its own vocabulary.
+ * confirmation, or a way into Claude Code's own reset screen when it cannot be
+ * used here. Without a terminal it links to the reset page. Each usage surface
+ * draws the row in its own vocabulary.
  */
 export const LimitResetControl: React.FC<{
   accountName: string;
@@ -73,6 +77,10 @@ export const LimitResetControl: React.FC<{
   // The dialog outlives the offer: reading usage again after the request withdraws it.
   const [offered, setOffered] = React.useState<LimitReset | null>(null);
   const sendingRef = React.useRef(false);
+  const runInTerminal = useRunInTerminal();
+  const focusedHostId = useFocusedHostId();
+  // The account belongs to this machine, so focusing another one closes the window.
+  const [terminalHostId, setTerminalHostId] = React.useState<string | null>(null);
 
   const formatDate = (timestamp: number) => formatQuotaResetLabel(timestamp, null, timeFormatPreference);
 
@@ -82,14 +90,24 @@ export const LimitResetControl: React.FC<{
       actionLabel: t('limitReset.row.page'),
       onAction: () => void openExternalUrl(RESET_PAGE_URL),
     };
+    const claudeCode = runInTerminal ? {
+      tooltip: t('limitReset.terminal.effect'),
+      actionLabel: t('limitReset.row.claudeCode'),
+      actionAriaLabel: t('limitReset.row.claudeCodeAria', { account: accountName }),
+      onAction: () => setTerminalHostId(focusedHostId),
+    } : null;
     // A rate-limited read repeats the last answer for up to an hour, past the expiry.
     if (!limitReset || (limitReset.expiresAt !== null && limitReset.expiresAt <= Date.now())) {
-      return { ...page, label: t('limitReset.row.none'), note: t('limitReset.row.pageNote') };
+      return claudeCode
+        ? { ...claudeCode, label: t('limitReset.row.none'), note: t('limitReset.row.claudeCodeNote') }
+        : { ...page, label: t('limitReset.row.none'), note: t('limitReset.row.pageNote') };
     }
     const label = t(ROW_LABELS[limitReset.kind]);
     const expiry = limitReset.expiresAt === null ? null : t('limitReset.row.until', { date: formatDate(limitReset.expiresAt) });
     if (limitReset.status === 'page') return { ...page, label, note: expiry };
-    if (limitReset.status !== 'ready') return { ...page, label, note: t(HELD_NOTES[limitReset.status]) };
+    // This one may be spent already: look it up, do not try another.
+    if (limitReset.status === 'unconfirmed') return { ...page, label, note: t(HELD_NOTES.unconfirmed) };
+    if (limitReset.status !== 'ready') return { ...(claudeCode ?? page), label, note: t(HELD_NOTES[limitReset.status]) };
     return {
       label,
       note: expiry,
@@ -119,6 +137,85 @@ export const LimitResetControl: React.FC<{
           ) : null}
         </DialogContent>
       </Dialog>
+      {runInTerminal ? (
+        <Dialog open={terminalHostId === focusedHostId} onOpenChange={(next) => { if (!next) setTerminalHostId(null); }}>
+          <DialogContent className="max-w-sm">
+            <LimitResetTerminal
+              accountName={accountName}
+              accountId={accountId}
+              runInTerminal={runInTerminal}
+              onClose={() => setTerminalHostId(null)}
+            />
+          </DialogContent>
+        </Dialog>
+      ) : null}
+    </>
+  );
+};
+
+/** Opens Claude Code on its own reset screen. The last step stays there: nothing is sent from here. */
+const LimitResetTerminal: React.FC<{
+  accountName: string;
+  accountId: string;
+  runInTerminal: RunInTerminal;
+  onClose: () => void;
+}> = ({ accountName, accountId, runInTerminal, onClose }) => {
+  const { t } = useI18n();
+  const fetchProviderQuota = useQuotaStore((state) => state.fetchProviderQuota);
+  const [step, setStep] = React.useState<'review' | 'opening' | 'unavailable'>('review');
+  const closedRef = React.useRef(false);
+  React.useEffect(() => {
+    closedRef.current = false;
+    return () => { closedRef.current = true; };
+  }, []);
+
+  const openTerminal = async () => {
+    const hostId = readFocusedHostId();
+    setStep('opening');
+    const command = await readLimitResetCommand(accountId);
+    if (closedRef.current || readFocusedHostId() !== hostId) return;
+    if (!command) {
+      setStep('unavailable');
+      return;
+    }
+    onClose();
+    try {
+      // Its own terminal each time: a shared one opens blank on a second device, and Enter there would go unseen.
+      await runInTerminal(command, `limit-reset-${accountId}-${crypto.randomUUID()}`, accountName);
+    } catch {
+      // The terminal tab itself shows why it did not start or was lost.
+    }
+    void fetchProviderQuota('claude');
+  };
+
+  const unavailable = step === 'unavailable';
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{t('limitReset.terminal.title')}</DialogTitle>
+        <DialogDescription render={<div />} className="space-y-2">
+          <p className="font-medium text-foreground">{accountName}</p>
+          {unavailable ? (
+            <>
+              <p role="alert">{t('limitReset.terminal.unavailable')}</p>
+              <p>{t('limitReset.row.pageTooltip', { account: accountName })}</p>
+            </>
+          ) : (
+            <>
+              <p>{t('limitReset.terminal.effect')}</p>
+              <p>{t('limitReset.terminal.warning')}</p>
+            </>
+          )}
+        </DialogDescription>
+      </DialogHeader>
+      <DialogFooter>
+        <Button size="sm" variant="ghost" onClick={onClose}>{t('limitReset.dialog.cancel')}</Button>
+        {unavailable ? (
+          <Button size="sm" onClick={() => { void openExternalUrl(RESET_PAGE_URL); onClose(); }}>{t('limitReset.dialog.openPage')}</Button>
+        ) : (
+          <Button size="sm" disabled={step === 'opening'} onClick={() => void openTerminal()}>{t('limitReset.terminal.open')}</Button>
+        )}
+      </DialogFooter>
     </>
   );
 };
