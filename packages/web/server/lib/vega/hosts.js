@@ -312,6 +312,11 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
       return request(hostOf(hostId), 'POST', `/api/session/${encodeURIComponent(sessionId)}/account`, { accountId });
     },
 
+    /** Stops the turn a session is running; the session stays usable. */
+    interruptSession(hostId, sessionId) {
+      return request(hostOf(hostId), 'POST', `/api/session/${encodeURIComponent(sessionId)}/interrupt`, {});
+    },
+
     /** OpenChamber's settings: the only write Vega makes outside the control actions and replies. */
     putSettings(hostId, patch) {
       return request(hostOf(hostId), 'PUT', '/api/config/settings', patch);

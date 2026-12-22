@@ -9,6 +9,8 @@ export type VegaVoiceEngineSetting = (typeof VEGA_VOICE_ENGINES)[number];
 export const VEGA_BRAIN_MODELS = ['opus', 'sonnet'] as const;
 export type VegaBrainModel = (typeof VEGA_BRAIN_MODELS)[number];
 
+export const VEGA_TALKER_MODELS = ['sonnet', 'haiku'] as const;
+
 export const VEGA_STT_PRIMARY_ENGINES = ['gemini-3.5-flash', 'gemini-3.8-flash', 'whisper-base', 'whisper-turbo'] as const;
 export type VegaSttPrimary = (typeof VEGA_STT_PRIMARY_ENGINES)[number];
 

@@ -295,6 +295,9 @@
     "vegaBrainModel": {
       "scope": "instance"
     },
+    "vegaTalkerModel": {
+      "scope": "instance"
+    },
     "vegaSttPrimary": {
       "scope": "instance"
     },

@@ -10,6 +10,14 @@ describe('readVegaSettings brain model', () => {
   });
 });
 
+describe('readVegaSettings fast answer model', () => {
+  it('defaults to Sonnet, keeps Haiku, and drops an unknown model', () => {
+    expect(readVegaSettings({}).talkerModel).toBe('sonnet');
+    expect(readVegaSettings({ vegaTalkerModel: 'haiku' }).talkerModel).toBe('haiku');
+    expect(readVegaSettings({ vegaTalkerModel: 'opus' }).talkerModel).toBe('sonnet');
+  });
+});
+
 describe('readVegaSettings Vertex project', () => {
   it('has no default project and keeps the one that is set', () => {
     expect(readVegaSettings({}).vertexProject).toBe('');

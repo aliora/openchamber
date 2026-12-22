@@ -1330,6 +1330,7 @@ export const createSettingsHelpers = (dependencies) => {
       vegaVoiceEngine: z.enum(['auto', 'gemini', 'fallback']),
       vegaFallbackVoice: vegaIdSchema,
       vegaBrainModel: z.enum(['opus', 'sonnet']),
+      vegaTalkerModel: z.enum(['sonnet', 'haiku']),
       vegaSttPrimary: z.enum(['gemini-3.5-flash', 'gemini-3.8-flash', 'whisper-base', 'whisper-turbo']),
       vegaSttFallback: z.enum(['whisper-base', 'text']),
       vegaSttHints: vegaPatternsSchema,
