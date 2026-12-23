@@ -460,13 +460,13 @@ describe('engine routes', () => {
       sessionID: id,
       tasks: [{ id: 'b1', type: 'local_bash', description: 'Sleep 2 minutes' }],
     });
-    expect((await request('/api/session/active')).body.data[id]).toBeDefined();
+    expect((await request('/api/session/active')).body.data[id]).toEqual({ type: 'running', background: true });
 
     proc.emit('background.changed', { tasks: [] });
     proc.emit('turn.started');
     proc.emit('text.delta', { text: 'The background job finished.' });
     await new Promise((resolve) => setTimeout(resolve, 80));
-    expect((await request('/api/session/active')).body.data[id]).toBeDefined();
+    expect((await request('/api/session/active')).body.data[id]).toEqual({ type: 'running' });
     proc.emit('turn.completed', { outcome: 'succeeded' });
     await settle();
 

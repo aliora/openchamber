@@ -37,6 +37,8 @@ const createOpenCode = () => {
     active: {},
     // Subagent sessions per parent, as `GET /api/session?parentID=` lists them.
     children: {},
+    // Engine per session, as engine session records carry it.
+    engines: {},
     tail: [],
     commands: [],
     sent: [],
@@ -68,7 +70,7 @@ const createOpenCode = () => {
     if (/^\/api\/session\/[^/]+$/.test(pathname) && method === 'GET') {
       const id = decodeURIComponent(pathname.split('/').at(-1));
       const parentID = Object.keys(state.children).find((parent) => state.children[parent].includes(id));
-      return wrapped({ id, parentID });
+      return wrapped({ id, parentID, ...(state.engines[id] ? { engine: state.engines[id] } : {}) });
     }
     if (pathname.endsWith('/message')) return Response.json({ data: state.tail, cursor: {} });
     if (pathname === '/api/command') return wrapped(state.commands);
@@ -527,6 +529,35 @@ describe('message queue runtime', () => {
     await settle();
     expect(openCode.state.sent).toHaveLength(1);
     expect(openCode.state.sent[0].body).toEqual({ text: 'next' });
+  });
+
+  it('sends the queued message once the answer ended, while background work keeps the session active', async () => {
+    const { runtime, openCode, emit } = createRuntime();
+    runtime.start();
+    openCode.state.active = { [SESSION]: { type: 'running' } };
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'how is it going', text: 'how is it going' }));
+    await settle();
+    expect(openCode.state.sent).toHaveLength(0);
+
+    openCode.state.active = { [SESSION]: { type: 'running', background: true } };
+    emit({ type: 'session.background.waiting', properties: { sessionID: SESSION, tasks: [{ id: 'b1', description: 'Copy files' }] } });
+    await settle();
+    expect(openCode.state.sent.map((entry) => entry.body)).toEqual([{ text: 'how is it going' }]);
+    expect(runtime.sessionSnapshot(SESSION).items).toEqual([]);
+    runtime.stop();
+  });
+
+  it('does not hold an engine session\'s message for the sessions it dispatched', async () => {
+    const { runtime, openCode, emit } = createRuntime();
+    runtime.start();
+    openCode.state.engines = { [SESSION]: 'claude' };
+    openCode.state.children = { [SESSION]: ['ses_child'] };
+    openCode.state.active = { ses_child: { type: 'running' } };
+    await runtime.enqueue(SESSION, DIRECTORY, item());
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await settle();
+    expect(openCode.state.sent).toHaveLength(1);
+    runtime.stop();
   });
 
   it('keeps queued messages until a nested background subagent finishes', async () => {

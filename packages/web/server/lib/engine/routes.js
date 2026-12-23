@@ -931,7 +931,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
   app.get('/api/session/active', (req, res) => {
     const active = {};
     for (const id of runtime.runningSessionIds()) {
-      active[id] = { type: 'running' };
+      active[id] = runtime.isWaitingOnBackground(id) ? { type: 'running', background: true } : { type: 'running' };
     }
     res.json({ data: active });
   });

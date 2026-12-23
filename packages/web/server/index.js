@@ -1310,6 +1310,7 @@ const dispatchResultsRuntime = createDispatchResultsRuntime({
   dataDir: OPENCHAMBER_DATA_DIR,
   // Declared further down; only ever called after startup.
   isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
+  hasQueuedMessage: (sessionID) => messageQueueRuntime.hasItems(sessionID),
 });
 dispatchResultsRuntime.start();
 

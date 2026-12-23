@@ -151,6 +151,11 @@ persisted "sending" flag would strand a message forever.
    links, including idle intermediate subagents; a deeper chain counts as
    unrelated, as in the UI. Unreadable lineage, cycles and the shared fetch
    deadline keep the queue held with the existing retry policy. It does not scan historical child pages.
+   Two cases do not hold the head, because the answer the user waited for is
+   already there: an engine session listed with `background: true` (only a
+   background command still runs; `session.background.waiting` arms the
+   timer), and the child sessions of an engine session, which it dispatched
+   and whose result arrives as a turn of its own (`../dispatch-results`).
 5. The head is marked in flight (broadcast), then sent. The captured model and
    agent are switched onto the session first (`POST /session/:id/model`,
    `/agent`), because v2 holds both on the session rather than in the body; a

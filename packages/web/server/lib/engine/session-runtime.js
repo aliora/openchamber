@@ -124,6 +124,12 @@ export class EngineSessionRuntime {
     return entry !== undefined && isBusy(entry);
   }
 
+  /** True once the answer has ended and only background work keeps the session running. */
+  isWaitingOnBackground(sessionId) {
+    const entry = this.live.get(sessionId);
+    return entry !== undefined && entry.turns.length === 0 && entry.held !== null;
+  }
+
   /** `succeeded`, `failed` or `interrupted` for the session's last finished turn, or null. */
   lastOutcome(sessionId) {
     return this.outcomes.get(sessionId) ?? null;

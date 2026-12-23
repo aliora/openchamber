@@ -125,6 +125,10 @@ minutes), `providerID/id` when those cannot be read.
   "Session finished: <title>" row that opens to the answer.
 - `delivery: 'steer'`: a parent that is busy reads it at its next step, the
   way OpenCode delivers a subagent report; an idle one is woken by `resume`.
+- The user goes first: while the parent has a queued message and is not in
+  the middle of a turn, the result waits (rechecked every second, at most 60
+  seconds). The queued message starts the turn and the result is steered into
+  it, instead of the result opening a turn the user's message then waits for.
 - `resume: false` for an archived parent: the answer is recorded, nothing
   runs behind the user's back. A failed archive lookup counts as not archived
   and wakes the parent: the agent asked for this result.
