@@ -2309,6 +2309,10 @@ async function main(options = {}) {
     readSettings: () => readSettingsFromDiskMigrated(),
     isAgentMemoryAvailable: isAgentMemoryFeatureAvailable,
     isWorkflowAvailable: isWorkflowFeatureAvailable,
+    phone: {
+      isAvailable: (sessionId) => Boolean(vegaRuntime?.phone.isAvailable(sessionId)),
+      execute: (...args) => vegaRuntime.phone.execute(...args),
+    },
   });
   limitFailoverRuntime = createLimitFailoverRuntime({
     fsPromises,

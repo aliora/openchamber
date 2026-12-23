@@ -39,8 +39,25 @@ struct PendingItem: Decodable, Equatable, Identifiable {
     var detail: String?
     var critical: Bool?
     var irreversible: Bool?
+    /// Vega can take it back afterwards, though it still asks every time.
+    var undoable: Bool?
     /// Absent when the server offers no always-approve rule for this item.
     var approvalType: ApprovalType?
+
+    /// What the card shows line by line; an older server sends only `detail`.
+    var fields: Lossy<Field>?
+    /// Absent when the server asks for this kind of work every time.
+    var today: Today?
+
+    struct Field: Codable, Equatable {
+        let label: String
+        let value: String
+    }
+
+    /// What "do not ask again today" covers: the same work of the same account, for these people when it reaches any.
+    struct Today: Decodable, Equatable {
+        let recipients: [String]
+    }
 
     var isPermission: Bool { kind == "permission" }
     var isIrreversible: Bool { irreversible == true }
@@ -163,10 +180,17 @@ enum ServerMessage {
     case workWithdrawn(String)
     case sessions([SessionHost])
     case pending(PendingItem?)
+    /// The user said yes aloud; the approval still needs Face ID.
+    case approveRequest(itemId: String)
     /// `itemId` names the card whose answer could not be carried out.
     case error(String, itemId: String?)
     case names([String])
     case audioFlush
+    /// Work for the phone itself.
+    case phoneCall(PhoneCall)
+    case phoneCancel(String)
+    case phoneCards([PhoneCard])
+    case phoneCard(PhoneCard)
 
     private struct Envelope: Decodable { let type: String }
     private struct History: Decodable { let lines: [Line] }
@@ -180,8 +204,13 @@ enum ServerMessage {
     }
     private struct Sessions: Decodable { let hosts: [SessionHost] }
     private struct Pending: Decodable { let item: PendingItem? }
+    private struct SpokenYes: Decodable { let itemId: String }
     private struct Problem: Decodable { let message: String, itemId: String? }
     private struct Names: Decodable { let names: [String] }
+    private struct Asked: Decodable { let call: PhoneCall }
+    private struct Cancelled: Decodable { let id: String }
+    private struct PhoneCards: Decodable { let cards: Lossy<PhoneCard> }
+    private struct PhoneChange: Decodable { let card: PhoneCard }
 
     init?(_ text: String) {
         let data = Data(text.utf8)
@@ -197,9 +226,14 @@ enum ServerMessage {
             ?? body(Withdrawn.self).flatMap { $0.card.status == "withdrawn" ? .workWithdrawn($0.card.id) : nil }
         case "sessions": body(Sessions.self).map { .sessions($0.hosts) }
         case "pending": body(Pending.self).map { .pending($0.item) }
+        case "approve.request": body(SpokenYes.self).map { .approveRequest(itemId: $0.itemId) }
         case "error": body(Problem.self).map { .error($0.message, itemId: $0.itemId) }
         case "names": body(Names.self).map { .names($0.names) }
         case "audio.flush": .audioFlush
+        case "phone.call": body(Asked.self).map { .phoneCall($0.call) }
+        case "phone.cancel": body(Cancelled.self).map { .phoneCancel($0.id) }
+        case "phone.cards": body(PhoneCards.self).map { .phoneCards($0.cards.items) }
+        case "phone.card": body(PhoneChange.self).map { .phoneCard($0.card) }
         default: nil
         }
         guard let message else { return nil }
@@ -214,11 +248,16 @@ struct Utterance: Equatable {
     var startedAt: Date
 }
 
+/// How far one approval reaches. The server decides what `today` and `always` cover.
+enum ApprovalScope: String {
+    case once, today, always
+}
+
 enum ClientMessage {
     /// What the app understands beyond plain lines.
-    static let capabilities = ["utterance", "work", "media", "nap"]
+    static let capabilities = ["utterance", "work", "media", "nap", "confirm", "phone"]
 
-    case hello(clientId: String, capabilities: [String] = ClientMessage.capabilities)
+    case hello(clientId: String, device: String? = nil, capabilities: [String] = ClientMessage.capabilities)
     /// `rejoin` marks a phone coming back after a drop; it never takes the call from another device.
     case wake(rejoin: Bool)
     case sleep
@@ -229,14 +268,17 @@ enum ClientMessage {
     /// From the share menu, which must not take a call from the app.
     case share(String, files: [String])
     case utterance(Utterance, final: Bool)
-    case approve(PendingItem, approved: Bool)
-    case approveAlways(PendingItem, faceID: Bool)
+    case approve(PendingItem, ApprovalScope, faceID: Bool)
+    case deny(PendingItem)
     case answer(PendingItem, text: String)
+    /// The answer to a `phone.call`, as `PhoneDesk` made it.
+    case phoneResult([String: Any])
+    case phoneUndo(cardId: String)
 
     var json: String {
         let body: [String: Any] = switch self {
-        case .hello(let clientId, let capabilities):
-            ["type": "hello", "clientId": clientId, "platform": "ios", "capabilities": capabilities]
+        case .hello(let clientId, let device, let capabilities):
+            ["type": "hello", "clientId": clientId, "platform": "ios", "capabilities": capabilities].merging(device.map { ["device": $0] } ?? [:]) { $1 }
         case .wake(let rejoin):
             ["type": "wake", "rejoin": rejoin]
         case .sleep:
@@ -254,13 +296,17 @@ enum ClientMessage {
         case .utterance(let utterance, let final):
             ["type": "utterance", "id": utterance.id, "text": utterance.text, "final": final,
              "startedAgoMs": max(0, Int(-utterance.startedAt.timeIntervalSinceNow * 1000))]
-        case .approve(let item, let approved):
-            ["type": "approve", "jobId": item.jobId, "itemId": item.id, "decision": approved ? "approve" : "deny"]
-        case .approveAlways(let item, let faceID):
-            ["type": "approve", "jobId": item.jobId, "itemId": item.id, "decision": "approve", "scope": "always",
-             "method": faceID ? "faceid" : "button"]
+        case .approve(let item, let scope, let faceID):
+            ["type": "approve", "jobId": item.jobId, "itemId": item.id, "decision": "approve",
+             "method": faceID ? "faceid" : "button"].merging(scope == .once ? [:] : ["scope": scope.rawValue]) { $1 }
+        case .deny(let item):
+            ["type": "approve", "jobId": item.jobId, "itemId": item.id, "decision": "deny"]
         case .answer(let item, let text):
             ["type": "answer", "jobId": item.jobId, "itemId": item.id, "answer": text]
+        case .phoneResult(let result):
+            result.merging(["type": "phone.result"]) { $1 }
+        case .phoneUndo(let cardId):
+            ["type": "phone.undo", "id": cardId]
         }
         let data = (try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys)) ?? Data()
         return String(decoding: data, as: UTF8.self)

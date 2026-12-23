@@ -17,7 +17,7 @@ afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
 });
 
-const createRuntime = async ({ settings = null, executeAction = mock(async () => ({ projects: [] })), getActivePort = () => 3901, getActiveHost } = {}) => {
+const createRuntime = async ({ settings = null, executeAction = mock(async () => ({ projects: [] })), getActivePort = () => 3901, getActiveHost, phone } = {}) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-mcp-'));
   temporaryDirectories.push(dataDir);
   const runtime = createAgentToolRuntime({
@@ -30,6 +30,7 @@ const createRuntime = async ({ settings = null, executeAction = mock(async () =>
     executeAction,
     readSettings: async () => settings,
     isAgentMemoryAvailable: () => false,
+    phone,
   });
   const app = express();
   runtime.registerRoutes(app, express);
@@ -103,6 +104,36 @@ describe('MCP endpoint protocol', () => {
     await request(app).get('/api/openchamber/mcp').set('authorization', `Bearer ${server.token}`).expect(405);
     await request(app).delete('/api/openchamber/mcp').set('authorization', `Bearer ${server.token}`).expect(405);
     await request(app).get('/api/openchamber/mcp').expect(401);
+  });
+});
+
+describe('the phone tool', () => {
+  const phoneOf = (execute) => ({ isAvailable: (sessionId) => sessionId === 'ses_brain', execute });
+
+  it('is listed and answered only for the session that has a phone', async () => {
+    const execute = mock(async () => ({ status: 'done' }));
+    const { app, grant } = await createRuntime({ phone: phoneOf(execute) });
+    const brain = grant({ sessionId: 'ses_brain', directory: '/repo' }).server;
+    const other = grant({ sessionId: 'ses_other', directory: '/repo' }).server;
+    const list = async (token) => (await rpc(app, token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).body.result.tools;
+
+    const phone = (await list(brain.token)).find(({ name }) => name === 'phone');
+    expect(phone._meta).toEqual({ 'anthropic/alwaysLoad': true });
+    expect((await list(other.token)).map(({ name }) => name)).not.toContain('phone');
+
+    const body = callBody('phone', { action: 'reminders.add', parameters: { title: 'Süt' } }, { 'claudecode/toolUseId': 'toolu_1' });
+    expect(envelopeOf(await rpc(app, brain.token, body))).toMatchObject({ ok: true, action: 'reminders.add', data: { status: 'done' } });
+    expect(execute.mock.calls[0].slice(0, 2)).toEqual(['reminders.add', { action: 'reminders.add', title: 'Süt' }]);
+    expect(execute.mock.calls[0][2].callId).toBe('toolu_1');
+    expect((await rpc(app, other.token, body)).body.error.code).toBe(-32602);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives a refusal back in words and an unknown action as a usage error', async () => {
+    const { app, grant } = await createRuntime({ phone: phoneOf(async () => { throw new Error('The user said no.'); }) });
+    const { server } = grant({ sessionId: 'ses_brain', directory: '/repo' });
+    expect(envelopeOf(await rpc(app, server.token, callBody('phone', { action: 'calendar.delete', id: 'e1' })))).toMatchObject({ ok: false, error: { message: 'The user said no.', kind: 'runtime' } });
+    expect(envelopeOf(await rpc(app, server.token, callBody('phone', { action: 'projects.list' })))).toMatchObject({ ok: false, error: { kind: 'usage' } });
   });
 });
 

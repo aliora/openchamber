@@ -72,7 +72,7 @@ const detailOf = (kind, toolName, input) => {
     case 'agent':
       return String(input.description ?? input.prompt ?? '');
     default:
-      return String(toolName ?? '');
+      return /__phone$/.test(toolName) ? 'telefon' : String(toolName ?? '');
   }
 };
 

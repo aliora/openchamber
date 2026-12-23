@@ -121,12 +121,15 @@ describe('createAlwaysApprovals', () => {
     expect(bash(command)).toBeNull();
   });
 
-  it('never keeps a yes to a payment, a lock or a bulk change, but keeps one to a mail tool', () => {
+  it('never keeps a yes to a payment, a lock, a bulk change, a delete or anything that reaches other people', () => {
     const typeOf = (tool, input = {}) => permissionType('permission', tool, classifyPermission({ tool, input }, {}));
     expect(typeOf('mcp__shop__place_order')).toBeNull();
     expect(typeOf('mcp__home__unlock_door')).toBeNull();
     expect(typeOf('mcp__mail__batch_label')).toBeNull();
-    expect(typeOf('mcp__mail__send_message')).toMatchObject({ tool: 'mcp__mail__send_message', rule: 'send-outside', irreversible: true });
+    expect(typeOf('mcp__mail__send_message')).toBeNull();
+    expect(typeOf('mcp__mail__trash_thread')).toBeNull();
+    expect(typeOf('mcp__cal__create_event', { title: 'a', attendees: ['a@example.com'] })).toBeNull();
+    expect(typeOf('mcp__drive__share_file', { file_id: 'f1' })).toBeNull();
   });
 
   it('opens only the programs of an ordinary command, not every ordinary command', () => {

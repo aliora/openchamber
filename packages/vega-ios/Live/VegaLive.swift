@@ -5,7 +5,10 @@ import WidgetKit
 
 @main
 struct VegaLive: WidgetBundle {
-    var body: some Widget { CallWidget() }
+    @WidgetBundleBuilder var body: some Widget {
+        CallWidget()
+        TimerWidget()
+    }
 }
 
 struct CallWidget: Widget {

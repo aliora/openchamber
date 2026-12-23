@@ -151,12 +151,13 @@ export function createConversationLog({ dir, now = Date.now, logger = console, m
     /**
      * The newest shown lines, oldest first, and the summary of the last finished conversation, both as written:
      * masked. Lines are `line` events without a later `withdrawn` one, the summary the newest `summary` event, and
-     * `work` the newest state of each work card.
+     * `work` and `phone` the newest state of each work card and phone card.
      */
     readHistory({ maxLines = HISTORY_LINES } = {}) {
       const lines = [];
       const withdrawn = new Set();
       const work = new Map();
+      const phone = new Map();
       let summary = null;
       for (const file of logFiles().reverse()) {
         const events = readTail(path.join(dir, file.name)).split('\n').map(parseLine).filter(Boolean).reverse();
@@ -164,12 +165,13 @@ export function createConversationLog({ dir, now = Date.now, logger = console, m
           if (event.type === 'summary' && !summary) summary = { text: event.text, at: event.at };
           if (event.type === 'withdrawn') withdrawn.add(event.id);
           if (event.type === 'work' && !work.has(event.card.id)) work.set(event.card.id, event.card);
+          if (event.type === 'phone' && !phone.has(event.card.id)) phone.set(event.card.id, event.card);
           if (event.type === 'line' && !withdrawn.has(event.id) && lines.length < maxLines) lines.push(event);
         }
         if (lines.length >= maxLines && summary) break;
       }
       const cards = [...work.values()].filter((card) => card.status !== 'withdrawn').slice(0, HISTORY_WORK).reverse();
-      return { lines: lines.reverse(), summary, work: cards };
+      return { lines: lines.reverse(), summary, work: cards, phone: [...phone.values()].slice(0, HISTORY_WORK).reverse() };
     },
     /** Keeps a page Vega drew and returns the id its line names; null when it could not be written. */
     writePage(html) {

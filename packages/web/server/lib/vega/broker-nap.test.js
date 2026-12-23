@@ -348,6 +348,24 @@ describe('nap', () => {
     await vi.waitFor(() => expect(hosts.replyPermission).toHaveBeenCalledOnce());
   });
 
+  it('keeps a guarded call waiting when the call is left, and names it on waking', async () => {
+    const { client, hosts, voice, event, napping, startWork, lines } = await setup();
+    await startWork();
+    await napping();
+    event('permission.asked', { id: 'g-1', action: 'mcp__mail__send_message', metadata: { guard: 'send-outside', input: { to: 'a@example.com', subject: 'Rapor' } } });
+    await vi.waitFor(() => expect(client.of('pending').at(-1)?.item?.id).toBe('g-1'));
+    const said = voice.spoken.length;
+    client.say({ type: 'sleep' });
+    await vi.waitFor(() => expect(client.of('state').at(-1).state).toBe('asleep'));
+    await settle();
+    expect(hosts.replyPermission).not.toHaveBeenCalled();
+    expect(voice.spoken).toHaveLength(said);
+    client.say({ type: 'nap', on: false });
+    await vi.waitFor(() => expect(lines().join()).toContain('ir işlem onayını bekliyor'), { timeout: 4000 });
+    client.say({ type: 'approve', jobId: 'vega', itemId: 'g-1', decision: 'approve' });
+    await vi.waitFor(() => expect(hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_b', 'g-1', 'once'));
+  });
+
   it('has no model summarize a job that ends during it', async () => {
     const { client, jobs, manager, voice, event, napping } = await setup();
     const job = jobs.add({ hostId: 'local', hostLabel: 'Mac', sessionId: 'ses_job', title: 'Rapor yaz', directory: '/tmp' });

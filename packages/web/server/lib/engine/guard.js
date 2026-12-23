@@ -27,7 +27,8 @@ const EVENT_OBJECT = words('event meeting appointment');
 const SHARE_OBJECT = words('sharing permission permissions visibility access');
 const HOME = words('hass home device service entity scene');
 
-const RECIPIENT_KEY = /attendee|invitee|guest|participant|recipient|^(to|cc|bcc|emails?|(phone_?)?numbers?|share_?with)$/i;
+/** The fields that name the people a call reaches. */
+export const RECIPIENT_KEY = /attendee|invitee|guest|participant|recipient|^(to|cc|bcc|emails?|(phone_?)?numbers?|share_?with)$/i;
 const LIST_KEY = /(ids|items|operations|requests|events|messages|entries|records)$/i;
 const SECURITY_TARGET = /\b(lock|unlock|door|garage|alarm|disarm|kilit|kap[ıi])/i;
 const BULK_ITEMS = 3;
@@ -39,25 +40,26 @@ const isEmpty = (value) => value === undefined || value === null || value === ''
 const isRecord = (value) => value instanceof Object && !Array.isArray(value);
 
 /** Every named value in the input, nested ones too. */
-const fieldsOf = (input, depth = 0) => {
+export const fieldsOf = (input, depth = 0) => {
   if (Array.isArray(input)) return depth > 6 ? [] : input.flatMap((item) => fieldsOf(item, depth + 1));
   if (!isRecord(input) || depth > 6) return [];
   return Object.entries(input).flatMap(([key, value]) => [[key, value], ...fieldsOf(value, depth + 1)]);
 };
 
 /** `mcp__server__sendMessage` to `['send', 'message']`. */
-const tokensOf = (tool) => {
+export const tokensOf = (tool) => {
   const afterServer = tool.indexOf('__', 'mcp__'.length);
   const name = afterServer === -1 ? tool.slice('mcp__'.length) : tool.slice(afterServer + 2);
   return name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 };
 
 const VERBS = [READ, WRITE, SEND, SHARE, DELETE, PAY, OPAQUE];
+export const verbOf = (tokens) => tokens.find((token) => VERBS.some((set) => set.has(token)));
 
 const connectorRule = (tool, input) => {
   const tokens = tokensOf(tool);
   const names = (set) => tokens.some((token) => set.has(token));
-  const verb = tokens.find((token) => VERBS.some((set) => set.has(token)));
+  const verb = verbOf(tokens);
   const is = (set) => verb !== undefined && set.has(verb);
 
   // `search_and_delete` starts with a harmless verb.

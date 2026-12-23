@@ -85,6 +85,27 @@ final class VegaUITests: XCTestCase {
         shoot("medya-video-oynuyor")
     }
 
+    /// Two hundred rows of very different heights: it opens at the end, scrolls up and comes back.
+    func testLongConversation() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        try show("long")
+        sleep(2)
+        shoot("uzun-son")
+        let end = line("Vega: Satır 200.")
+        XCTAssertLessThan(end.frame.maxY, app.buttons["Ekle"].frame.minY)
+        XCTAssertGreaterThan(end.frame.minY, app.frame.midY)
+        for _ in 0..<12 { app.swipeDown(velocity: .fast) }
+        shoot("uzun-yukari")
+        app.buttons["En son mesaja in"].tap()
+        sleep(2)
+        shoot("uzun-geri")
+        XCTAssertLessThan(end.frame.maxY, app.buttons["Ekle"].frame.minY)
+        XCTAssertGreaterThan(end.frame.minY, app.frame.midY)
+    }
+
     /// The same files in the dark with large text.
     func testMediaDarkAndLarge() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
@@ -214,6 +235,56 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.buttons["Görüşmeyi bitir"].waitForExistence(timeout: 10))
         XCTAssertFalse(wake.exists)
         app.buttons["Görüşmeyi bitir"].tap()
+    }
+
+    /// The approval card on every way out. Face ID is answered from outside, see `faceID`.
+    func testApprovalCard() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "onay"
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        let today = app.buttons["Onayla, bugün tekrar sorma"]
+
+        try show("order")
+        XCTAssert(app.buttons["Onayla"].waitForExistence(timeout: 20))
+        XCTAssertFalse(today.exists)
+        shoot("\(name)-siparis")
+        app.buttons["Reddet"].tap()
+        XCTAssert(line("Vega: Reddettin").waitForExistence(timeout: 5))
+
+        try show("mail")
+        XCTAssert(today.waitForExistence(timeout: 20))
+        sleep(1)
+        shoot("\(name)-mail")
+        XCTAssertLessThanOrEqual(app.buttons["Reddet"].frame.maxY, app.textFields["composer"].frame.minY)
+        guard ProcessInfo.processInfo.environment["VEGA_FACE_ID"] != nil else { return }
+
+        today.tap()
+        faceID("nomatch")
+        shoot("\(name)-face-id")
+        let cancel = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons.matching(NSPredicate(format: "label IN {'Vazgeç', 'Cancel', 'İptal'}")).firstMatch
+        if cancel.waitForExistence(timeout: 5) { cancel.tap() }
+        XCTAssert(line("Onaylanmadı, hiçbir şey yapılmadı").waitForExistence(timeout: 10))
+        XCTAssertFalse(line("Vega: Onayın geldi").exists)
+        shoot("\(name)-iptal")
+
+        today.tap()
+        faceID("match")
+        XCTAssert(line("Vega: Onayın geldi, iş sürüyor. today faceid").waitForExistence(timeout: 15))
+        shoot("\(name)-onaylandi")
+
+        try show("mail")
+        try show("spokenYes")
+        faceID("match")
+        XCTAssert(line("Vega: Onayın geldi, iş sürüyor. once faceid").waitForExistence(timeout: 15))
+    }
+
+    /// The scripted host listens for this and shows the face to the simulator.
+    private func faceID(_ result: String) {
+        sleep(2)
+        try? show("face-\(result)")
     }
 
     /// The whole way from a question to its spoken result; the test's screen recording shows the transitions.

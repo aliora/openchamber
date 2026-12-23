@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Observation
+import UIKit
 
 enum AvatarState {
     case asleep, listening, thinking, speaking, napping
@@ -42,6 +43,7 @@ final class Conversation {
     /// Why Vega cannot speak, in the host's words.
     private(set) var voiceProblem: String?
     let approval: Approval
+    let phone = PhoneDesk()
     let connection: Connection
     let dictation = DictationModel()
     let media: MediaLibrary
@@ -79,6 +81,7 @@ final class Conversation {
         self.approval = approval ?? Approval()
         chat.restore(ChatStore.load())
         self.approval.send = { [weak self] in self?.send($0) ?? false }
+        phone.send = { [weak connection] in connection?.send(.phoneResult($0)) }
         player.isInCall = { [weak self] in self?.isInCall ?? false }
         connection.onOpen = { [weak self] in self?.opened() }
         connection.onFrame = { [weak self] in self?.receive($0) }
@@ -136,13 +139,24 @@ final class Conversation {
     func enteredBackground() {
         isInForeground = false
         ChatStore.save(chat.lines)
-        if !isInCall { connection.stop() }
+        if !isInCall { leaveLine() }
+    }
+
+    /// An app that Vega just opened must not cost the answer that it is open.
+    private func leaveLine() {
+        let time = UIApplication.shared.beginBackgroundTask()
+        Task {
+            await phone.settle()
+            if !isInForeground, !isInCall { connection.stop() }
+            UIApplication.shared.endBackgroundTask(time)
+        }
     }
 
     func leave() {
         endCall()
         connection.stop()
         ChatStore.forget()
+        phone.forget()
         player.stop()
         outbox.clear()
         media.forget()
@@ -174,6 +188,11 @@ final class Conversation {
 
     func arrived(_ lineId: String) {
         chat.arrived(lineId)
+    }
+
+    /// The host decides whether it can still be taken back, and sends the changed card.
+    func undo(_ card: PhoneCard) {
+        _ = send(.phoneUndo(cardId: card.id))
     }
 
     func answer(_ item: PendingItem, text: String) -> Bool {
@@ -338,6 +357,8 @@ final class Conversation {
         case .pending(let item):
             question = item.flatMap { $0.isPermission ? nil : $0 }
             approval.pendingChanged(item)
+        case .approveRequest(let itemId):
+            Task { await approval.approveAloud(itemId) }
         case .error(let text, let itemId):
             tell(text)
             if let itemId { approval.answerFailed(itemId) }
@@ -345,6 +366,14 @@ final class Conversation {
             listener.names = names
         case .audioFlush:
             audio.player.flush()
+        case .phoneCall(let call):
+            phone.receive(call)
+        case .phoneCancel(let id):
+            phone.cancel(id)
+        case .phoneCards(let cards):
+            chat.phoneCards = cards
+        case .phoneCard(let card):
+            chat.receive(card)
         }
     }
 

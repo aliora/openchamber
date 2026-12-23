@@ -21,7 +21,8 @@ const fileSchema = z.object({ rules: z.array(z.unknown()) });
 // Rules that caught something whose content the request does not show (a script, a playbook, inline code, `$CMD`), or
 // that the owner marked as critical: the next one of the same rule may do anything, so each one is asked.
 // So is every payment, every lock or alarm, every bulk change, and every HTTP DELETE: one URL deletes a label and the next a repository.
-const ASK_EACH_TIME = /(^|\+)(opaque-[a-z]+|git-config-override|critical-pattern|payment-tool|security-device|bulk-change|patch-unreadable|delete-in-code|payment-(script|command)|delete-(http|gh-api)|deploy-(script|ansible|workflow|store))(?=\+|$)/;
+// What reaches other people or deletes through a connector is opened for one day at most (today-approvals.js).
+const ASK_EACH_TIME = /(^|\+)(opaque-[a-z]+|git-config-override|critical-pattern|payment-tool|security-device|bulk-change|send-outside|event-invite|share-publish|tool-delete|patch-unreadable|delete-in-code|payment-(script|command)|delete-(http|gh-api)|deploy-(script|ansible|workflow|store))(?=\+|$)/;
 
 /**
  * What one "always approve" covers: a kind of action, and for a tool permission the tool. An irreversible one is also

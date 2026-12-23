@@ -18,7 +18,7 @@ OpenChamber drives coding CLIs as child processes. Each CLI is an engine adapter
 | `wire-messages.js` | Stored messages to the OpenCode 2.x messages the history routes serve, and paging. See *History*. |
 | `data-dir.js` | The engine folder that holds `sessions.json`, `attachments/` and `engine-models.json`. The default instance uses `~/.openchamber/data`, and so does an `OPENCHAMBER_DATA_DIR` that names the default root `~/.config/openchamber`. Any other `OPENCHAMBER_DATA_DIR` gets its own `engine/` folder under it, so a second instance never writes the default instance's sessions. Nothing is copied into a new `engine/` folder: the sessions in `~/.openchamber/data` stay with the default instance, which still reads them. |
 | `store.js` | Sessions and messages in `sessions.json` in the engine folder (`data-dir.js`). Every server using that folder shares the file: each one re-reads it before a read or write when it changed on disk, and an unreadable file is moved aside as `sessions.json.unreadable-<time>`, never saved over. |
-| `control-bridge.js` | Pending permission prompts until the user answers or the 2 minute timeout (10 minutes for a guarded call) denies them, and pending questions until the user answers or dismisses them, or their session ends. |
+| `control-bridge.js` | Pending permission prompts until the user answers or the 2 minute timeout (12 hours for a guarded call) denies them, and pending questions until the user answers or dismisses them, or their session ends. |
 | `question-form.js` | An engine's `question.requested` as the OpenCode 2.x form the UI renders, and the form reply as the answers per question. See *Questions*. |
 | `stream-hub.js` | SSE subscribers per session and the `global` stream. Gives every event an `id`, which the UI requires of a wire event. |
 | `tool-server.js` | What every adapter needs to hand its CLI OpenChamber's tool server: the child environment that keeps the server's host away from a proxy. See *Tool server*. |
@@ -322,7 +322,7 @@ A session with a `parentID` is a sub-session. Its mode is its own: the user chan
 
 - The flag is set at creation or by `PATCH`, and nothing takes it off: the session can reach that route itself. A child session and a fork inherit it.
 - Claude Code gets a `PreToolUse` hook through the `initialize` control request. It answers `ask`, which reaches the host as an ordinary `can_use_tool`. When the CLI refuses the hook, or does not answer in 30 seconds, the process is stopped and the turn fails, so no guarded session runs without it.
-- The request carries `metadata.guard`. "Allow the rest of the chat" neither answers it nor covers the next one. It waits 10 minutes; then the call is denied and the agent is told that nobody answered. `dontAsk` denies at once.
+- The request carries `metadata.guard`. "Allow the rest of the chat" neither answers it nor covers the next one. It waits 12 hours; then the call is denied and the agent is told that nobody answered. `dontAsk` denies at once.
 - Limits: Codex, Antigravity and OpenCode ignore the flag. A guarded session can still give work to an existing session that is not guarded, or schedule a task. A delete or an HTTP request in the shell follows the permission mode.
 
 ### Why a hook and not the CLI's auto mode

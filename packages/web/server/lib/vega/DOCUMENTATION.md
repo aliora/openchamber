@@ -36,6 +36,10 @@ shows the conversation, the jobs and anything waiting for an answer.
   from.
 - `speech-out.js` picks the voice of a line and caches the acknowledgements.
   `gemini-tts.js` makes the speech, whole or as a stream of chunks.
+- `phone-actions.js` lists everything the brain can do on the owner's phone
+  with its approval rule, and is the only place a new ability is declared on the
+  server. `phone-bridge.js` carries the calls of the `phone` tool to the phone:
+  ids, time limits, choice of phone, cards, undo and the queue.
 - `narrator.js` and `narrator-phrases.js` turn agent events into short Turkish
   lines on fixed thresholds. No model is involved.
 - `manager.js`, `manager-prompt.js` and `memory.js` own the manager session,
@@ -91,8 +95,9 @@ Text frames are JSON, binary frames are audio: client to server PCM16 LE
 
 Client to server: `hello {clientId, platform, capabilities?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
 `text {text, files?: [id]}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
-`approve {jobId, itemId, decision, scope?: 'conversation' | 'always', conversationId?, method?}`,
-`answer {jobId, itemId, answer}`, `nap {on}`, `grant {conversationId, method}`, `revoke`.
+`approve {jobId, itemId, decision, scope?: 'conversation' | 'today' | 'always', conversationId?, method?}`,
+`answer {jobId, itemId, answer}`, `nap {on}`, `grant {conversationId, method}`, `revoke`,
+`phone.result`, `phone.undo {id}`.
 
 Server to client: `state {state, voiceAvailable, voiceEngine, files, nap: {since, until?} | null, reason?,
 grantAvailable, autoApprove, conversationId?, autoApproveBy?,
@@ -110,7 +115,10 @@ older than the field keeps showing the status word. A pending permission carries
 (not voice-approvable) and `irreversible` (delete, push to master/main,
 deploy, payment: never approved for the conversation), and `approvalType
 {kind, tool?, rule?, irreversible}`, what `scope: 'always'` on it would cover;
-a client offers "Always approve" only when it is there. `conversationId` goes
+a client offers "Always approve" only when it is there. A card of the brain's
+own call (`jobId: 'vega'`) carries `fields [{label, value}]`, the account, the
+people and the content in reading order, with the same in `detail` for older
+clients, and `today {recipients}` when "do not ask again today" can be given. `conversationId` goes
 only to the client that holds the voice. `voiceEngine` is `gemini` or
 `fallback`; a client older than the field ignores it. A Vega or narrator
 transcript carries `source` (`gemini`, `manager`, `narrator`, `system`) and
@@ -167,6 +175,9 @@ text was noise. Vega's lines then also carry
 fast answer and `ack` for the short line that covers a wait. A `vega` line can
 be withdrawn as a `user` line can, when the sentence it answers went on before
 the line was heard. Without the capability nothing in the protocol changes.
+A client that can check the owner's face sends `capabilities: ['confirm']`. A
+spoken yes to a card of the brain then brings `approve.request {itemId}`: the
+client runs the check and sends `approve` itself, or nothing.
 A client that draws work sends `capabilities: ['work']`. After `hello` it gets
 `work {cards}` and `sessions {hosts}`, then `work.card {card}` at every change of
 a card and `sessions {hosts}` when a list changed. A card is `{id, title, status,
@@ -177,6 +188,25 @@ carries only its `id` and is removed. `dropped` counts early steps left out. A
 host is `{id, label, online, sessions}` and a session `{id, title, status,
 parentID?, step?, updatedAt}`; an unreachable host is listed with
 `online: false`. A client without the capability gets none of these messages.
+A client that acts on its phone sends `capabilities: ['phone']` and its name in
+`hello.device`. After `hello` it gets `phone.cards {cards}`, then `phone.card
+{card}` at every change and `phone.call {call: {id, action, parameters,
+issuedAt, describe?, approved?}}` for work. It answers `phone.result {id, ok,
+done?, time?, data?, card?: {title, detail, fields, undo}, error?: {code,
+message}}`. `describe` asks for the words of the approval card and changes
+nothing; when the id already ran, the client answers with that result and
+`done: true`. `phone.cancel {id}` says nobody waits any more. The error codes
+`permission`, `unsupported`, `background`, `unknown`, `invalid` and `ask` have a
+meaning here (`phone-bridge.js`), any other is passed on in its own words;
+`ask` means the phone found a reason to ask the owner first, such as invited
+people. A card is `{id, action, at, title, detail?, state, undo}` with state
+`done`, `undone`, `queued`, `failed` or `permission`. An `undo` call has the
+card's id in `parameters.id`. A client without the capability gets none of these.
+
+Claude Code drops a tool call after 60 seconds (measured on 2026-12-23), so the
+bridge answers the brain within 45. A change or an open card goes on without it
+and leaves a card; a read fails.
+
 `at` is the server's clock in milliseconds: when a line was first sent, or
 written for a history line. Clients place job cards between lines by it, so
 lines and jobs (`startedAt`) are ordered on one clock.
@@ -296,11 +326,42 @@ capability ends the nap, because its call button is the only one it has.
   `permission.asked` with `metadata.guard`. `owner-asks.js` holds it and
   `guard-card.js` words it; the client gets an ordinary `pending` item with
   `jobId: 'vega'`, `critical` and `irreversible`, which every client since the
-  first iPhone build can show and answer. A spoken yes and the conversation grant
-  never answer it. Sleep and the end of the conversation deny it. "Always
-  approve" covers the same tool under the same rule; payments, locks, bulk
-  changes and tools whose effect the name hides ask every time. Any other
-  permission request of the brain is refused, as before.
+  first iPhone build can show and answer. A phone action that Vega can take back
+  also carries `undoable`, so the card does not call it final. The conversation grant and "always
+  approve" never answer it. A spoken no refuses it. A spoken yes asks a client
+  with the `confirm` capability for the owner check, and sends any other client
+  to the screen. The card outlives a locked phone, a lost line and another
+  device taking over, and Vega does not fall asleep meanwhile. Ending the talk,
+  half a day without an answer and a server restart refuse it. A phone that comes back may
+  answer it unless another device is talking. Any other permission request of
+  the brain is refused, as before.
+- The phone: the engine tool `phone` is listed only for the brain's session
+  (`agent-tool/runtime.js`). A read runs at once. A change runs without a
+  question only when the brain says the owner asked for it and the turn began
+  with the owner's own words; a turn that a sub-session's report started has no
+  such wish. Deletes, links that start work inside an app, records with invited
+  people and everything from the sixth change of a turn on always ask. The card
+  is the one of a guarded call, so a spoken yes needs the owner check.
+- A phone call keeps one id for its whole life, the agent's own call id. The
+  phone keeps the ids it ran and gives the first answer back, so a call sent
+  again after a lost line runs once. A change whose phone left before it answered
+  goes to the queue for that same phone only.
+- A change with no phone connected waits in `$DATA/vega/phone-queue.json` (0600)
+  for a day, at most 50, and is asked about when a phone connects. Timers,
+  contacts and the clipboard do not wait.
+- Contacts, location and places reach the server only as the answer to one
+  call. The log keeps their cards without `detail`, the audit log only the
+  action's name.
+- Do not ask again today: `approve` with `scope: 'today'` answers the card and
+  saves its scope in `$DATA/vega/today-approvals.json` (0600) until midnight in
+  Turkey. `today-approvals.js` computes the scope from the call, never from the
+  client: the same host, connector tool, rule and account fields, and for a mail,
+  an invitation or a share exactly the same people. There is no scope, so no
+  such button and an `error` for a client that sends it anyway, for payments,
+  locks, bulk changes, deletes other than a move to the trash, and calls that do
+  not name everyone they reach, such as a reply. It is taken under the grant's
+  condition, and the audit log gets `today_granted`. The server cannot check
+  Face ID: `method` is what the authenticated client says.
 - A brain never opens unguarded: when the host does not confirm the flag,
   because its OpenChamber is older, `createBrainSession` fails.
 - Activity rows (G4) are screen-only: one per `session.tool.called` of a
@@ -399,7 +460,7 @@ capability ends the nap, because its call button is the only one it has.
   (`Vega Okuyucu`, replaced after 10 turns), and injects its answer.
 - `$DATA/vega/auto-approvals.jsonl` (0600, rotated at 5 MB, one old file) logs
   `grant`, `revoke`, `expired`, `auto_approved`, `irreversible_blocked`,
-  `always_granted` and `always_revoked`
+  `always_granted`, `always_revoked` and `today_granted`
   with the command or path, secrets masked, never file contents.
 - Sessions Vega opens, the manager's included, are created without a prompt,
   switched to an asking permission mode (Claude `manual`, never `dontAsk`) and
@@ -484,8 +545,9 @@ capability ends the nap, because its call button is the only one it has.
   answers by voice or text). Only its title is remembered and nothing of it is
   spoken; HTML written into a reply becomes a page too. An empty or too large
   page becomes one short line. The pages of one `history` message stay under
-  600 KB, newest first; an older one keeps its title. Sleep closes the brain; a reply read after it is
-  dropped. The older fallback brain below is removed in G23c.
+  600 KB, newest first; an older one keeps its title. Sleep closes the brain; pages,
+  files and words it still brings are written to the conversation, unspoken, until its run and its
+  sub-sessions end (`leftBrains`). The older fallback brain below is removed in G23c.
 - The fast session answers only clients with the `utterance` capability while a
   brain is set. It has no tools and answers from the `DURUM` block sent with
   every sentence: machines, Vega's jobs, open sessions, what waits on the
@@ -496,6 +558,8 @@ capability ends the nap, because its call button is the only one it has.
   connects, and a sentence waits for that start. A slow turn is not stopped: it
   finishes unheard, and a sentence said more than 3 s before that goes to the
   brain. Only a turn that has not ended after a minute more is stopped.
+- The fast model rewrites the request it hands over, so the brain also gets the
+  user's sentence on its own line. That sentence decides when the two differ.
 - Of a brain reply only the text after its last tool is spoken and shown. The
   sentences before a tool say what it is about to do, and the card shows that.
 - A line whose cloud voice fails goes to the local voice, and back to the cloud

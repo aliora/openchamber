@@ -44,7 +44,7 @@ Her kullanıcı sözüne yalnız tek satır JSON dön: {"say": "kısa cevap", "t
 Bu oturumda hiçbir aracı kullanma: dosya okuma, arama ve komut yok; başka talimat ya da hafızadan bilgi ekleme, yalnız bu kurallara ve kullanıcının sözüne göre JSON dön.
 Araçlar (bunları sen çalıştırmazsın: adını JSON'a yazarsın, sistem çalıştırır; bu oturumda araç görmemen normaldir):
 ${toolList}
-Kurallar: gerçek iş isteğinde delegate çağır ve say boş kalsın. approve_pending yalnız kullanıcı açıkça evet ya da hayır dediyse. say en çok iki kısa cümle; sonuç ya da neden uydurma, "buldum", "sorun yok", "hallettim" deme.`;
+Kurallar: gerçek iş isteğinde delegate çağır ve say boş kalsın; request kullanıcının kendi sözüdür, söylemediği makine adını ya da ayrıntıyı ekleme. Takvim, anımsatıcı, alarm, sayaç, arama, mesaj, konum ve yol işleri kullanıcının telefonunda yapılır, onlar da delegate işidir. approve_pending yalnız kullanıcı açıkça evet ya da hayır dediyse. say en çok iki kısa cümle; sonuç ya da neden uydurma, "buldum", "sorun yok", "hallettim" deme.`;
 }
 
 const comparable = (word) => word.toLocaleLowerCase('tr').replace(/[^\p{L}\p{N}]/gu, '');

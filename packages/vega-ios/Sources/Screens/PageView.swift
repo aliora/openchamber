@@ -38,8 +38,21 @@ enum PageTemplate {
     }
 }
 
-/// Heights already measured, so a row LazyVStack recreates does not push the conversation around again.
-@MainActor private var pageHeights: [String: CGFloat] = [:]
+/// Heights already measured, kept between launches, so an old page does not push the conversation around when it is drawn again.
+@MainActor private enum PageHeights {
+    private static let key = "pageHeights"
+    private static let limit = 300
+    private static var known = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
+
+    static subscript(id: String) -> CGFloat? { known[id].map { CGFloat($0) } }
+
+    static func keep(_ height: CGFloat, for id: String) {
+        guard known[id] != Double(height) else { return }
+        if known.count >= limit { known = [:] }
+        known[id] = Double(height)
+        UserDefaults.standard.set(known, forKey: key)
+    }
+}
 
 /// A page Vega drew, as wide as the conversation and as tall as its content. A taller one is cut and opens full screen.
 struct PageRow: View {
@@ -54,6 +67,7 @@ struct PageRow: View {
     @State private var waited = false
     @State private var failed = false
     @State private var expanded = false
+    @State private var isNear = false
     @Environment(\.colorScheme) private var colorScheme
     private static let maxHeight: CGFloat = 440
     private static let minHeight: CGFloat = 48
@@ -69,7 +83,7 @@ struct PageRow: View {
         self.images = images
         self.conversation = conversation
         _pictures = State(initialValue: images.isEmpty ? [:] : nil)
-        _height = State(initialValue: pageHeights[id] ?? 0)
+        _height = State(initialValue: PageHeights[id] ?? 0)
     }
 
     var body: some View {
@@ -78,18 +92,24 @@ struct PageRow: View {
                 problem(String(localized: "Sayfa gösterilemedi."))
             } else if waited && height < Self.emptyBelow {
                 problem(String(localized: "Bu sayfa boş çıktı."))
-            } else if pictures == nil {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .frame(height: min(max(height, Self.minHeight * 3), Self.maxHeight))
-                    .accessibilityLabel("\(title) yükleniyor")
             } else {
-                page
+                VStack(alignment: .trailing, spacing: 0) {
+                    if isNear, pictures != nil {
+                        page
+                    } else {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .frame(height: height > 0 ? min(max(height, Self.minHeight), Self.maxHeight) : Self.minHeight * 3)
+                            .accessibilityLabel("\(title) yükleniyor")
+                    }
+                    if !isCut && height >= Self.emptyBelow { smallExpandButton }
+                }
             }
         }
-        .task(id: conversation.isOnline) { await loadPictures() }
-        .task(id: pictures == nil) {
-            guard pictures != nil else { return }
+        .nearScreen { isNear = $0 }
+        .task(id: [isNear, conversation.isOnline]) { if isNear { await loadPictures() } }
+        .task(id: isNear && pictures != nil) {
+            guard isNear, pictures != nil else { return }
             try? await Task.sleep(for: Self.emptyAfter)
             if !Task.isCancelled { waited = true }
         }
@@ -127,6 +147,7 @@ struct PageRow: View {
                 }
             }
             .overlay { if isCut { expandButton } }
+            .overlay { if height == 0 { ProgressView().accessibilityLabel("\(title) yükleniyor") } }
     }
 
     private var expandButton: some View {
@@ -147,6 +168,20 @@ struct PageRow: View {
         .accessibilityLabel(Text("Tam ekran: \(title)"))
     }
 
+    /// A page that fits has nothing to cut, yet it is enlarged and shared from the same full screen.
+    private var smallExpandButton: some View {
+        Button { expanded = true } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 44, height: 44, alignment: .trailing)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, -12)
+        .accessibilityLabel(Text("Tam ekran: \(title)"))
+    }
+
     private func problem(_ text: String) -> some View {
         Text(text)
             .font(.footnote)
@@ -155,7 +190,7 @@ struct PageRow: View {
     }
 
     private func measured(_ value: CGFloat) {
-        pageHeights[id] = value
+        PageHeights.keep(value, for: id)
         height = value
     }
 }
@@ -165,6 +200,7 @@ private struct PageScreen: View {
     let document: String
     let dark: Bool
     @State private var failed = false
+    @State private var isDrawn = false
     @State private var isDrawing = false
     @State private var drawn: SharedFile?
     @Environment(\.dismiss) private var dismiss
@@ -175,8 +211,9 @@ private struct PageScreen: View {
                 if failed {
                     Text("Sayfa gösterilemedi.").foregroundStyle(.secondary)
                 } else {
-                    PageWebView(document: document, scrolls: true, onHeight: { _ in }, onFail: { failed = true })
+                    PageWebView(document: document, scrolls: true, onHeight: { _ in isDrawn = true }, onFail: { failed = true })
                         .ignoresSafeArea(edges: .bottom)
+                        .overlay { if !isDrawn { ProgressView().accessibilityLabel("\(title) yükleniyor") } }
                 }
             }
             .padding(.horizontal, 16)
