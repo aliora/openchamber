@@ -40,16 +40,17 @@ export const toggleActivityZone = (
 /** Show more (five more under a host, the whole rest elsewhere) or Show fewer under a zone, a host or a group. */
 export const applyShowControl = (
   row: Extract<SessionSidebarRow, { kind: 'show-control' }>,
+  control: 'more' | 'fewer',
   { model, actions }: Pick<SessionProjectListProps, 'model' | 'actions'>,
 ): void => {
   if (row.containerKey.startsWith('activity:')) {
     model.state.setVisibleActivityCountByKey((current) => {
-      if (row.control === 'more') return revealAllSessions(current, row.containerKey);
+      if (control === 'more') return revealAllSessions(current, row.containerKey);
       const next = new Map(current);
       next.delete(row.containerKey);
       return next;
     });
-  } else if (row.control === 'more') actions.group.showMoreGroupSessions(row.containerKey);
+  } else if (control === 'more') actions.group.showMoreGroupSessions(row.containerKey);
   else actions.group.resetGroupSessionLimit(row.containerKey);
 };
 

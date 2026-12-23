@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
 import type { SessionGroup, SessionNode } from './types';
 import type { ProjectSection } from './projects/sessionProjectRender';
-import { buildSessionSidebarRowModel, countSessionSearchMatches, resolveSessionSidebarStickyHeader, runExpansionKey, SIDEBAR_ACTIVITY_KEYS, type SessionSidebarActivityItem, type SessionSidebarHosts, type SessionSidebarRowModelArgs, type SessionSidebarWorkEntry } from './sessionSidebarRowModel';
+import { buildSessionSidebarRowModel, countSessionSearchMatches, resolveSessionSidebarStickyHeader, runExpansionKey, SIDEBAR_ACTIVITY_KEYS, type SessionSidebarActivityItem, type SessionSidebarHosts, type SessionSidebarRow, type SessionSidebarRowModelArgs, type SessionSidebarWorkEntry } from './sessionSidebarRowModel';
 import { countSessionTreeQueryMatches } from './recent/activitySections';
 import { revealAllSessions } from './sessionSidebarReveal';
 import { buildMultiRunIndex } from '@/lib/multirun/runs';
@@ -12,6 +12,11 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { HostConnection, HostDescriptor, HostSessionSummary } from '@/lib/hosts/types';
 import { projectMonitoredHost } from './hosts/remoteHostProjection';
 import { revealMoreHostSessions, type HostSessionEntry } from './hosts/hostSessionList';
+
+const showControlNames = (row: Extract<SessionSidebarRow, { kind: 'show-control' }>): string[] => [
+  ...(row.hiddenCount > 0 ? [`more:${row.containerKey}`] : []),
+  ...(row.canShowFewer ? [`fewer:${row.containerKey}`] : []),
+];
 
 const timelineItem = (id: string, overrides: Partial<SessionSidebarActivityItem> = {}): SessionSidebarActivityItem => ({
   node: { session: session(id), children: [], worktree: null },
@@ -339,7 +344,7 @@ describe('buildSessionSidebarRowModel', () => {
     const model = buildSessionSidebarRowModel(args([project([group(sessions)])]));
 
     expect(model.rows.filter((row) => row.kind === 'session')).toHaveLength(3);
-    expect(model.rows.some((row) => row.kind === 'show-control' && row.control === 'more')).toBe(true);
+    expect(model.rows.some((row) => row.kind === 'show-control' && row.hiddenCount === 24_997 && !row.canShowFewer)).toBe(true);
   });
 
   test('Chats keep the tree slot', () => {
@@ -468,12 +473,12 @@ describe('buildSessionSidebarRowModel', () => {
       expect(shown).toContain('pinned-2');
       expect(shown.filter((id) => id.startsWith('chat-'))).toHaveLength(3);
       const control = model.rows.find((row) => row.kind === 'show-control');
-      expect(control).toMatchObject({ control: 'more', containerKey: 'activity:chats' });
+      expect(control).toMatchObject({ hiddenCount: 3, canShowFewer: false, containerKey: 'activity:chats' });
 
       input.visibleCountByContainer = revealAllSessions(input.visibleCountByContainer, 'activity:chats');
       const revealed = buildSessionSidebarRowModel(input).rows;
       expect(revealed.filter((row) => row.kind === 'session')).toHaveLength(8);
-      expect(revealed.find((row) => row.kind === 'show-control')).toMatchObject({ control: 'fewer' });
+      expect(revealed.find((row) => row.kind === 'show-control')).toMatchObject({ hiddenCount: 0, canShowFewer: true });
     });
   }
 
@@ -867,7 +872,7 @@ describe('Needs you zone and status filter', () => {
     if (row.kind === 'activity-header') return [`header:${row.activityKey}`];
     if (row.kind === 'project-header') return [`project:${row.section.project.id}`];
     if (row.kind === 'session') return [`${row.renderContext}:${row.node.session.id}`];
-    if (row.kind === 'show-control') return [`${row.control}:${row.containerKey}`];
+    if (row.kind === 'show-control') return showControlNames(row);
     if (row.kind === 'empty') return [`empty:${row.emptyKind}`];
     return [];
   });
@@ -1101,7 +1106,7 @@ describe('host lists', () => {
       case 'project-header': return [`project:${row.section.project.id}`];
       case 'session': return [`${row.renderContext}:${'  '.repeat(row.depth)}${row.node.session.id}`];
       case 'remote-session': return [`${row.renderContext}:${'  '.repeat(row.depth)}${row.item.session.id}${row.dimmed ? ':dimmed' : ''}`];
-      case 'show-control': return [`${row.control}:${row.containerKey}`];
+      case 'show-control': return showControlNames(row);
       case 'empty': return [`empty:${row.emptyKind}`];
       default: return [];
     }
@@ -1245,12 +1250,15 @@ describe('host lists', () => {
       'host:host:mac', 'project:pinned', 'project:recent', 'project:asks', 'more:host-list:host:mac',
     ]);
     const more = buildSessionSidebarRowModel(input).rows.find((row) => row.kind === 'show-control');
-    expect(more).toMatchObject({ control: 'more', containerKey: 'host-list:host:mac' });
+    expect(more).toMatchObject({ canShowFewer: false, containerKey: 'host-list:host:mac' });
 
     input.visibleCountByContainer = revealMoreHostSessions(input.visibleCountByContainer, 'host-list:host:mac');
     const next = hostRows(buildSessionSidebarRowModel(input));
     expect(next.filter((row) => row.startsWith('project:'))).toHaveLength(8);
     expect(next.slice(-2)).toEqual(['more:host-list:host:mac', 'fewer:host-list:host:mac']);
+    const both = buildSessionSidebarRowModel(input).rows.filter((row) => row.kind === 'show-control');
+    expect(both).toHaveLength(1);
+    expect(both[0]?.key).toBe(more?.key ?? '');
 
     input.visibleCountByContainer = revealAllSessions(input.visibleCountByContainer, 'host-list:host:mac');
     const page = hostRows(buildSessionSidebarRowModel(input));
@@ -1459,7 +1467,7 @@ describe('Scheduled tasks section', () => {
     if (row.kind === 'activity-header') return [`header:${row.activityKey}${row.collapsed ? ':collapsed' : ''}`];
     if (row.kind === 'project-header') return [`project:${row.section.project.id}`];
     if (row.kind === 'session') return [`${row.renderContext}:${row.node.session.id}`];
-    if (row.kind === 'show-control') return [`${row.control}:${row.containerKey}`];
+    if (row.kind === 'show-control') return showControlNames(row);
     return [];
   });
 

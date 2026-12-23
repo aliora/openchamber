@@ -1167,6 +1167,16 @@ matching and ordering. Search does not fetch sessions or broaden list membership
   on scroll: the global session list is already complete, so Show more only
   reveals rows the store holds. Reveal controls change the logical list, not
   the viewport's bounded mounted window.
+- One `show-control` row closes a list. It carries `hiddenCount` and
+  `canShowFewer`, and is left out when neither applies. While rows are hidden it
+  reads chevron down, "Show more sessions" and their number, with Show fewer as
+  an icon button at its end once the list is open past its first page; with
+  nothing hidden the whole row is Show fewer. The number is what is hidden, not
+  what one click reveals (host lists reveal 5 at a time). The row keeps one key
+  through all three states, so keyboard focus stays on it. Its chevron takes the
+  tree's chevron slot, so the label lines up with the titles above.
+  `projects/SessionShowControl.tsx` draws it on the desktop, `MobileShowControl`
+  in `apps/mobileSidebar/mobileRowParts.tsx` on the phone.
 - Archiving or deleting a session takes its whole active subtree with it on every surface, because the server does not cascade `time.archived`. In work and managed Chats build their rows with `buildActiveSessionNode` from `list/sessionCollection.ts`, so the descendants a row collects match the project tree at any depth; the phone's swipe actions resolve the same lineage with `getDescendantIds` over every active session when they run (`apps/mobileSidebar/mobileSessionActions.ts`). `sessions/sessionSubtreeActions.ts` owns the single-versus-batch store calls and the outcome toasts for all of them, and `collectSessionSubtreeIds` extends the surface's own descendant list at action time with the global session lineage (`stores/sessionLineage.ts`), so an active subagent below an archived intermediate is still archived (archive skips the archived intermediate; delete includes it). A projection that flattens a tree to one level silently leaves grandchildren active. The project menu's "Archive all" archives the subagents of each selected session in the same batch; its dialog and success toast count top-level sessions, the rows the user sees.
 - Subsessions belong to the agent run that spawned them, not to the user. They appear only nested under an active parent: the archive (sidebar bucket, auto folders and the Archive page) lists top-level sessions only, an archived subsession or one under an archived parent is hidden rather than promoted to a row of its own, and there is no restore for a subsession; it comes back when its parent is restored. A subsession whose parent is not loaded yet stays visible as a root.
 - Folder membership may contain both a parent session and its descendants. Rendering treats only the highest assigned ancestors as folder roots because their normal session trees already include assigned descendants; persisted membership remains unchanged for cleanup and move semantics.

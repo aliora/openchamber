@@ -171,7 +171,8 @@ export type SessionSidebarRow =
   // gutterless timeline-style rows, otherwise with the tree level `depth`.
   | (RowBase & { kind: 'empty'; emptyKind: 'sidebar' | 'search' | 'archived' | 'attention-filter' | 'running-filter'; depth?: number })
   | (RowBase & { kind: 'status'; status: SessionSidebarGroupStatus; group: SessionGroup; groupKey: string; depth?: number; flat?: boolean })
-  | (RowBase & { kind: 'show-control'; control: 'more' | 'fewer'; containerKey: string; depth?: number; flat?: boolean })
+  // Closes a list that hides rows (`hiddenCount`) or shows more than it opens with.
+  | (RowBase & { kind: 'show-control'; hiddenCount: number; canShowFewer: boolean; containerKey: string; depth?: number; flat?: boolean })
   // A host header; `runtimeKey` keys its collapse.
   | (RowBase & { kind: 'host-header'; runtimeKey: string; header: SessionSidebarHostHeader; collapsed: boolean; forceExpanded: boolean; newSession: SessionSidebarHostNewSession | null })
   // Under a watched host's header when its list is not current or not there:
@@ -615,6 +616,9 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   const push = (row: SessionSidebarRow): void => {
     rows.push(Object.freeze(row));
   };
+  const pushShowControl = (control: Omit<Extract<SessionSidebarRow, { kind: 'show-control' }>, 'kind' | 'estimateSize'>): void => {
+    if (control.hiddenCount > 0 || control.canShowFewer) push({ kind: 'show-control', estimateSize: STATUS_ESTIMATE, ...control });
+  };
   const finishModel = (): SessionSidebarRowModel => {
     const guides = computeSessionTreeGuides(rows.map(treeLevelOf));
     guides.forEach((treeGuides, index) => {
@@ -999,11 +1003,11 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     flushSessions();
     if (!group.isMain) appendDrafts();
     const remaining = ungroupedEntries.length - visibleEntries.length;
-    if (!search && !group.isArchivedBucket && remaining > 0) {
-      push({ kind: 'show-control', key: `${rowKeyBase}:more`, estimateSize: STATUS_ESTIMATE, control: 'more', containerKey: groupKey, depth: contentDepth, flat: false });
-    }
-    if (!search && !group.isArchivedBucket && limitedNodes.length > initialLimit && requested > initialLimit) {
-      push({ kind: 'show-control', key: `${rowKeyBase}:fewer`, estimateSize: STATUS_ESTIMATE, control: 'fewer', containerKey: groupKey, depth: contentDepth, flat: false });
+    if (!search && !group.isArchivedBucket) {
+      pushShowControl({
+        key: `${rowKeyBase}:show`, containerKey: groupKey, depth: contentDepth, flat: false,
+        hiddenCount: remaining, canShowFewer: limitedNodes.length > initialLimit && requested > initialLimit,
+      });
     }
 
     // An empty group lists nothing: its header has no chevron, and new
@@ -1221,8 +1225,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     if (search) return;
     const total = entries.length;
     const shown = visibleEntries.length;
-    if (total > shown) push({ kind: 'show-control', key: `${containerKey}:more`, estimateSize: STATUS_ESTIMATE, control: 'more', containerKey, flat: true });
-    if (total > initialLimit && requested > initialLimit) push({ kind: 'show-control', key: `${containerKey}:fewer`, estimateSize: STATUS_ESTIMATE, control: 'fewer', containerKey, flat: true });
+    pushShowControl({ key: `${containerKey}:show`, containerKey, flat: true, hiddenCount: total - shown, canShowFewer: total > initialLimit && requested > initialLimit });
   };
 
   const appendHostHeader = (header: SessionSidebarHostHeader, runtimeKey: string, newSession: SessionSidebarHostNewSession | null): boolean => {
@@ -1244,12 +1247,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     const page = selectHostSessionPage(sorted, search ? Number.POSITIVE_INFINITY : requested);
     appendVisible(page.visible, containerKey);
     if (search) return;
-    if (page.hiddenCount > 0) {
-      push({ kind: 'show-control', key: `${containerKey}:more`, estimateSize: STATUS_ESTIMATE, control: 'more', containerKey });
-    }
-    if (page.canShowFewer) {
-      push({ kind: 'show-control', key: `${containerKey}:fewer`, estimateSize: STATUS_ESTIMATE, control: 'fewer', containerKey });
-    }
+    pushShowControl({ key: `${containerKey}:show`, containerKey, hiddenCount: page.hiddenCount, canShowFewer: page.canShowFewer });
   };
 
   const pruneRemoteTree = (item: RemoteSessionItem): RemoteSessionItem | null => {
@@ -1416,12 +1414,10 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       return;
     }
     if (collapsed) return;
-    if (entries.length > visible.length) {
-      push({ kind: 'show-control', key: `${containerKey}:more`, estimateSize: STATUS_ESTIMATE, control: 'more', containerKey, flat: true });
-    }
-    if (entries.length > SCHEDULED_INITIAL_LIMIT && requested > SCHEDULED_INITIAL_LIMIT) {
-      push({ kind: 'show-control', key: `${containerKey}:fewer`, estimateSize: STATUS_ESTIMATE, control: 'fewer', containerKey, flat: true });
-    }
+    pushShowControl({
+      key: `${containerKey}:show`, containerKey, flat: true, hiddenCount: entries.length - visible.length,
+      canShowFewer: entries.length > SCHEDULED_INITIAL_LIMIT && requested > SCHEDULED_INITIAL_LIMIT,
+    });
   };
 
   // The status filter replaces the whole list with one zone, shown in full.
