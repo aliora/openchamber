@@ -45,6 +45,9 @@ shows the conversation, the jobs and anything waiting for an answer.
   `activity.js` turns a job's tool call into a screen line and a card step,
   `job-steps.js` holds the step each job is on, `work-cards.js` keeps the work
   the brain was given as cards with their steps and sub-sessions,
+  `nap.js` holds the nap with the lines kept during it and writes the sentence
+  said on waking, `nap-words.js` tells an order to sleep or wake from a sentence
+  that only has the word in it,
   `session-list.js` reads the sessions of every host for a client that lists
   them, `media.js` finds
   picture and clip paths, resolves them inside the allowed directories and takes the
@@ -89,9 +92,9 @@ Text frames are JSON, binary frames are audio: client to server PCM16 LE
 Client to server: `hello {clientId, platform, capabilities?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
 `text {text, files?: [id]}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
 `approve {jobId, itemId, decision, scope?: 'conversation' | 'always', conversationId?, method?}`,
-`answer {jobId, itemId, answer}`, `grant {conversationId, method}`, `revoke`.
+`answer {jobId, itemId, answer}`, `nap {on}`, `grant {conversationId, method}`, `revoke`.
 
-Server to client: `state {state, voiceAvailable, voiceEngine, files, reason?,
+Server to client: `state {state, voiceAvailable, voiceEngine, files, nap: {since, until?} | null, reason?,
 grantAvailable, autoApprove, conversationId?, autoApproveBy?,
 autoApproveExpiresInMs?}`, `transcript {role, text, final, id, at, source?, flags?, screen?, page?: {html, images?: [item]}, media?: [item]}`,
 `history {lines}` (each line `{id, role, text, final, source?, flags, spoken, at?, screen?, page?, media?}`),
@@ -177,6 +180,15 @@ parentID?, step?, updatedAt}`; an unreachable host is listed with
 `at` is the server's clock in milliseconds: when a line was first sent, or
 written for a history line. Clients place job cards between lines by it, so
 lines and jobs (`startedAt`) are ordered on one clock.
+
+A client that knows the nap sends `capabilities: ['nap']`. While Vega naps,
+`state.nap` has the start and, for a timed nap, the end; it is `null` while Vega
+is awake and absent on a server without the nap. `state.state` keeps its own
+meaning, so a client that ignores `nap` still works. `nap {on}` starts or ends
+it from any client. A line written during it carries `napping: true`, live and
+in the history. Such a client looks for the order to wake itself and sends no
+speech meanwhile. A `wake` without `rejoin` from a client that lacks the
+capability ends the nap, because its call button is the only one it has.
 
 ## Invariants
 
@@ -513,6 +525,23 @@ lines and jobs (`startedAt`) are ordered on one clock.
   read before it.
   The line never wakes Vega or keeps it awake. What happens while it sleeps
   is said after the next wake, with the sessions waiting at that moment.
+- During a nap no text or speech of the user reaches a model. Speech is dropped
+  without a log entry, and a written line is shown with `napping` and left out
+  of every context given to a model, also after waking. The order to sleep or
+  wake is found by rules and has to be the whole sentence.
+- A nap does not stop the brain, its sub-sessions or a queued handoff. Their
+  lines, files and pages are kept and shown on waking, without a voice. A
+  permission or question shows its card and is not read aloud; a spoken yes
+  after waking does not answer it. The summary of a finished job is a model's
+  and is skipped.
+- On waking `wakeSummary` says at most two sentences from the work cards and
+  the session watch: what waits, what failed or was cut off, then what is done.
+  No model writes it.
+- A nap lives in `nap.json` (mode 0600) and outlasts a closed app, a lost
+  connection and a restart of the server. `sleep` or a lost connection during
+  one closes the voice and leaves the brain running. A restart loses files and
+  pages waiting to be shown; the lines stay. Clock times are read in the
+  server's time zone.
 - The fallback runs `say` with an argument list and the text on stdin, never
   through a shell. Speech never leaves the machine; only the transcribed
   turn goes to the brain session, and the last 10 lines go with it when the
@@ -771,3 +800,10 @@ runs tools in its own session, and the only sign of that was the narrator's
 spoken line. Turning those turns into jobs would put them into the job store,
 its reports and its reminders, and older clients would show them too. Cards
 stay beside the jobs and take a job in as an indented step.
+
+### Why the nap is a state of its own and not `asleep`
+
+`asleep` closes the call: the voice, the brain's connection and with it the
+reply to a turn still running. Apps already read it as the end of the call and
+stop the microphone. The nap needs both to go on, so it is sent beside
+`state`, and an app that does not know it sees an ordinary quiet call.

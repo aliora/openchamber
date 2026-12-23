@@ -232,6 +232,7 @@ export function createVegaRuntime({
       geminiUrl: env.VEGA_GEMINI_URL || undefined,
       injectMode: env.VEGA_INJECT_MODE === 'realtimeText' ? 'realtime' : 'clientContent',
       honestyLogPath: path.join(vegaDir, 'honesty.log'),
+      napPath: path.join(vegaDir, 'nap.json'),
       auditLogPath,
       alwaysApprovals,
       // Without UI auth on a LAN-exposed server anyone on the network could open the grant.

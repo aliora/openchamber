@@ -14,6 +14,8 @@ import { GROUNDED_TOOLS, correctionText, systemQuestionLevel } from './grounding
 import { buildHistoryContext } from './history-context.js';
 import { LOCAL_HOST_ID } from './hosts.js';
 import { createJobSteps } from './job-steps.js';
+import { createNap, napLine, wakeSummary } from './nap.js';
+import { isWakeOrder, sleepOrder } from './nap-words.js';
 import { mediaKindOf, mediaPathsIn, mediaUrl, resolveMediaFile, takeFiles } from './media.js';
 import { createMediaStore } from './media-store.js';
 import { createNarrator as createDefaultNarrator } from './narrator.js';
@@ -23,7 +25,7 @@ import { isRenderTool, maskPage, pageFromCall, pageProblem, takePage, withPages,
 import { compareReading } from './read-drift.js';
 import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
 import { createSessionList } from './session-list.js';
-import { createSessionWatch } from './session-watch.js';
+import { createSessionWatch, formatWatchNews } from './session-watch.js';
 import { buildSnapshot, namesToKnow } from './snapshot.js';
 import { ACK_LINES, sanitizeSpeech, splitReply } from './spoken-reply.js';
 import { EXPLAIN_SYSTEM, VEGA_TOOLS, buildSystemInstruction, explainPrompt } from './tools.js';
@@ -72,6 +74,8 @@ const ELSEWHERE = 'başka cihazda';
 // Lines that only say the job is still going; the user is woken for an outcome, a question or a permission.
 const BACKGROUND_LINE_KINDS = new Set(['progress', 'milestone', 'long']);
 const FILLER_AFTER_MS = 4000;
+/** How long waking waits for the session lists of the hosts; news that comes later is said by itself. */
+const WAKE_NEWS_TIMEOUT_MS = 2500;
 /** A client that vanished in the middle of a sentence must not keep the answer back for good. */
 const HOLD_LIMIT_MS = 8000;
 const MAX_REMEMBERED_UTTERANCES = 100;
@@ -133,6 +137,7 @@ export function createBroker({
   geminiUrl,
   injectMode = 'clientContent',
   honestyLogPath,
+  napPath,
   auditLogPath,
   isConversationGrantAllowed = () => true,
   alwaysApprovals = NO_ALWAYS_APPROVALS,
@@ -232,6 +237,9 @@ export function createBroker({
   const handledPermissions = new Set();
   const mediaByTool = new Map();
   const shownMedia = new Set();
+  const nap = createNap({ file: napPath, now, timers, logger, onTimeUp: () => void endNap() });
+  /** Files and pages that came during the nap, shown when it ends. */
+  const heldShows = [];
   const audit = createApprovalAudit({ logPath: auditLogPath, now, logger });
 
   const nextId = (prefix) => {
@@ -258,6 +266,7 @@ export function createBroker({
       type: 'state',
       state,
       files: Boolean(media),
+      nap: nap.current(),
       voiceAvailable,
       voiceEngine: engine,
       grantAvailable: isConversationGrantAllowed(),
@@ -321,9 +330,10 @@ export function createBroker({
       return [];
     }
   };
+  const earlierWork = savedWork();
   const workCards = createWorkCards({
     now,
-    saved: savedWork(),
+    saved: earlierWork,
     publish: (card) => broadcastWork({ type: 'work.card', card }),
     save: (card) => conversationLog.write('work', { card }),
   });
@@ -342,7 +352,7 @@ export function createBroker({
   const transcript = (role, text, final, id = nextId(role), labels = {}) => {
     broadcast({ type: 'transcript', role, text, final, id, at: now(), ...labels });
     if (final) {
-      remember(role, text);
+      if (!labels.napping) remember(role, text);
       conversationLog.write('line', { id, role, text, ...labels });
     }
     return id;
@@ -387,6 +397,10 @@ export function createBroker({
   // Lines appear in the order they were asked for, though a file on another machine takes longer to look at.
   let showing = Promise.resolve();
   const inOrder = (work) => {
+    if (nap.current()) {
+      heldShows.push(work);
+      return Promise.resolve();
+    }
     const done = showing.then(work);
     showing = done.catch((error) => logger.warn('[vega] nothing was shown:', error.message));
     return showing;
@@ -436,7 +450,7 @@ export function createBroker({
   let historyEpoch = 0;
   const historyMessage = () => {
     try {
-      const lines = withPages(withScreens(conversationLog.readHistory().lines), conversationLog.readPage).map(({ id, role, text, source, flags, spoken, at, page, screen, media: files }) => ({ id, role, text, final: true, source, flags: flags ?? [], spoken: Boolean(spoken), at: Date.parse(at) || undefined, page, screen, media: files }));
+      const lines = withPages(withScreens(conversationLog.readHistory().lines), conversationLog.readPage).map(({ id, role, text, source, flags, spoken, napping, at, page, screen, media: files }) => ({ id, role, text, final: true, source, flags: flags ?? [], spoken: Boolean(spoken), napping, at: Date.parse(at) || undefined, page, screen, media: files }));
       return { type: 'history', lines };
     } catch (error) {
       logger.warn('[vega] conversation history read failed:', error.message);
@@ -445,7 +459,8 @@ export function createBroker({
   };
   const historyContext = () => {
     try {
-      return buildHistoryContext(conversationLog.readHistory());
+      const { lines, ...rest } = conversationLog.readHistory();
+      return buildHistoryContext({ ...rest, lines: lines.filter((line) => !line.napping) });
     } catch (error) {
       logger.warn('[vega] conversation history read failed:', error.message);
       return '';
@@ -568,7 +583,7 @@ export function createBroker({
     if (state === 'asleep') return;
     sleepTimer = timers.setTimeout(() => {
       // Sleep closes the brain, and the result it still works on would be lost.
-      if (modelSpeaking || injectQueue.length > 0 || micMuted || (brainRequestId && ownerHears())) {
+      if (nap.current() || modelSpeaking || injectQueue.length > 0 || micMuted || (brainRequestId && ownerHears())) {
         armSleep();
         return;
       }
@@ -610,10 +625,26 @@ export function createBroker({
     else voice.sendText(narratorLine(text), injectMode === 'realtime' ? { mode: 'realtime' } : {});
   };
 
+  /** Puts a line on the screen without saying it; during a nap it is kept until the end. */
+  const showLine = (role, text, labels) => {
+    if (nap.current()) nap.hold({ role, text, ...labels });
+    else transcript(role, text, true, undefined, { flags: [], ...labels });
+  };
+
+  /** During a nap answers and results are kept; the narrator's lines are not, as the summary on waking tells the outcome. */
+  const keepForWaking = ({ text, role, source, screen, turn }) => {
+    if (role === 'vega' && source !== 'ack') showLine(role, text, { source, ...(screen ? { screen } : {}) });
+    if (turn) soundBegan(turn, source);
+  };
+
   /** The one way a spoken line reaches the user: Gemini reads it when voice is live, the transcript shows it otherwise. */
   const injectText = (rawText, { role = 'narrator', wakes = true, kind, source = role === 'narrator' ? 'narrator' : 'manager', screen, turn } = {}) => {
     if (!rawText) return;
     const text = maskSecrets(rawText);
+    if (nap.current()) {
+      keepForWaking({ text, role, source, screen, turn });
+      return;
+    }
     conversationLog.write('inject', { text, source });
     if (wakes && voiceAvailable && owner && state === 'asleep') void wake();
     if (voiceLive() || connecting) {
@@ -831,6 +862,7 @@ export function createBroker({
       if (session !== voice) return;
       const { acknowledged, startedAt } = unheardUtterances.shift() ?? { acknowledged: false, startedAt: now() };
       const sentence = text.trim();
+      if (hearsOrder(sentence)) return;
       if (brain && sentence) void answerOrForward(sentence, { acknowledged }, startedAt);
       else if (acknowledged) injectText(NOT_HEARD_LINE, { role: 'vega', source: 'system' });
       flushInjections();
@@ -994,12 +1026,12 @@ export function createBroker({
     attachVoice(session);
     conversationLog.start();
     void refreshProjectNames();
-    if (engine === 'gemini') void reader?.warm({ system: EXPLAIN_SYSTEM }).catch((error) => logger.warn('[vega] reader warm-up failed:', error.message));
+    if (engine === 'gemini' && !nap.current()) void reader?.warm({ system: EXPLAIN_SYSTEM }).catch((error) => logger.warn('[vega] reader warm-up failed:', error.message));
     if (ownerHears()) warmTalker();
     warmAckLines();
     setState(restingState());
-    sessionWatch.wake();
-    if (announcementPending && engine === 'fallback') {
+    if (!nap.current()) sessionWatch.wake();
+    if (announcementPending && !nap.current() && engine === 'fallback') {
       announcementPending = false;
       speakLine({ text: fallbackLine, role: 'narrator', source: 'system' });
     }
@@ -1071,10 +1103,84 @@ export function createBroker({
     }
   }
 
+  /** Vega stays in the call and its work goes on; from here on nothing reaches a model and nothing is said. */
+  const startNap = ({ until } = {}) => {
+    if (nap.current()) return;
+    timers.clearTimeout(sleepToolTimer);
+    stopTalking();
+    const unsaid = injectQueue.splice(0);
+    if (lastRead) lastRead.voiceAnswerOpen = false;
+    if (latestUtterance) latestUtterance.answered = true;
+    injectText(napLine(until), { role: 'vega', source: 'system', kind: 'start', wakes: false });
+    nap.start(until);
+    unsaid.forEach(keepForWaking);
+    startHeldTask();
+    sessionWatch.sleep();
+    bufferedAudio = [];
+    unansweredUserText = '';
+    publishState();
+  };
+
+  /** The call ends during the nap: the microphone and the voice stop, the brain and its work do not. */
+  const leaveCallNapping = () => {
+    endConversation('sleep');
+    timers.clearTimeout(sleepTimer);
+    timers.clearTimeout(reconnectTimer);
+    reconnectAttempt = 0;
+    closeVoice();
+    injectQueue.length = 0;
+    finishTurnTranscripts();
+    conversationLog.end();
+    setState('asleep');
+  };
+
+  const endNap = async () => {
+    const ended = nap.end();
+    if (!ended) return;
+    publishState();
+    const gathering = sessionWatch.wakeForNews();
+    let late;
+    const news = await Promise.race([gathering, new Promise((resolve) => (late = timers.setTimeout(resolve, WAKE_NEWS_TIMEOUT_MS, null)))]);
+    timers.clearTimeout(late);
+    for (const show of heldShows.splice(0)) void inOrder(show);
+    for (const { role, text, ...labels } of ended.held) showLine(role, text, labels);
+    const summary = wakeSummary(ended, { cards: workCards.list(), news: news ?? [], approvalOpen: Boolean(actionCard) });
+    userTurnEndedAt = now();
+    injectText(summary, { role: 'vega', source: 'system', kind: 'start' });
+    if (clients.size === 0) notify('Vega', summary);
+    if (ownerHears()) warmTalker();
+    if (owner) armSleep();
+    else leaveWhenGone();
+    if (!news) void gathering.then((missed) => missed.length > 0 && injectText(formatWatchNews(missed, { away: true }), { wakes: false, kind: 'watch' }));
+  };
+
+  /** True when the sentence was only about the nap, or was said during one and is therefore not for Vega. */
+  const hearsOrder = (sentence) => {
+    if (nap.current()) {
+      if (isWakeOrder(sentence)) void endNap();
+      return true;
+    }
+    const order = sleepOrder(sentence, now());
+    if (order) startNap(order);
+    return Boolean(order);
+  };
+
+  /** With nobody left the call ends after a moment, but not over work that is only now being told. */
+  const leaveWhenGone = () => {
+    timers.clearTimeout(ownerGoneTimer);
+    ownerGoneTimer = timers.setTimeout(() => {
+      if (owner) return;
+      if (nap.current()) leaveCallNapping();
+      else void goToSleep();
+    }, CLIENT_GONE_GRACE_MS);
+  };
+
   /** Forgets the conversation history: the log on disk, the summary, Gemini's resumable session and the lines in memory. */
   const clearHistory = async () => {
     historyEpoch += 1;
-    if (state !== 'asleep') await goToSleep({ remember: false });
+    if (state !== 'asleep' || nap.current()) await goToSleep({ remember: false });
+    nap.forget();
+    heldShows.length = 0;
     conversation.splice(0);
     resumeHandle = undefined;
     workCards.clear();
@@ -1188,6 +1294,7 @@ export function createBroker({
     });
 
   const warmTalker = () => {
+    if (nap.current()) return;
     void talker.warm({ history: historyContext }).catch((error) => logger.warn('[vega] fast model warm-up failed:', error.message));
     void refreshSessionRows();
   };
@@ -1406,7 +1513,7 @@ export function createBroker({
 
   /** The brain retries a refused page by itself; the user hears of it only when no page came in the end. */
   const reportFailedPage = () => {
-    if (failedPage) transcript('vega', pageProblem(failedPage) ?? PAGE_FAILED_LINE, true, undefined, { source: 'system', flags: [] });
+    if (failedPage) showLine('vega', pageProblem(failedPage) ?? PAGE_FAILED_LINE, { source: 'system' });
     failedPage = null;
     pagesByTool.clear();
   };
@@ -1436,7 +1543,7 @@ export function createBroker({
       // A question from the brain said after the permission takes the next yes or no.
       if (spoken.text && lastRead) lastRead.voiceAnswerOpen = false;
       if (spoken.text) injectText(spoken.text, { role: 'vega', source: 'brain', screen: screen || undefined });
-      else if (screen) transcript('vega', '', true, undefined, { source: 'brain', screen });
+      else if (screen) showLine('vega', '', { source: 'brain', screen });
     } catch (error) {
       logger.warn('[vega] brain reply could not be read:', error.message);
     }
@@ -1924,8 +2031,10 @@ export function createBroker({
       resultText ||= error.message;
     }
     if (!resultText) return;
-    void offerMediaIn(job, resultText);
     void showJobFiles(job, resultText);
+    // The summary is a model's, and during a nap the work card tells the outcome.
+    if (nap.current()) return;
+    void offerMediaIn(job, resultText);
     try {
       injectText(await manager.summarize(job, resultText), { role: 'vega' });
     } catch (error) {
@@ -1946,7 +2055,7 @@ export function createBroker({
     requestByJob.delete(job.id);
     if (requestId) narrator.requestFinished(requestId, { aborted, failed });
     else injectText(aborted ? `${job.title} durduruldu.` : `${job.title} bitti.`);
-    if (clients.size === 0) notify('Vega', aborted ? `${job.title} durduruldu` : `${job.title} bitti`);
+    if (clients.size === 0 && !nap.current()) notify('Vega', aborted ? `${job.title} durduruldu` : `${job.title} bitti`);
     if (!aborted && fromBrain) void showBrainChildFiles(job);
     if (!aborted && !fromBrain) await summarizeFinishedJob(job, failed, errorText);
   };
@@ -2154,6 +2263,7 @@ export function createBroker({
           hears: Boolean(talker) && Array.isArray(message.capabilities) && message.capabilities.includes('utterance'),
           work: Array.isArray(message.capabilities) && message.capabilities.includes('work'),
           media: Array.isArray(message.capabilities) && message.capabilities.includes('media'),
+          naps: Array.isArray(message.capabilities) && message.capabilities.includes('nap'),
         });
         send(ws, stateFor(ws));
         send(ws, jobsMessage());
@@ -2173,6 +2283,14 @@ export function createBroker({
         claimOwner(ws);
         micMuted = false;
         void wake();
+        // An app that knows no nap has only its call button to wake Vega with; one that comes back by itself does not.
+        if (message.rejoin !== true && !clients.get(ws)?.naps) void endNap();
+        return;
+      case 'nap':
+        if (message.on === false) {
+          if (!owner) claimOwner(ws);
+          void endNap();
+        } else startNap();
         return;
       case 'mic':
         setMicMuted(ws, message.on === false);
@@ -2182,7 +2300,8 @@ export function createBroker({
           send(ws, { type: 'error', message: 'Konuşmayı yalnız konuşan cihaz kapatabilir.' });
           return;
         }
-        void goToSleep();
+        if (nap.current()) leaveCallNapping();
+        else void goToSleep();
         return;
       case 'grant':
         grantConversation(ws, message);
@@ -2260,6 +2379,13 @@ export function createBroker({
       if (utterances.get(id).joined) withdrawLine(line);
       return;
     }
+    if (nap.current()) {
+      if (!message.final) return;
+      utterances.set(id, { joined: true });
+      withdrawLine(line);
+      hearsOrder(text);
+      return;
+    }
     const { clientId } = clients.get(ws);
     const startedAt = now() - (Number(message.startedAgoMs) || 0);
     const before = latestUtterance;
@@ -2278,6 +2404,14 @@ export function createBroker({
       withdrawLine(line);
       // Noise ended the line that was to announce the work.
       resumeTurn();
+      return;
+    }
+    if (sleepOrder(text, now())) {
+      utterances.set(id, { joined: false });
+      conversationLog.write('user', { text });
+      transcript('user', text, true, line);
+      resumeTurn();
+      hearsOrder(text);
       return;
     }
     stopTalking();
@@ -2319,6 +2453,10 @@ export function createBroker({
       if (text) await handleText(ws, text, from);
       return;
     }
+    if (nap.current()) {
+      writeMediaLine('user', files.map(({ item }) => item), text, { napping: true });
+      return;
+    }
     claimOwner(ws, from);
     const live = await wake();
     const names = files.map(({ item }) => item.name).join(', ');
@@ -2338,7 +2476,16 @@ export function createBroker({
 
   const handleText = async (ws, text, from) => {
     if (!text) return;
+    if (nap.current() && !isWakeOrder(text)) {
+      transcript('user', text, true, undefined, { napping: true });
+      return;
+    }
     claimOwner(ws, from);
+    if (nap.current() || sleepOrder(text, now())) {
+      transcript('user', text, true);
+      hearsOrder(text);
+      return;
+    }
     const live = await wake();
     conversationLog.write('user', { text, typed: true });
     if (brain) {
@@ -2433,6 +2580,7 @@ export function createBroker({
 
   const handleAudio = (ws, chunk) => {
     if (owner && ws !== owner) return;
+    if (nap.current()) return;
     // Audio already on its way when the microphone was muted.
     if (ws === owner && micMuted) return;
     claimOwner(ws);
@@ -2468,6 +2616,7 @@ export function createBroker({
   unsubscribers.push(jobs.onChange(publishJobs));
   workCards.syncJobs(jobs.list());
   engine = pickEngine();
+  nap.resume(earlierWork.filter(({ status }) => status === 'queued' || status === 'running' || status === 'waiting').map(({ id }) => id));
   for (const host of hosts.list()) void refreshHostJobs(host.id);
 
   return {
@@ -2495,9 +2644,7 @@ export function createBroker({
         owner = null;
         cancelActionCard('owner-gone');
         publishState();
-        ownerGoneTimer = timers.setTimeout(() => {
-          if (!owner) void goToSleep();
-        }, CLIENT_GONE_GRACE_MS);
+        leaveWhenGone();
       });
     },
     clearHistory,
@@ -2516,6 +2663,7 @@ export function createBroker({
       jobSteps.dispose();
       sessionList.dispose();
       sessionWatch.sleep();
+      nap.dispose();
       timers.clearTimeout(sleepTimer);
       letGoOfTurn();
       timers.clearTimeout(ownerGoneTimer);
