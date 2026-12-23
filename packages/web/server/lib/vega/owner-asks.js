@@ -31,8 +31,8 @@ export function createOwnerAsks({ publish, now = Date.now, timers = globalThis }
     answer: (id, approved, via = 'screen') => take(id)?.settle({ approved, reason: approved ? 'approved' : 'declined', via }),
     /** The asker no longer waits, so there is nobody to answer. */
     forget: (id) => void take(id),
-    closeAll(reason) {
-      for (const id of [...waiting.keys()]) refuse(id, reason);
+    closeAll(reason, isMeant = () => true) {
+      for (const ask of [...waiting.values()]) if (isMeant(ask)) refuse(ask.item.id, reason);
     },
     dispose() {
       for (const { timer } of waiting.values()) timers.clearTimeout(timer);

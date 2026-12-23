@@ -1034,7 +1034,7 @@ export const createAgentToolRuntime = (dependencies) => {
     // The turn this call belongs to may have outlived the talk it came from.
     if (!phone.isAvailable(sessionId)) return createResult({ ok: false, action, error: { message: 'The conversation with the phone is over', kind: 'runtime' } });
     try {
-      return createResult({ ok: true, action, data: await phone.execute(action, input, { callId, signal }) });
+      return createResult({ ok: true, action, data: await phone.execute(action, input, { sessionId, callId, signal }) });
     } catch (failure) {
       return createResult({ ok: false, action, error: { message: failure.message, kind: failure.statusCode === 400 ? 'usage' : 'runtime' } });
     }

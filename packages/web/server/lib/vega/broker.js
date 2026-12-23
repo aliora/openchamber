@@ -15,6 +15,7 @@ import { GROUNDED_TOOLS, correctionText, systemQuestionLevel } from './grounding
 import { guardCard } from './guard-card.js';
 import { buildHistoryContext } from './history-context.js';
 import { LOCAL_HOST_ID } from './hosts.js';
+import { createChatDesk } from './chat-desk.js';
 import { createJobSteps } from './job-steps.js';
 import { mediaKindOf, mediaPathsIn, mediaUrl, resolveMediaFile, takeFiles } from './media.js';
 import { createMediaStore } from './media-store.js';
@@ -22,6 +23,7 @@ import { createNarrator as createDefaultNarrator } from './narrator.js';
 import { formatAutoApproval, formatAutoApprovalGroup, formatPermission, formatQuestion } from './narrator-phrases.js';
 import { OPENCHAMBER_READ_TOOL_NAMES, OPENCHAMBER_WRITE_TOOL_NAMES, createOpenChamberTools } from './openchamber-tools.js';
 import { isRenderTool, maskPage, pageFromCall, pageProblem, takePage, withPages, withScreens } from './pages.js';
+import { chatCommand, chatToOpen } from './chat-commands.js';
 import { compareReading } from './read-drift.js';
 import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
 import { createSessionList } from './session-list.js';
@@ -31,7 +33,6 @@ import { createPhoneBridge } from './phone-bridge.js';
 import { buildSnapshot, namesToKnow } from './snapshot.js';
 import { ACK_LINES, sanitizeSpeech, splitReply } from './spoken-reply.js';
 import { EXPLAIN_SYSTEM, VEGA_TOOLS, buildSystemInstruction, explainPrompt } from './tools.js';
-import { createWorkCards } from './work-cards.js';
 import { todayScope } from './today-approvals.js';
 import { spokenDecision } from './yes-or-no.js';
 
@@ -145,7 +146,8 @@ export function createBroker({
   isConversationGrantAllowed = () => true,
   alwaysApprovals = NO_ALWAYS_APPROVALS,
   todayApprovals = NO_TODAY_APPROVALS,
-  conversationLog = NO_LOG,
+  chats,
+  conversationLog = chats?.log ?? NO_LOG,
   mediaDir,
   platform = process.platform,
   now = Date.now,
@@ -321,15 +323,23 @@ export function createBroker({
       irreversible: Boolean(actionCard.action.irreversible),
       approvalType: actionType(actionCard.action) ?? undefined,
     };
-  const currentPending = () => actionCardItem() ?? ownerAsks.current()?.item ?? jobs.list().find((job) => job.pending)?.pending ?? null;
+  const isOfChat = (chatId) => (entry) => !chats || desk.chatIdOf(entry) === chatId;
+  /** What waits for the owner in the chat on the screen. An app that knows no chats sees what waits in any of them. */
+  const currentPending = ({ anywhere = false } = {}) => {
+    const isHere = anywhere ? () => true : isOfChat(chats?.activeId);
+    return actionCardItem() ?? ownerAsks.list().find(({ item }) => isHere(item))?.item ?? jobs.list().find((job) => job.pending && isHere(job))?.pending ?? null;
+  };
+  const pendingFor = (client) => currentPending({ anywhere: Boolean(chats) && !client.chats });
+  /** The oldest card of the chat on the screen; only that one is answered by voice. */
+  const shownAsk = () => ownerAsks.list().find(({ item }) => isOfChat(chats?.activeId)(item)) ?? null;
   const jobSteps = createJobSteps({
     now,
     timers,
     publish: (jobId, step) => broadcast({ type: 'job.step', jobId, step }),
   });
-  const savedWork = () => {
+  const savedWork = (chatId) => {
     try {
-      return conversationLog.readHistory().work;
+      return conversationLog.readHistory({ chatId }).work;
     } catch (error) {
       logger.warn('[vega] earlier work was not read:', error.message);
       return [];
@@ -343,34 +353,47 @@ export function createBroker({
       return [];
     }
   };
-  const workCards = createWorkCards({
+  const broadcastChats = (message) => {
+    for (const [ws, client] of clients) if (client.chats) send(ws, message);
+  };
+  const desk = createChatDesk({
+    chats,
     now,
-    saved: savedWork(),
-    publish: (card) => broadcastWork({ type: 'work.card', card }),
-    save: (card) => conversationLog.write('work', { card }),
+    savedWork,
+    publishCard: (card) => broadcastWork({ type: 'work.card', card }),
+    saveCard: (card, chatId) => conversationLog.write('work', { card, chatId }),
+    publishChats: broadcastChats,
+    publishNotice: broadcastChats,
+    isWaiting: (chatId) => ownerAsks.list().some(({ item }) => isOfChat(chatId)(item)) || jobs.list().some((job) => job.pending && isOfChat(chatId)(job)),
   });
   /** Vega's own cards and lines about the phone reach the clients that can draw them. */
   const broadcastPhone = (message) => {
     for (const [ws, { phone }] of clients) if (phone) send(ws, message);
   };
   // What the brain does is the owner's wish only while it answers the owner's words; a sub-session's report also wakes it.
-  let ownerWords = 0;
-  let wordsAtTurnStart = 0;
-  let ownersTurn = false;
+  const ownerTurns = new Map();
+  const ownerTurn = (chatId = chats?.here) => {
+    if (!ownerTurns.has(chatId)) ownerTurns.set(chatId, { words: 0, wordsAtStart: 0, isOwners: false });
+    return ownerTurns.get(chatId);
+  };
   const phoneBridge = createPhoneBridge({
     phones: () => [...clients].filter(([, client]) => client.phone && client.clientId).map(([ws, { clientId, phone, lastSeen }]) => ({ clientId, name: phone, lastSeen, current: ws === owner, send: (message) => send(ws, message) })),
     openAsk: (card, settle) => {
       ownerAsks.open(
-        { ...card, jobId: ACTION_CARD_JOB_ID, kind: 'permission', critical: true, irreversible: true },
+        { ...card, chatId: chats?.here, jobId: ACTION_CARD_JOB_ID, kind: 'permission', critical: true, irreversible: true },
         { settle },
       );
       sayOnScreen(card.title);
     },
     forgetAsk: (id) => ownerAsks.forget(id),
-    publish: (card) => broadcastPhone({ type: 'phone.card', card }),
+    publish: (card) => {
+      if (desk.isShown()) broadcastPhone({ type: 'phone.card', card });
+    },
+    chatOf: () => chats?.here,
+    inChat: (chatId, work) => desk.run(chatId, work),
     save: (card) => conversationLog.write('phone', { card }),
     saved: savedPhoneCards(),
-    ownerIsAsking: () => ownersTurn,
+    ownerIsAsking: () => ownerTurn().isOwners,
     audit,
     queueFile: phoneQueueFile,
     now,
@@ -379,9 +402,10 @@ export function createBroker({
   });
   const jobsMessage = () => ({ type: 'jobs', jobs: jobs.list().map((job) => ({ ...job, step: jobSteps.get(job.id) ?? undefined })) });
   const publishJobs = () => {
-    workCards.syncJobs(jobs.list());
+    desk.syncJobs(jobs.list());
     broadcast(jobsMessage());
-    broadcast({ type: 'pending', item: currentPending() });
+    for (const [ws, client] of clients) send(ws, { type: 'pending', item: pendingFor(client) });
+    desk.publish();
   };
 
   const remember = (role, text) => {
@@ -389,12 +413,22 @@ export function createBroker({
     if (conversation.length > MAX_TRANSCRIPT_TURNS) conversation.shift();
   };
 
+  /** Puts a line on the screen; one of another chat is only written there, and a notice says so. */
+  const showLine = ({ id, role, text, final, ...rest }) => {
+    if (desk.isShown()) {
+      broadcast({ type: 'transcript', role, text, final, id, at: now(), ...rest });
+      if (final) remember(role, text);
+    } else if (final && role === 'vega') desk.notice('result', text);
+  };
+
+  const writeLine = (line) => {
+    conversationLog.write('line', line);
+    desk.publish();
+  };
+
   const transcript = (role, text, final, id = nextId(role), labels = {}) => {
-    broadcast({ type: 'transcript', role, text, final, id, at: now(), ...labels });
-    if (final) {
-      remember(role, text);
-      conversationLog.write('line', { id, role, text, ...labels });
-    }
+    showLine({ role, text, final, id, ...labels });
+    if (final) writeLine({ id, role, text, ...labels });
     return id;
   };
 
@@ -402,9 +436,8 @@ export function createBroker({
   const writePageLine = ({ html, title }, images) => {
     const line = { id: nextId('page'), role: 'vega', text: title, flags: [] };
     const pictures = images.length > 0 ? { images } : {};
-    broadcast({ type: 'transcript', ...line, final: true, at: now(), page: { html, ...pictures } });
-    remember('vega', title);
-    conversationLog.write('line', { ...line, page: { id: conversationLog.writePage(html), ...pictures } });
+    showLine({ ...line, final: true, page: { html, ...pictures } });
+    writeLine({ ...line, page: { id: conversationLog.writePage(html), ...pictures } });
   };
 
   const showPage = async (page) => {
@@ -459,7 +492,7 @@ export function createBroker({
         problems.set(name, error);
         continue;
       }
-      const key = `${hostId}:${shownPath}:${version}`;
+      const key = [chats?.here, hostId, shownPath, version].join(':');
       if (shownThisTurn.has(key)) continue;
       shownThisTurn.add(key);
       const html = PAGE_FILE_TYPES.has(item.mime) ? await media.readText(item.id, RENDER_PAGE_MAX_HTML_LENGTH) : null;
@@ -473,7 +506,7 @@ export function createBroker({
         line.items.push(item);
         if (caption && !line.captions.includes(caption)) line.captions.push(caption);
       } else lines.push({ captions: [caption || title].filter(Boolean), items: [item] });
-      if (hostId === LOCAL_HOST_ID && mediaKindOf(shownPath)) {
+      if (desk.isShown() && hostId === LOCAL_HOST_ID && mediaKindOf(shownPath)) {
         broadcastOverlay({ type: 'media', id: nextId('media'), jobId: null, kind: item.kind === 'image' ? 'image' : 'video', url: mediaUrl({ path: shownPath, directory: path.dirname(shownPath) }), caption: caption || item.name });
       }
     }
@@ -486,7 +519,7 @@ export function createBroker({
   let historyEpoch = 0;
   const historyMessage = () => {
     try {
-      const lines = withPages(withScreens(conversationLog.readHistory().lines), conversationLog.readPage).map(({ id, role, text, source, flags, spoken, at, page, screen, media: files }) => ({ id, role, text, final: true, source, flags: flags ?? [], spoken: Boolean(spoken), at: Date.parse(at) || undefined, page, screen, media: files }));
+      const lines = withPages(withScreens(conversationLog.readHistory().lines), conversationLog.readPage).map(({ id, role, text, source, flags, spoken, at, page, screen, mark, media: files }) => ({ id, role, text, final: true, source, flags: flags ?? [], spoken: Boolean(spoken), at: Date.parse(at) || undefined, page, screen, mark, media: files }));
       return { type: 'history', lines };
     } catch (error) {
       logger.warn('[vega] conversation history read failed:', error.message);
@@ -495,7 +528,7 @@ export function createBroker({
   };
   const historyContext = () => {
     try {
-      return buildHistoryContext(conversationLog.readHistory());
+      return chats ? chats.context() : buildHistoryContext(conversationLog.readHistory());
     } catch (error) {
       logger.warn('[vega] conversation history read failed:', error.message);
       return '';
@@ -530,10 +563,16 @@ export function createBroker({
     publishState();
   };
 
+  const bindBrain = () => {
+    if (!brain) return;
+    earlierTalk = historyContext();
+    if (chats) brain.bind(chats.activeId, chats.get(chats.activeId).brain);
+  };
+
   const startConversation = () => {
     conversationId = crypto.randomBytes(16).toString('hex');
     conversationOwner = owner;
-    if (brain) earlierTalk = historyContext();
+    bindBrain();
   };
 
   /** Every way a conversation ends goes through here; the grant and the conversation id end with it. */
@@ -543,7 +582,7 @@ export function createBroker({
     conversationId = null;
     conversationOwner = null;
     // A lost voice line or another device taking over is no answer; only the end of the talk is.
-    if (reason === 'sleep') ownerAsks.closeAll(reason);
+    if (reason === 'sleep') ownerAsks.closeAll(reason, ({ item }) => isOfChat(chats?.activeId)(item));
     if (actionCard) {
       actionCard = null;
       publishJobs();
@@ -618,15 +657,15 @@ export function createBroker({
   const armSleep = () => {
     timers.clearTimeout(sleepTimer);
     if (state === 'asleep') return;
-    sleepTimer = timers.setTimeout(() => {
+    sleepTimer = desk.outside(() => timers.setTimeout(() => {
       // Sleep closes the brain, and the result it still works on would be lost. A card waits for the owner through the
       // quiet of a locked phone.
-      if (modelSpeaking || injectQueue.length > 0 || micMuted || ownerAsks.current() || (brainRequestId && ownerHears())) {
+      if (modelSpeaking || injectQueue.length > 0 || micMuted || shownAsk() || (brainRequestId && ownerHears())) {
         armSleep();
         return;
       }
       void goToSleep();
-    }, settings().silenceTimeoutSec * 1000);
+    }, settings().silenceTimeoutSec * 1000));
   };
 
   let flushTimer = null;
@@ -668,14 +707,20 @@ export function createBroker({
     if (!rawText) return;
     const text = maskSecrets(rawText);
     conversationLog.write('inject', { text, source });
-    if (wakes && voiceAvailable && owner && state === 'asleep') void wake();
+    if (!desk.isShown()) {
+      transcript(role, text, true, undefined, { source, flags: [], screen: screen || undefined });
+      return;
+    }
+    // Said about the chats themselves; the screen shows it already, and a new chat stays empty.
+    if (kind === 'chat' && !voiceLive()) return;
+    if (wakes && voiceAvailable && owner && state === 'asleep') void desk.outside(wake);
     if (voiceLive() || connecting) {
       injectQueue.push({ text, role, kind, source, screen, turn });
       if (engine === 'fallback' && voiceLive()) voice.prepare?.(text);
       flushInjections();
       return;
     }
-    transcript(role, text, true, undefined, { source, flags: [], ...(screen ? { screen } : {}), turn: turn?.id });
+    transcript(role, text, true, undefined, { source, flags: [], screen: screen || undefined, turn: turn?.id });
     if (turn) soundBegan(turn, source);
   };
 
@@ -766,6 +811,7 @@ export function createBroker({
     voiceReason = voiceFailureReason(message);
     if (retryLater) voiceRetryAt = now() + VOICE_RETRY_AFTER_MS;
     for (const queued of injectQueue.splice(0)) {
+      if (queued.kind === 'chat') continue;
       transcript(queued.role, queued.text, true, undefined, { source: queued.source, flags: [] });
       if (queued.turn) soundBegan(queued.turn, queued.source);
     }
@@ -780,6 +826,12 @@ export function createBroker({
   const withdrawUserLine = (utterance) => {
     withdrawLine(liveUserLines.get(utterance));
     liveUserLines.delete(utterance);
+  };
+
+  const withdrawHeardLine = () => {
+    if (userTranscriptId) withdrawLine(userTranscriptId);
+    userTranscriptId = null;
+    userTranscript = '';
   };
 
   const closeVoice = () => {
@@ -811,7 +863,9 @@ export function createBroker({
   };
 
   const attachVoice = (session) => {
-    session.on('audio', (chunk) => {
+    // A call goes on through a change of chat, so its events belong to the chat on the screen and not to the work that opened it.
+    const on = (name, handler) => session.on(name, (...args) => desk.outside(() => handler(...args)));
+    on('audio', (chunk) => {
       if (session !== voice) return;
       injectedOutput = true;
       checkGrounding();
@@ -822,17 +876,18 @@ export function createBroker({
       if (owner?.readyState === 1) owner.send(chunk);
       if (turnArmsSleep) armSleep();
     });
-    session.on('outputTranscript', ({ text }) => {
+    on('outputTranscript', ({ text }) => {
       if (session !== voice) return;
       injectedOutput = true;
       turnTranscript += text;
+      if (turnKind === 'chat') return;
       turnTranscriptId ??= nextId(turnRole);
       checkGrounding();
       const flags = groundingFlags();
       broadcast({ type: 'transcript', role: turnRole, text: turnTranscript, final: false, id: turnTranscriptId, source: turnSource ?? engine, flags });
       if (turnRole === 'vega' && !turnInjected && HONESTY_PATTERN.test(text)) logHonesty(text);
     });
-    session.on('inputPartial', ({ text, utterance }) => {
+    on('inputPartial', ({ text, utterance }) => {
       if (session !== voice) return;
       lastUserSpeechAt = now();
       const id = liveUserLines.get(utterance) ?? nextId('user');
@@ -841,7 +896,7 @@ export function createBroker({
       else withdrawUserLine(utterance);
       armSleep();
     });
-    session.on('inputTranscript', ({ text, utterance }) => {
+    on('inputTranscript', ({ text, utterance }) => {
       if (session !== voice) return;
       lastUserSpeechAt = now();
       if (lastRead) lastRead.userSpoke = true;
@@ -855,7 +910,7 @@ export function createBroker({
       if (state !== 'thinking') setState('thinking');
       armSleep();
     });
-    session.on('turnComplete', () => {
+    on('turnComplete', () => {
       if (session !== voice) return;
       // Gemini closes its tool-call turn after the narrator line went out; that end belongs to the earlier turn.
       if (turnInjected && !injectedOutput && !staleCompleteSkipped) {
@@ -880,15 +935,16 @@ export function createBroker({
       flushInjections();
     });
     // The local voice pairs each utterance with its words; the brain gets every sentence, also one heard while a line plays.
-    session.on('heard', ({ text }) => {
+    on('heard', ({ text }) => {
       if (session !== voice) return;
       const { acknowledged, startedAt } = unheardUtterances.shift() ?? { acknowledged: false, startedAt: now() };
       const sentence = text.trim();
+      if (obeyChatCommand(sentence, { withdraw: withdrawHeardLine })) return;
       if (brain && sentence) void answerOrForward(sentence, { acknowledged }, startedAt);
       else if (acknowledged) injectText(NOT_HEARD_LINE, { role: 'vega', source: 'system' });
       flushInjections();
     });
-    session.on('speechEnded', ({ speechMs }) => {
+    on('speechEnded', ({ speechMs }) => {
       if (session !== voice) return;
       const acknowledged = Boolean(brain) && speechMs >= EARLY_ACK_MIN_SPEECH_MS;
       unheardUtterances.push({ acknowledged, startedAt: now() - speechMs });
@@ -897,7 +953,7 @@ export function createBroker({
       userTurnEndedAt = now();
       injectAck();
     });
-    session.on('interrupted', () => {
+    on('interrupted', () => {
       if (session !== voice) return;
       logger.info('[vega] Gemini cut its reply short: it heard speech from the microphone');
       modelSpeaking = false;
@@ -909,7 +965,7 @@ export function createBroker({
         settleState();
       }
     });
-    session.on('toolCall', (calls) => {
+    on('toolCall', (calls) => {
       if (session !== voice) return;
       userTurnEndedAt = now();
       if (calls.some((call) => GROUNDED_TOOLS.has(call.name))) {
@@ -929,13 +985,13 @@ export function createBroker({
         session.sendToolResponse([functionResponse]);
       }));
     });
-    session.on('goAway', () => {
+    on('goAway', () => {
       if (session !== voice) return;
       voice = null;
       session.close();
       scheduleReconnect();
     });
-    session.on('closed', ({ code, reason }) => {
+    on('closed', ({ code, reason }) => {
       if (session !== voice) return;
       voice = null;
       modelSpeaking = false;
@@ -1097,9 +1153,11 @@ export function createBroker({
   async function goToSleep({ remember = true } = {}) {
     endConversation('sleep');
     endBrainRequest();
-    workCards.detach(brain?.sessionId ? workKey(brain.hostId, brain.sessionId) : null);
-    brain?.close();
-    earlierTalk = '';
+    // A chat keeps its brain session, and what it still works on lands in the chat.
+    if (!chats) {
+      leaveBrain();
+      earlierTalk = '';
+    }
     stopFastAnswer();
     sessionWatch.sleep();
     timers.clearTimeout(sleepTimer);
@@ -1112,17 +1170,150 @@ export function createBroker({
     pendingCorrection = null;
     conversationLog.end();
     setState('asleep');
+    if (remember) await rememberTalk();
+    else conversation.splice(0);
+  }
+
+  /** Writes what was talked about into the long memory, and its summary into the chat it was said in. */
+  const rememberTalk = async (chatId = chats?.activeId) => {
     const text = conversation.splice(0).join('\n');
-    if (!remember || !text) return;
+    if (!text) return;
     const epoch = historyEpoch;
     try {
       const remembered = await manager.rememberConversation(text);
       if (remembered?.error) logger.warn('[vega] conversation memory was not written:', remembered.error);
-      if (remembered?.summary && epoch === historyEpoch) conversationLog.write('summary', { text: remembered.summary });
+      if (remembered?.summary && epoch === historyEpoch) conversationLog.write('summary', { text: remembered.summary, chatId });
     } catch (error) {
       logger.warn('[vega] conversation memory was not written:', error.message);
     }
-  }
+  };
+
+  /** The brain's session is not spoken to again; the work it still does is followed under the session's own key. */
+  const leaveBrain = () => {
+    desk.cards.detach(brain?.sessionId ? workKey(brain.hostId, brain.sessionId) : null);
+    brain?.close();
+  };
+
+  /** Ends the talk of the chat on the screen. What was not said yet stays there as text, what was asked goes to its brain. */
+  const leaveChat = () => {
+    if (heldTask) startHeldTask();
+    else if (pendingTurn) forwardUserTurn(pendingTurn.text, { utterance: pendingTurn });
+    stopFastAnswer();
+    if (modelSpeaking) {
+      voice?.stopSpeaking?.();
+      if (owner) send(owner, { type: 'audio.flush' });
+    }
+    modelSpeaking = false;
+    finishTurnTranscripts();
+    for (const { role, text, source, kind, screen } of injectQueue.splice(0)) {
+      if (source !== 'ack' && kind !== 'chat') transcript(role, text, true, undefined, { source, flags: [], screen: screen || undefined });
+    }
+    endBrainRequest();
+    latestUtterance = null;
+    brainTakenBack = false;
+    lastBrainResult = '';
+    lastRead = null;
+    shownThisTurn.clear();
+    endConversation('chat');
+    void rememberTalk();
+  };
+
+  /** Puts the active chat on the screen of every client and the talk into it. */
+  const enterChat = () => {
+    if (state === 'asleep') bindBrain();
+    else startConversation();
+    if (brain && desk.cards.isSessionBusy) brainRequestId = nextId('brain');
+    phoneBridge.loadCards(savedPhoneCards());
+    broadcast(historyMessage() ?? { type: 'history', lines: [] });
+    broadcastWork({ type: 'work', cards: desk.cards.list() });
+    broadcastPhone({ type: 'phone.cards', cards: phoneBridge.cards() });
+    publishJobs();
+    void Promise.resolve(talker?.forget())
+      .catch((error) => logger.warn('[vega] fast model was not reset:', error.message))
+      .then(() => {
+        if (talker && ownerHears()) warmTalker();
+      });
+    resumeHandle = undefined;
+    // Gemini holds the talk of the chat before in its own session.
+    if (engine === 'gemini' && voice) {
+      closeVoice();
+      void startConnecting();
+      return;
+    }
+    settleState();
+    armSleep();
+  };
+
+  /** `change` moves the active chat. The call goes on through it, and so does the work of the chat that is left. */
+  const changeChat = (change) => desk.outside(() => {
+    leaveChat();
+    change();
+    enterChat();
+  });
+
+  const chatMoves = {
+    new: () => {
+      if (!chats.isFresh(chats.activeId)) changeChat(() => chats.create());
+    },
+    open: ({ id }) => {
+      if (chats.get(id) && id !== chats.activeId) changeChat(() => chats.open(id));
+    },
+    reset: () =>
+      changeChat(() => {
+        // A summary still being written tells of the talk above the line.
+        historyEpoch += 1;
+        leaveBrain();
+        chats.reset();
+      }),
+    archive: ({ id, archived }) => {
+      if (archived && id === chats.activeId) changeChat(() => chats.archive(id, true));
+      else chats.archive(id, archived);
+    },
+    rename: ({ id, name }) => chats.rename(id, name),
+  };
+
+  /** A move waits for the words given before it, which may still wait for the voice, and what comes after waits for it. */
+  let moving = null;
+  const taking = new Set();
+  const takeInput = (work) => {
+    const input = moving ? moving.then(work) : work();
+    taking.add(input);
+    void input.catch((error) => logger.warn('[vega] input was not taken:', error.message)).finally(() => taking.delete(input));
+  };
+  const moveChat = (ws, move, message) => {
+    const staysHere = move === 'rename' || (move === 'archive' && message.id !== chats.activeId);
+    if (!staysHere && state !== 'asleep' && speakingElsewhere(ws)) {
+      send(ws, { type: 'error', message: 'Sohbeti yalnız konuşan cihaz değiştirebilir.' });
+      return;
+    }
+    const target = { id: String(message.id ?? ''), name: String(message.name ?? ''), archived: message.archived !== false };
+    const done = Promise.allSettled([moving, ...taking]).then(() => {
+      chatMoves[move](target);
+      desk.publish();
+    }).catch((error) => logger.warn('[vega] chat was not changed:', error.message)).finally(() => {
+      if (moving === done) moving = null;
+    });
+    moving = done;
+  };
+
+  /** A said or typed wish about the chats, which is no talk of any chat. False when the sentence is something else. */
+  const obeyChatCommand = (text, { withdraw = () => {}, write = () => {} }) => {
+    const command = chats && brain ? chatCommand(text) : null;
+    if (!command) return false;
+    latestUtterance = null;
+    const found = command.move === 'open' ? chatToOpen(command, chats.list(), chats.activeId) : null;
+    if (command.move === 'open' && !found) {
+      write();
+      injectText(command.name ? 'Bu ada uyan tek bir sohbet bulamadım, listeden seçebilirsin.' : 'Dönecek başka sohbet yok.', { role: 'vega', source: 'system' });
+      return true;
+    }
+    withdraw();
+    chatMoves[command.move]({ id: found?.id });
+    desk.publish();
+    const line = { new: 'Yeni sohbet açtım.', reset: 'Bağlamı sıfırladım.', open: `${found?.name} sohbetindeyiz.` }[command.move];
+    injectText(line, { role: 'vega', source: 'system', kind: 'chat' });
+    return true;
+  };
 
   /** Forgets the conversation history: the log on disk, the summary, Gemini's resumable session and the lines in memory. */
   const clearHistory = async () => {
@@ -1130,15 +1321,18 @@ export function createBroker({
     if (state !== 'asleep') await goToSleep({ remember: false });
     conversation.splice(0);
     resumeHandle = undefined;
-    workCards.clear();
+    if (chats) brain?.close();
+    desk.clear();
     phoneBridge.clearCards();
     conversationLog.clear();
+    if (chats) bindBrain();
     await media?.clear().catch((error) => logger.warn('[vega] shown files were not cleared:', error.message));
     lastBrainResult = '';
     await talker?.forget().catch((error) => logger.warn('[vega] fast model was not reset:', error.message));
     broadcast({ type: 'history', lines: [] });
     broadcastWork({ type: 'work', cards: [] });
     broadcastPhone({ type: 'phone.cards', cards: [] });
+    desk.publish();
   };
 
   const projectsByHost = async () => {
@@ -1172,6 +1366,7 @@ export function createBroker({
     const label = hosts.labelOf(action.host);
     const created = await hosts.createRestrictedSession(action.host, { directory: action.directory, title: action.title });
     const job = jobs.add({
+      chatId: chats?.here,
       hostId: action.host,
       hostLabel: label,
       sessionId: created.sessionId,
@@ -1208,7 +1403,7 @@ export function createBroker({
   /** The sentence the brain works on; until the brain acts on it, the user can still go on with it. */
   let brainTurn = null;
   let brainQueue = Promise.resolve();
-  let brainText = '';
+  const brainTexts = new Map();
   let brainTakenBack = false;
   let ackIndex = 0;
   const brainChildren = new Set();
@@ -1331,12 +1526,12 @@ export function createBroker({
     settleState();
     timers.clearTimeout(slowAnswerTimer);
     slowAnswerTimer = timers.setTimeout(() => fillSilence(utterance), Math.max(0, FILLER_AFTER_MS - (now() - utterance.endedAt)));
-    const outcome = await talker.say({ text: utterance.text, snapshot: snapshot(), joined: utterance.continued, history: historyContext }, (sentence) => {
+    const outcome = await talker.say({ text: utterance.text, snapshot: snapshot(), joined: utterance.continued, history: historyContext }, (sentence) => desk.outside(() => {
       const { text } = sanitizeSpeech(sentence);
       if (!text || utterance.joined) return;
       utterance.sentences.push(text);
       if (heldTurn !== utterance) sayAnswer(text, utterance);
-    });
+    }));
     // The timer belongs to the newer sentence by now.
     if (outcome.status === 'replaced' || utterance.joined) return;
     pendingTurn = null;
@@ -1364,11 +1559,12 @@ export function createBroker({
   };
 
   /** In order, so that work taken back is stopped before the work that takes its place is sent. */
-  const sendToBrain = (task, utterance) => {
+  const sendToBrain = (target, task, utterance) => {
+    const history = earlierTalk;
     brainQueue = brainQueue.then(() => {
       if (utterance.joined) return undefined;
       utterance.sentToBrain = true;
-      return brain.send(task, { history: earlierTalk });
+      return target.send(task, { history });
     });
     const sending = brainQueue;
     brainQueue = sending.catch(() => {});
@@ -1377,13 +1573,14 @@ export function createBroker({
 
   const takeBackWork = (utterance) => {
     if (!brainRequestId || brainTurn !== utterance) return;
-    workCards.withdraw(utterance.workId);
+    const target = brain.here?.() ?? brain;
+    desk.cards.withdraw(utterance.workId);
     brainRequestId = null;
     brainTurn = null;
     brainQueue = brainQueue.then(async () => {
-      if (!utterance.sentToBrain || !brain.sessionId) return;
-      brainTakenBack = true;
-      await hosts.interruptSession(brain.hostId, brain.sessionId);
+      if (!utterance.sentToBrain || !target.sessionId) return;
+      brainTakenBack = brain.isBrain(target.hostId, target.sessionId);
+      await hosts.interruptSession(target.hostId, target.sessionId);
     }).catch((error) => logger.warn('[vega] work was not taken back:', error.message));
   };
 
@@ -1393,8 +1590,12 @@ export function createBroker({
    */
   const forwardUserTurn = (sentence, { acknowledged = false, utterance, task = sentence } = {}) => {
     userTurnEndedAt = now();
-    ownerWords += 1;
-    ownersTurn = true;
+    const target = brain.here?.() ?? brain;
+    const chatId = chats?.activeId;
+    const cards = desk.cards;
+    const turn = ownerTurn();
+    turn.words += 1;
+    turn.isOwners = true;
     if (!acknowledged && !utterance) injectAck();
     if (brainRequestId) {
       narrator.cancel(brainRequestId);
@@ -1405,16 +1606,17 @@ export function createBroker({
     const requestId = nextId('brain');
     brainRequestId = requestId;
     brainTurn = utterance;
-    const workId = workCards.open(sentence);
+    const workId = cards.open(sentence);
     if (utterance) utterance.workId = workId;
     if (!utterance) narrator.requestStarted(requestId, { acknowledged: true });
     settleState();
-    void (utterance ? sendToBrain(task, utterance) : brain.send(task, { history: earlierTalk })).catch(async (error) => {
+    void (utterance ? sendToBrain(target, task, utterance) : target.send(task, { history: earlierTalk })).catch(async (error) => {
       if (utterance?.joined) return;
-      workCards.workEnded('error', workId);
+      cards.workEnded('error', workId);
       narrator.cancel(requestId);
       if (brainRequestId === requestId) endBrainRequest();
-      injectText(await failureLine(error.message, 'Beyin oturumuna ulaşamadım'), { role: 'vega', source: 'system' });
+      const line = await failureLine(error.message, 'Beyin oturumuna ulaşamadım');
+      desk.run(chatId, () => injectText(line, { role: 'vega', source: 'system' }));
     });
   };
 
@@ -1422,13 +1624,13 @@ export function createBroker({
 
   /** A yes or no begun after the card came, unless a job's question was read aloud later than that. */
   const answersOwnerAsk = (startedAt) => {
-    const ask = ownerAsks.current();
+    const ask = shownAsk();
     return Boolean(ask) && !actionCard && startedAt >= ask.openedAt && !(readPermissionOpen(startedAt) && lastRead.saidAt > ask.openedAt);
   };
 
   /** A spoken no is enough. A spoken yes only brings up the owner check on the phone, and its result comes as `approve`. */
   const answerOwnerAskByVoice = (decision) => {
-    const { item } = ownerAsks.current();
+    const { item } = shownAsk();
     if (decision === 'deny') {
       ownerAsks.answer(item.id, false, 'voice');
       injectText(PERMISSION_DENIED_LINE, { role: 'vega', source: 'system' });
@@ -1462,7 +1664,7 @@ export function createBroker({
   };
 
   const pagesByTool = new Map();
-  let failedPage = null;
+  const failedPages = new Map();
 
   const onRenderCalled = (toolKey, input) => {
     const page = pageFromCall(input);
@@ -1474,11 +1676,12 @@ export function createBroker({
     void inOrder(() => showPage(page)).then(() => injectText(PAGE_QUESTION_LINE, { role: 'vega', source: 'system' }));
   };
 
-  const onRenderDone = (toolKey, succeeded) => {
+  const onRenderDone = (sessionKey, toolKey, succeeded) => {
     const page = pagesByTool.get(toolKey);
     if (!page) return;
     pagesByTool.delete(toolKey);
-    failedPage = succeeded ? null : page;
+    if (succeeded) failedPages.delete(sessionKey);
+    else failedPages.set(sessionKey, page);
     if (succeeded) void inOrder(() => showPage(page));
   };
 
@@ -1491,37 +1694,37 @@ export function createBroker({
   };
 
   /** The brain retries a refused page by itself; the user hears of it only when no page came in the end. */
-  const reportFailedPage = () => {
-    if (failedPage) transcript('vega', pageProblem(failedPage) ?? PAGE_FAILED_LINE, true, undefined, { source: 'system', flags: [] });
-    failedPage = null;
-    pagesByTool.clear();
+  const reportFailedPage = (sessionKey) => {
+    if (failedPages.has(sessionKey)) transcript('vega', pageProblem(failedPages.get(sessionKey)) ?? PAGE_FAILED_LINE, true, undefined, { source: 'system', flags: [] });
+    failedPages.delete(sessionKey);
+    for (const toolKey of pagesByTool.keys()) if (toolKey.startsWith(`${sessionKey}:`)) pagesByTool.delete(toolKey);
   };
 
   /** What the brain wrote after its last tool; the sentences before one only say what it is about to do. */
-  const lastWords = (whole = '') => {
-    const written = brainText.trim();
+  const lastWords = (sessionKey, whole = '') => {
+    const written = (brainTexts.get(sessionKey) ?? '').trim();
     return written && whole.endsWith(written) ? written : whole;
   };
 
   const readBrainReply = async (hostId, sessionId) => {
-    endBrainRequest();
+    if (brain.isBrain(hostId, sessionId)) endBrainRequest();
     try {
       const messages = await hosts.execute(hostId, 'session.messages', { sessionId, lastAssistant: true });
       // Sleep closes the brain; a reply read after it must not wake Vega.
-      if (!brain.isBrain(hostId, sessionId)) return;
+      if (!chats && !brain.isBrain(hostId, sessionId)) return;
       const whole = messages.messages?.at(-1)?.text;
       const files = media ? takeFiles(whole).files : [];
-      const { html, text } = takePage(takeFiles(lastWords(whole)).text);
+      const { html, text } = takePage(takeFiles(lastWords(workKey(hostId, sessionId), whole)).text);
       if (html) void inOrder(() => showPage({ html, title: '' }));
       if (files.length > 0) void inOrder(() => showFiles(files));
       await showing;
       const { speech, screen } = splitReply(text);
-      lastBrainResult = speech;
+      if (brain.isBrain(hostId, sessionId)) lastBrainResult = speech;
       const spoken = sanitizeSpeech(speech);
       if (spoken.removed.length) audit({ event: 'speech_sanitized', removed: spoken.removed, before: speech, after: spoken.text });
       // A question from the brain said after the permission takes the next yes or no.
-      if (spoken.text && lastRead) lastRead.voiceAnswerOpen = false;
-      if (spoken.text) injectText(spoken.text, { role: 'vega', source: 'brain', screen: screen || undefined });
+      if (spoken.text && lastRead && desk.isShown()) lastRead.voiceAnswerOpen = false;
+      if (spoken.text) injectText(spoken.text, { role: 'vega', source: 'brain', wakes: !chats || state !== 'asleep', screen: screen || undefined });
       else if (screen) transcript('vega', '', true, undefined, { source: 'brain', screen });
     } catch (error) {
       logger.warn('[vega] brain reply could not be read:', error.message);
@@ -1537,8 +1740,10 @@ export function createBroker({
     const { rule } = classifyPermission({ tool: data.action, input }, settings());
     const card = guardCard({ rule, tool: data.action, input });
     const scope = todayScope({ host: hostId, tool: data.action, rule, input });
+    const chatId = chats?.here;
     const item = {
       id: data.id,
+      chatId,
       jobId: ACTION_CARD_JOB_ID,
       kind: 'permission',
       title: card.title,
@@ -1557,7 +1762,7 @@ export function createBroker({
       } catch (error) {
         logger.warn('[vega] guarded reply failed:', error.message);
         audit({ event: 'brain_guard', ...fields, outcome: 'reply_failed' });
-        if (approved) injectText('Onay iletilemedi, iş yapılmadı.', { role: 'vega', source: 'system' });
+        if (approved) desk.run(chatId, () => injectText('Onay iletilemedi, iş yapılmadı.', { role: 'vega', source: 'system' }));
       }
     };
     if (todayHolds(scope)) {
@@ -1568,19 +1773,24 @@ export function createBroker({
     sayOnScreen(item.title);
   };
 
+  /** Runs in the chat of that brain. Only the brain the user talks to now (`isLive`) moves the state of the call. */
   const onBrainEvent = (hostId, event) => {
     const data = event.data ?? {};
+    const isLive = brain.isBrain(hostId, data.sessionID);
+    const sessionKey = workKey(hostId, data.sessionID);
     const toolKey = `${hostId}:${data.sessionID}:${data.id}`;
     if (event.type === 'session.execution.started') {
-      brainTakenBack = false;
-      wordsAtTurnStart = ownerWords;
+      if (isLive) brainTakenBack = false;
+      const turn = ownerTurn();
+      turn.wordsAtStart = turn.words;
       phoneBridge.turnStarted();
     }
-    if (WORK_ENDINGS[event.type]) ownersTurn = ownerWords > wordsAtTurnStart;
-    if (brainTakenBack && !event.type.startsWith('permission.')) return;
+    if (WORK_ENDINGS[event.type]) ownerTurn().isOwners = ownerTurn().words > ownerTurn().wordsAtStart;
+    if (isLive && brainTakenBack && !event.type.startsWith('permission.')) return;
     switch (event.type) {
       case 'session.execution.started':
-        brainText = '';
+        brainTexts.delete(sessionKey);
+        if (!isLive) return;
         // A second task waits in the session until the first is done, and that end closed the request.
         if (ownerHears()) brainRequestId ??= nextId('brain');
         settleState();
@@ -1600,40 +1810,44 @@ export function createBroker({
         toolNames.set(toolKey, data.name);
         return;
       case 'session.text.delta':
-        brainText += data.delta ?? '';
+        brainTexts.set(sessionKey, `${brainTexts.get(sessionKey) ?? ''}${data.delta ?? ''}`);
         return;
       case 'session.tool.called':
-        brainText = '';
-        if (brainTurn) brainTurn.answered = true;
+        brainTexts.delete(sessionKey);
+        if (isLive && brainTurn) brainTurn.answered = true;
         if (isRenderTool(toolNames.get(toolKey))) onRenderCalled(toolKey, data.input);
         if (media && fileOpenedBy(toolNames.get(toolKey), data.input)) openedByTool.set(toolKey, fileOpenedBy(toolNames.get(toolKey), data.input));
-        if (brainRequestId) narrator.observe(brainRequestId, { type: 'tool', toolName: toolNames.get(toolKey), input: data.input });
+        if (isLive && brainRequestId) narrator.observe(brainRequestId, { type: 'tool', toolName: toolNames.get(toolKey), input: data.input });
         toolNames.delete(toolKey);
         return;
       case 'session.tool.success':
-        onRenderDone(toolKey, data.metadata?.openchamber?.ok !== false);
+        onRenderDone(sessionKey, toolKey, data.metadata?.openchamber?.ok !== false);
         onFileOpened(toolKey);
         return;
       case 'session.tool.failed':
-        onRenderDone(toolKey, false);
+        onRenderDone(sessionKey, toolKey, false);
         onFileOpened(toolKey);
         return;
       case 'session.step.started':
-        if (brainRequestId) narrator.observe(brainRequestId, { type: 'step' });
+        if (isLive && brainRequestId) narrator.observe(brainRequestId, { type: 'step' });
         return;
       case 'session.execution.interrupted':
-        endBrainRequest();
-        settleState();
-        reportFailedPage();
+        if (isLive) {
+          endBrainRequest();
+          settleState();
+        }
+        reportFailedPage(sessionKey);
         return;
       case 'session.execution.failed':
-        endBrainRequest();
-        settleState();
-        reportFailedPage();
+        if (isLive) {
+          endBrainRequest();
+          settleState();
+        }
+        reportFailedPage(sessionKey);
         void failureLine(data.error?.message ?? '', 'Beyin oturumu hata verdi', hostId).then((line) => injectText(line, { role: 'vega', source: 'system' }));
         return;
       case 'session.execution.succeeded':
-        reportFailedPage();
+        reportFailedPage(sessionKey);
         void readBrainReply(hostId, data.sessionID);
         return;
       default:
@@ -1645,7 +1859,7 @@ export function createBroker({
     const info = data.info ?? {};
     const sessionId = data.sessionID ?? info.id;
     if (!sessionId || jobs.findBySession(hostId, sessionId)) return;
-    const job = jobs.add({ hostId, hostLabel: hosts.labelOf(hostId), sessionId, title: info.title || 'Alt oturum', directory: info.directory });
+    const job = jobs.add({ chatId: chats?.here, hostId, hostLabel: hosts.labelOf(hostId), sessionId, title: info.title || 'Alt oturum', directory: info.directory });
     brainChildren.add(job.id);
   };
 
@@ -1838,7 +2052,7 @@ export function createBroker({
   ];
   const sessionWatch = createSessionWatch({
     hosts,
-    isVegaSession: (hostId, sessionId) => vegaHome.isHome(hostId, sessionId) || vegaSessionsOn(hostId).includes(sessionId) || Boolean(brain?.isBrain(hostId, sessionId)),
+    isVegaSession: (hostId, sessionId) => vegaHome.isHome(hostId, sessionId) || vegaSessionsOn(hostId).includes(sessionId) || Boolean(brainChat(hostId, sessionId)),
     say: (text) => injectText(sanitizeSpeech(text).text, { role: 'narrator', wakes: false, kind: 'watch' }),
     now,
     timers,
@@ -1978,6 +2192,11 @@ export function createBroker({
 
   const readPendingAloud = (job, pending, line, spoken = {}) => {
     jobs.setPending(job.id, pending);
+    if (!desk.isShown()) {
+      injectText(line, { kind: pending.kind });
+      desk.notice('approval', pending.title);
+      return;
+    }
     lastRead = { jobId: job.id, itemId: pending.id, kind: pending.kind, userSpoke: false, voiceAnswerOpen: true, saidAt: null };
     const requestId = requestByJob.get(job.id);
     if (requestId) narrator.observe(requestId, { type: pending.kind, title: pending.title, hostLabel: job.hostLabel, ...spoken });
@@ -2000,7 +2219,10 @@ export function createBroker({
   });
 
   const sayApproval = (text) => injectText(text, { role: 'narrator', wakes: false, kind: 'approval' });
-  const sayOnScreen = (title) => sayApproval(`${/[.?!]$/.test(title) ? title : `${title}.`} Ekrandan onaylaman gerekiyor.`);
+  const sayOnScreen = (title) => {
+    sayApproval(`${/[.?!]$/.test(title) ? title : `${title}.`} Ekrandan onaylaman gerekiyor.`);
+    if (!desk.isShown()) desk.notice('approval', title);
+  };
 
   const openApprovalWindow = () => {
     approvalWindow = { counts: new Map(), timer: timers.setTimeout(closeApprovalWindow, APPROVAL_LINE_WINDOW_MS) };
@@ -2077,7 +2299,7 @@ export function createBroker({
     const fromBrain = brainChildren.delete(job.id);
     jobSteps.clear(job.id);
     jobs.setPending(job.id, null);
-    if (aborted) workCards.jobStopped(job.id);
+    if (aborted) desk.cards.jobStopped(job.id);
     jobs.update(job.id, { status: failed ? 'error' : 'done' });
     if (lastRead?.jobId === job.id) lastRead = null;
     const requestId = requestByJob.get(job.id);
@@ -2119,8 +2341,8 @@ export function createBroker({
   /** Keeps the cards and the session list in step with one session; `key` names work other than the brain's own. */
   const followWork = (hostId, sessionId, { type, data }) => {
     const toolKey = `${workKey(hostId, sessionId)}:${data.id}`;
-    const isBrain = Boolean(brain?.isBrain(hostId, sessionId));
-    if (isBrain && brainTakenBack && type !== 'session.execution.started') return;
+    const isBrain = Boolean(brainChat(hostId, sessionId)?.current);
+    if (brainTakenBack && brain?.isBrain(hostId, sessionId) && type !== 'session.execution.started') return;
     const job = isBrain ? null : jobs.findBySession(hostId, sessionId);
     const key = job?.id ?? workKey(hostId, sessionId);
     switch (type) {
@@ -2130,42 +2352,55 @@ export function createBroker({
       case 'session.tool.called': {
         const { text, waits } = plainStep(toolKey, data.input);
         sessionList.toolCalled(hostId, sessionId, text);
-        if (isBrain) workCards.toolStarted(toolKey, text, { waits });
-        else workCards.jobToolStarted(key, toolKey, text);
+        if (isBrain) desk.cards.toolStarted(toolKey, text, { waits });
+        else desk.cards.jobToolStarted(key, toolKey, text);
         return;
       }
       case 'session.tool.success':
       case 'session.tool.failed':
-        if (isBrain) workCards.toolFinished(toolKey);
-        else workCards.jobToolFinished(key, toolKey);
+        if (isBrain) desk.cards.toolFinished(toolKey);
+        else desk.cards.jobToolFinished(key, toolKey);
         return;
       case 'session.step.started':
-        if (isBrain) workCards.toolsFinished();
-        else workCards.jobToolsFinished(key);
+        if (isBrain) desk.cards.toolsFinished();
+        else desk.cards.jobToolsFinished(key);
         return;
       case 'session.execution.started':
-        if (isBrain) workCards.workStarted();
+        if (isBrain) desk.cards.workStarted();
         return;
       default: {
         const status = WORK_ENDINGS[type];
         if (!status || job) return;
-        if (isBrain) workCards.workEnded(status);
-        else workCards.detachedEnded(key, status);
+        if (isBrain) desk.cards.workEnded(status);
+        else desk.cards.detachedEnded(key, status);
       }
     }
   };
 
+  /** The chat whose brain a session is or was. */
+  const brainChat = (hostId, sessionId) => chats?.chatOf(hostId, sessionId) ?? (brain?.isBrain(hostId, sessionId) ? { chatId: chats?.activeId, current: true } : null);
+  const chatOfSession = (hostId, sessionId) => brainChat(hostId, sessionId)?.chatId ?? jobs.findBySession(hostId, sessionId)?.chatId;
+
+  /** What a session does belongs to the chat it was started from, whichever is on the screen. */
   const onHubEvent = (hostId, event) => {
+    const data = event?.data ?? {};
+    const parentId = event?.type === 'session.created' ? (data.info?.parentID ?? data.parentID) : null;
+    const chatId = chatOfSession(hostId, parentId ?? data.sessionID ?? data.form?.sessionID);
+    if (chatId) desk.run(chatId, () => handleHubEvent(hostId, event));
+    else desk.outside(() => handleHubEvent(hostId, event));
+  };
+
+  const handleHubEvent = (hostId, event) => {
     const data = event?.data ?? {};
     const sessionId = data.sessionID ?? data.form?.sessionID;
     if (event?.type) sessionList.onEvent(hostId, event);
     if (event?.type && sessionId) followWork(hostId, sessionId, { type: event.type, data });
-    if (event?.type === 'session.created' && brain?.isBrain(hostId, data.info?.parentID ?? data.parentID)) {
+    if (event?.type === 'session.created' && brainChat(hostId, data.info?.parentID ?? data.parentID)) {
       followBrainChild(hostId, data);
       return;
     }
     if (!sessionId) return;
-    if (brain?.isBrain(hostId, sessionId)) {
+    if (brainChat(hostId, sessionId)) {
       onBrainEvent(hostId, event);
       return;
     }
@@ -2242,7 +2477,7 @@ export function createBroker({
           void autoApprove(job, data, { pending, line, spoken, rule, via: 'always' });
           return;
         }
-        if (grantHolds()) {
+        if (desk.isShown() && grantHolds()) {
           if (tier !== 'irreversible') {
             void autoApprove(job, data, { pending, line, spoken, rule, via: 'grant' });
             return;
@@ -2276,7 +2511,7 @@ export function createBroker({
       if (job.hostId !== hostId || (job.status !== 'running' && job.status !== 'waiting')) continue;
       try {
         const status = await hosts.execute(hostId, 'session.status', { sessionId: job.sessionId });
-        if (status.sessionStatus?.type === 'idle') await finishJob(job);
+        if (status.sessionStatus?.type === 'idle') await desk.run(job.chatId, () => finishJob(job));
       } catch (error) {
         logger.warn(`[vega] could not refresh ${job.title}:`, error.message);
       }
@@ -2291,6 +2526,7 @@ export function createBroker({
           platform: String(message.platform ?? 'web'),
           hears: Boolean(talker) && Array.isArray(message.capabilities) && message.capabilities.includes('utterance'),
           work: Array.isArray(message.capabilities) && message.capabilities.includes('work'),
+          chats: Boolean(chats) && Array.isArray(message.capabilities) && message.capabilities.includes('chats'),
           media: Array.isArray(message.capabilities) && message.capabilities.includes('media'),
           // Asks for Face ID when a spoken yes needs the owner's face.
           confirms: Array.isArray(message.capabilities) && message.capabilities.includes('confirm'),
@@ -2300,9 +2536,10 @@ export function createBroker({
         });
         send(ws, stateFor(ws));
         send(ws, jobsMessage());
-        send(ws, { type: 'pending', item: currentPending() });
+        send(ws, { type: 'pending', item: pendingFor(clients.get(ws)) });
+        if (clients.get(ws).chats) send(ws, desk.message());
         if (clients.get(ws).work) {
-          send(ws, { type: 'work', cards: workCards.list() });
+          send(ws, { type: 'work', cards: desk.cards.list() });
           if (sessionList.current().length > 0) send(ws, sessionsMessage(sessionList.current()));
           void sessionList.refresh();
         }
@@ -2339,13 +2576,13 @@ export function createBroker({
         return;
       case 'text':
         if (Array.isArray(message.files) && message.files.length > 0) {
-          void handleFiles(ws, String(message.text ?? '').trim(), message.files.slice(0, MAX_SHOWN_FILES), { share: message.share === true }).catch((error) => logger.warn('[vega] sent files were not taken:', error.message));
+          takeInput(() => handleFiles(ws, String(message.text ?? '').trim(), message.files.slice(0, MAX_SHOWN_FILES), { share: message.share === true }));
           return;
         }
-        void handleText(ws, String(message.text ?? '').trim(), { share: message.share === true });
+        takeInput(() => handleText(ws, String(message.text ?? '').trim(), { share: message.share === true }));
         return;
       case 'utterance':
-        void handleUtterance(ws, message);
+        takeInput(() => handleUtterance(ws, message));
         return;
       case 'interrupt':
         if (clients.get(ws)?.hears) {
@@ -2371,6 +2608,13 @@ export function createBroker({
       case 'approve':
       case 'answer':
         void handleScreenReply(ws, message);
+        return;
+      case 'chat.new':
+      case 'chat.open':
+      case 'chat.reset':
+      case 'chat.rename':
+      case 'chat.archive':
+        if (chats) moveChat(ws, message.type.slice('chat.'.length), message);
         return;
       default:
     }
@@ -2419,7 +2663,7 @@ export function createBroker({
     const { clientId } = clients.get(ws);
     const startedAt = now() - (Number(message.startedAgoMs) || 0);
     const before = latestUtterance;
-    const joins = before?.answered === false && before.clientId === clientId && !answersWhatWasRead(text, startedAt);
+    const joins = before?.answered === false && before.clientId === clientId && !answersWhatWasRead(text, startedAt) && !(message.final && chatCommand(text));
     if (!message.final && !text && !joins) return;
     claimOwner(ws);
     armSleep();
@@ -2462,6 +2706,7 @@ export function createBroker({
     if (lastRead) lastRead.userSpoke = true;
     await wake();
     if (utterance.joined) return;
+    if (obeyChatCommand(utterance.text, { withdraw: () => withdrawLine(line), write: () => transcript('user', utterance.text, true, line) })) return;
     conversationLog.write('user', { text: utterance.text });
     transcript('user', utterance.text, true, line);
     await answerOrForward(utterance.text, {}, utterance.startedAt, () => void talk(utterance));
@@ -2496,6 +2741,7 @@ export function createBroker({
     if (!text) return;
     claimOwner(ws, from);
     const live = await wake();
+    if (obeyChatCommand(text, { write: () => transcript('user', text, true) })) return;
     conversationLog.write('user', { text, typed: true });
     if (brain) {
       transcript('user', text, true);
@@ -2549,7 +2795,7 @@ export function createBroker({
     const reply = message.type === 'answer'
       ? { answer: String(message.answer ?? '') }
       : { decision: message.decision === 'approve' ? 'once' : 'reject' };
-    const result = await replyToPending(job, pending, reply, 'screen');
+    const result = await desk.run(desk.chatIdOf(job), () => replyToPending(job, pending, reply, 'screen'));
     if (!result.ok) send(ws, { type: 'error', itemId: message.itemId, message: result.reason });
     if (always) await releaseCovered();
   };
@@ -2595,7 +2841,7 @@ export function createBroker({
     for (const job of jobs.list()) {
       const { pending } = job;
       if (!pending?.approvalType || !alwaysHolds(pending.approvalType)) continue;
-      const result = await replyToPending(job, pending, { decision: 'once' }, 'always');
+      const result = await desk.run(desk.chatIdOf(job), () => replyToPending(job, pending, { decision: 'once' }, 'always'));
       if (!result.ok) logger.warn('[vega] always-approved request stays on screen:', result.reason);
     }
   };
@@ -2664,7 +2910,8 @@ export function createBroker({
     unsubscribers.push(hosts.subscribe(host.id, (event) => onHubEvent(host.id, event)));
   }
   unsubscribers.push(jobs.onChange(publishJobs));
-  workCards.syncJobs(jobs.list());
+  desk.syncJobs(jobs.list());
+  if (chats) bindBrain();
   engine = pickEngine();
   for (const host of hosts.list()) void refreshHostJobs(host.id);
 
@@ -2695,7 +2942,7 @@ export function createBroker({
         publishState();
         const sleepUnlessBack = () => {
           if (owner) return;
-          if (!ownerAsks.current()) return void goToSleep();
+          if (!shownAsk()) return void goToSleep();
           ownerGoneTimer = timers.setTimeout(sleepUnlessBack, CLIENT_GONE_GRACE_MS);
         };
         timers.clearTimeout(ownerGoneTimer);
@@ -2705,8 +2952,8 @@ export function createBroker({
     clearHistory,
     media,
     phone: {
-      isBrain: (sessionId) => Boolean(brain?.isBrain(LOCAL_HOST_ID, sessionId)),
-      execute: phoneBridge.execute,
+      isBrain: (sessionId) => Boolean(brainChat(LOCAL_HOST_ID, sessionId)),
+      execute: (action, input, options) => desk.run(brainChat(LOCAL_HOST_ID, options?.sessionId)?.chatId, () => phoneBridge.execute(action, input, options)),
     },
     handleToolCall,
     onHubEvent,

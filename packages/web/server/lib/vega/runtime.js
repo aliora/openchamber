@@ -17,6 +17,7 @@ import { createTodayApprovals } from './today-approvals.js';
 import { createApprovalAudit } from './approval-audit.js';
 import { createBroker } from './broker.js';
 import { resolveGeminiKey } from './config.js';
+import { createChats } from './chats.js';
 import { createConversationLog } from './conversation-log.js';
 import { createFallbackBrain } from './fallback-brain.js';
 import { createFastTalker } from './fast-talker.js';
@@ -83,6 +84,12 @@ export function createVegaRuntime({
   let starting = null;
   let stopped = false;
   let routeBrainSend = null;
+  let chats = null;
+  // Opened with Vega's first use: that is when the history there was becomes a chat.
+  const openChats = () => {
+    chats ??= createChats({ dir: path.join(vegaDir, 'chats'), legacyDir: path.join(vegaDir, 'conversations'), log: conversationLog, logger });
+    return chats;
+  };
 
   const refreshSettings = async () => {
     settings = readVegaSettings(await readSettingsFromDiskMigrated());
@@ -157,6 +164,8 @@ export function createVegaRuntime({
       warmUpPrompt: EXPLAIN_WARM_UP_PROMPT,
       maxTurns: READER_MAX_TURNS,
     });
+    openChats();
+    const isAnyBrain = (id) => brain.isBrain(LOCAL_HOST_ID, id) || Boolean(chats.chatOf(LOCAL_HOST_ID, id));
     const brain = createBrain({
       hosts: vegaHosts,
       homeFor,
@@ -165,6 +174,7 @@ export function createVegaRuntime({
       permissionModeFor: () => ({ permissionMode: 'auto' }),
       brainModel: () => settings.brainModel,
       outputDir: path.join(mediaDir, 'out'),
+      onOpened: chats.setBrain,
     });
     const talker = createFastTalker({
       hosts: vegaHosts,
@@ -173,12 +183,12 @@ export function createVegaRuntime({
       model: () => settings.talkerModel,
     });
     routeBrainSend = ({ callerSessionId, sessionId }) =>
-      brain.isBrain(LOCAL_HOST_ID, callerSessionId)
+      isAnyBrain(callerSessionId)
         ? mainSessionFor({
             sessionId,
             parentOf: (id) => vegaHosts.sessionParent(LOCAL_HOST_ID, id),
             isHome: (id) => vegaHome.isHome(LOCAL_HOST_ID, id),
-            isBrain: async (id) => brain.isBrain(LOCAL_HOST_ID, id) || isBrainTitle(await vegaHosts.sessionTitle(LOCAL_HOST_ID, id)),
+            isBrain: async (id) => isAnyBrain(id) || isBrainTitle(await vegaHosts.sessionTitle(LOCAL_HOST_ID, id)),
           })
         : sessionId;
     const speakLocally =
@@ -239,7 +249,7 @@ export function createVegaRuntime({
       todayApprovals,
       // Without UI auth on a LAN-exposed server anyone on the network could open the grant.
       isConversationGrantAllowed: () => Boolean(uiAuthController?.enabled) || !isUnsafeUnauthenticatedLanAllowed(env),
-      conversationLog,
+      chats,
       mediaDir,
       phoneQueueFile: path.join(vegaDir, 'phone-queue.json'),
       platform,
@@ -345,7 +355,7 @@ export function createVegaRuntime({
       const running = broker ?? (await starting?.catch(() => null));
       if (running) await running.clearHistory();
       else {
-        conversationLog.clear();
+        openChats().log.clear();
         await clearMedia(mediaDir);
       }
     },

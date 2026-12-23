@@ -117,6 +117,53 @@ describe('brain', () => {
     expect(brain.sessionId).not.toBe('ses_late');
   });
 
+  it('goes on in the saved session of a chat, with the brief again and without the history', async () => {
+    const hosts = fakeHosts();
+    const brain = makeBrain(hosts);
+    brain.bind('a', { hostId: 'local', sessionId: 'ses_saved' });
+    expect(brain.isBrain('local', 'ses_saved')).toBe(true);
+    await brain.send('bir', { history: 'ÖNCEKİ' });
+    await brain.send('iki');
+    expect(hosts.createBrainSession).not.toHaveBeenCalled();
+    expect(hosts.sent).toEqual([{ sessionId: 'ses_saved', prompt: `${VOICE_BRIEF}\n\nbir` }, { sessionId: 'ses_saved', prompt: 'iki' }]);
+  });
+
+  it('opens a new session with the history only when the saved one is gone', async () => {
+    const hosts = fakeHosts();
+    const execute = hosts.execute.getMockImplementation();
+    hosts.execute.mockImplementationOnce(async () => Promise.reject(new Error('busy'))).mockImplementationOnce(async () => Promise.reject(new Error('Session not found'))).mockImplementation(execute);
+    hosts.getJson = vi.fn(async () => ({ id: 'ses_saved' }));
+    const opened = [];
+    const brain = makeBrain(hosts, { onOpened: (...args) => opened.push(args) });
+    brain.bind('a', { hostId: 'local', sessionId: 'ses_saved' });
+    await expect(brain.send('bir', { history: 'ÖNCEKİ' })).rejects.toThrow('busy');
+    expect(hosts.createBrainSession).not.toHaveBeenCalled();
+    hosts.getJson.mockRejectedValue(new Error('Bu Mac: HTTP 404'));
+    await brain.send('bir', { history: 'ÖNCEKİ' });
+    expect(hosts.sent).toEqual([{ sessionId: 'ses_0', prompt: `ÖNCEKİ\n\n${VOICE_BRIEF}\n\nbir` }]);
+    expect(opened).toEqual([['a', { hostId: 'local', sessionId: 'ses_0' }]]);
+  });
+
+  it('delivers a sentence to the chat it was said in when another chat is opened meanwhile', async () => {
+    const hosts = fakeHosts();
+    let finishOpening;
+    hosts.createBrainSession.mockImplementationOnce(() => new Promise((resolve) => (finishOpening = () => resolve({ sessionId: 'ses_a' }))));
+    const opened = [];
+    const brain = makeBrain(hosts, { onOpened: (chatId, { sessionId }) => opened.push([chatId, sessionId]) });
+    brain.bind('a');
+    const here = brain.here();
+    const sending = here.send('bir');
+    await vi.waitFor(() => expect(finishOpening).toBeTypeOf('function'));
+    brain.bind('b', { hostId: 'local', sessionId: 'ses_b' });
+    finishOpening();
+    await sending;
+    await here.send('iki');
+    expect(hosts.sent.map(({ sessionId }) => sessionId)).toEqual(['ses_a', 'ses_a']);
+    expect(opened).toEqual([['a', 'ses_a']]);
+    expect(here.sessionId).toBe('ses_a');
+    expect(brain.sessionId).toBe('ses_b');
+  });
+
   it('knows a brain session by its title', () => {
     expect(isBrainTitle(brainTitle(new Date(2026, 11, 22, 9, 5)))).toBe(true);
     expect(isBrainTitle('Vega')).toBe(false);
