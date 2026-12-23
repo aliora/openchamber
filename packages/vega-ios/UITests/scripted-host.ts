@@ -53,13 +53,14 @@ const pending = new Map<string, Item>([
 ]);
 
 // The files of the folder by name; a name like `photo.1200x900.jpg` or `clip.720x1280.6s.mp4` carries the measures.
-const KINDS: Record<string, [kind: string, mime: string]> = {
+type Kind = [kind: string, mime: string];
+const KINDS = new Map<string, Kind>(Object.entries({
   '.png': ['image', 'image/png'], '.jpg': ['image', 'image/jpeg'], '.gif': ['image', 'image/gif'], '.mp4': ['video', 'video/mp4'],
   '.mp3': ['audio', 'audio/mpeg'], '.pdf': ['file', 'application/pdf'], '.csv': ['file', 'text/csv'], '.txt': ['file', 'text/plain'],
-};
+} satisfies { [extension: string]: Kind }));
 const folder = process.argv[3];
-const files = new Map((folder ? readdirSync(folder) : []).filter((name) => KINDS[extname(name)]).sort().map((name) => {
-  const [kind, mime] = KINDS[extname(name)];
+const files = new Map((folder ? readdirSync(folder) : []).filter((name) => KINDS.has(extname(name))).sort().map((name) => {
+  const [kind, mime] = KINDS.get(extname(name))!;
   const [, width, height] = name.match(/\.(\d+)x(\d+)\./) ?? [];
   const duration = name.match(/\.(\d+)s\./)?.[1];
   const item: Media = { id: `f-${name}`, kind, name, mime, size: Bun.file(join(folder, name)).size, ...(width && { width: Number(width), height: Number(height) }), ...(duration && { duration: Number(duration) }) };
@@ -76,8 +77,9 @@ const RICH = [
 
 const serveMedia = async (request: Request, id: string) => {
   if (request.method === 'POST') {
+    // SAFETY: only the UI tests' own app posts here, and it always sends a name and a size.
     const { name, size } = await request.json() as { name: string; size: number };
-    const [kind, mime] = KINDS[extname(name).toLowerCase()] ?? ['file', 'application/octet-stream'];
+    const [kind, mime] = KINDS.get(extname(name).toLowerCase()) ?? ['file', 'application/octet-stream'];
     const item: Media = { id: `u${uploads.size + 1}`, kind, name, mime, size };
     uploads.set(item.id, { item, body: Buffer.alloc(0) });
     return Response.json({ id: item.id, offset: 0 });
@@ -154,7 +156,7 @@ const face = async (result: 'match' | 'nomatch') => {
 };
 // An answered request never comes back, so every showing is a new one.
 let mailId = '';
-const scenes: Record<string, () => void | Promise<void>> = {
+const scenes = {
   empty: () => { show({ type: 'jobs', jobs: [] }); show({ type: 'work', cards: [] }); show({ type: 'sessions', hosts: [] }); show({ type: 'history', lines: [] }); },
   talk: () => { reset(); show({ type: 'work', cards: [] }); },
   work: () => { reset(); show({ type: 'work', cards: [card()] }); show({ type: 'sessions', hosts: sessionHosts().slice(1) }); },
@@ -249,7 +251,7 @@ Bun.serve({
   hostname: '127.0.0.1',
   fetch(request, server) {
     const { pathname } = new URL(request.url);
-    const scene = pathname.startsWith('/scene/') && scenes[pathname.slice('/scene/'.length)];
+    const scene = pathname.startsWith('/scene/') && new Map<string, () => void | Promise<void>>(Object.entries(scenes)).get(pathname.slice('/scene/'.length));
     if (scene) {
       void scene();
       return new Response('ok\n');
