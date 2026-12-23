@@ -238,14 +238,15 @@ describe('createHostRegistry', () => {
   it('streams global events and reconnects after a drop, telling the caller', async () => {
     const host = await startHost();
     const reconnects = [];
+    const disconnects = [];
     const registry = makeRegistry({
       hosts: [{ id: 'pi5', label: 'Pi5', url: host.url }],
       onReconnect: (hostId) => reconnects.push(hostId),
+      onDisconnect: (hostId) => disconnects.push(hostId),
     });
     const events = [];
     registry.subscribe('pi5', (event) => events.push(event));
-    await waitFor(() => host.connectedStreams() === 1);
-    expect(registry.list()[0].online).toBe(true);
+    await waitFor(() => host.connectedStreams() === 1 && registry.list()[0].online);
 
     host.emit({ type: 'session.execution.succeeded', data: { sessionID: 's-1' } });
     await waitFor(() => events.length === 1);
@@ -254,6 +255,7 @@ describe('createHostRegistry', () => {
     host.dropStreams();
     await waitFor(() => reconnects.length === 1, 4000);
     expect(reconnects).toEqual(['pi5']);
+    expect(disconnects).toEqual(['pi5']);
   });
 });
 

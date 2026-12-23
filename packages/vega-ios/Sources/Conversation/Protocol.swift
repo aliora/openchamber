@@ -99,6 +99,11 @@ enum ServerMessage {
     case history([Line])
     case jobs([Job])
     case jobStep(jobId: String, JobStep?)
+    /// What Vega handed over, instead of `jobs`, from a server that knows the `work` capability.
+    case work([WorkCard])
+    case workCard(WorkCard)
+    case workWithdrawn(String)
+    case sessions([SessionHost])
     case pending(PendingItem?)
     /// `itemId` names the card whose answer could not be carried out.
     case error(String, itemId: String?)
@@ -109,6 +114,13 @@ enum ServerMessage {
     private struct History: Decodable { let lines: [Line] }
     private struct Jobs: Decodable { let jobs: [Job] }
     private struct Step: Decodable { let jobId: String, step: JobStep? }
+    private struct Work: Decodable { let cards: [WorkCard] }
+    private struct Changed: Decodable { let card: WorkCard }
+    private struct Withdrawn: Decodable {
+        struct Card: Decodable { let id: String, status: String }
+        let card: Card
+    }
+    private struct Sessions: Decodable { let hosts: [SessionHost] }
     private struct Pending: Decodable { let item: PendingItem? }
     private struct Problem: Decodable { let message: String, itemId: String? }
     private struct Names: Decodable { let names: [String] }
@@ -122,6 +134,10 @@ enum ServerMessage {
         case "history": body(History.self).map { .history($0.lines) }
         case "jobs": body(Jobs.self).map { .jobs($0.jobs) }
         case "job.step": body(Step.self).map { .jobStep(jobId: $0.jobId, $0.step) }
+        case "work": body(Work.self).map { .work($0.cards) }
+        case "work.card": body(Changed.self).map { .workCard($0.card) }
+            ?? body(Withdrawn.self).flatMap { $0.card.status == "withdrawn" ? .workWithdrawn($0.card.id) : nil }
+        case "sessions": body(Sessions.self).map { .sessions($0.hosts) }
         case "pending": body(Pending.self).map { .pending($0.item) }
         case "error": body(Problem.self).map { .error($0.message, itemId: $0.itemId) }
         case "names": body(Names.self).map { .names($0.names) }
@@ -156,7 +172,7 @@ enum ClientMessage {
     var json: String {
         let body: [String: Any] = switch self {
         case .hello(let clientId):
-            ["type": "hello", "clientId": clientId, "platform": "ios", "capabilities": ["utterance"]]
+            ["type": "hello", "clientId": clientId, "platform": "ios", "capabilities": ["utterance", "work"]]
         case .wake(let rejoin):
             ["type": "wake", "rejoin": rejoin]
         case .sleep:

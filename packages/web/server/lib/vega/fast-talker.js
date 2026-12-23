@@ -9,9 +9,12 @@ const MAX_TURNS = 40;
 const SILENCE_TIMEOUT_MS = 5000;
 // Starting the process on a small machine takes longer than an answer may.
 const WARM_UP_TIMEOUT_MS = 20000;
-// An answer is short, and stopping it ends the process: a cold start costs more than letting it finish unheard.
+// Stopping an answer ends the process: a cold start costs more than letting it finish unheard.
 const FINISH_TIMEOUT_MS = 3000;
+// A turn that is still silent after this will not end by itself.
+const STUCK_TIMEOUT_MS = 60000;
 const UNHEARD_NOTE = 'Önceki cevabın duyulmadı, içinde devrettiğin iş başlatılmadı. Şimdiki cümleyi baştan cevapla, iş gerekiyorsa yeniden devret.';
+const LATE_NOTE = 'Önceki cümleye geç kaldın, onu beyin üstlendi; o işi yeniden devretme.';
 const WARM_UP_PROMPT = 'Hazırlık turu. Yalnız "Hazırım." yaz.';
 
 // Thinking comes before the first word and has no off switch; the least effort and asking for none nearly end it.
@@ -51,6 +54,7 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
   let turn = null;
   let newest = 0;
   let unheard = false;
+  let late = false;
 
   let saving = Promise.resolve();
   const saveState = () => {
@@ -87,13 +91,15 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
   };
 
   /** Nobody waits for the running answer any more; it may finish unheard. */
-  const abandon = () => {
-    if (!turn) return;
+  const abandon = (status = 'replaced') => {
+    if (!turn || turn.abandoned) return;
     timers.clearTimeout(turn.timer);
+    turn.timer = timers.setTimeout(() => stop(status), STUCK_TIMEOUT_MS);
     turn.abandoned = true;
     turn.onSentence = () => {};
-    turn.resolve({ status: 'replaced' });
-    unheard = true;
+    turn.resolve({ status });
+    if (status === 'slow') late = true;
+    else unheard = true;
   };
 
   /** Stopping a turn ends the process, so the next one starts cold. */
@@ -117,7 +123,7 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
 
   const waitForWords = (ms) => {
     timers.clearTimeout(turn.timer);
-    turn.timer = timers.setTimeout(() => stop('slow'), ms);
+    turn.timer = timers.setTimeout(() => abandon('slow'), ms);
   };
 
   const exchange = async (prompt, { history, onSentence }) => {
@@ -180,15 +186,15 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
         abandon();
         const finished = turn ? await settlesWithin(turn.ended, FINISH_TIMEOUT_MS) : true;
         if (id !== newest) return { status: 'replaced' };
-        if (!finished) await stop('replaced');
-        if (id !== newest) return { status: 'replaced' };
+        if (!finished) return { status: 'slow' };
         await open();
       } catch (error) {
         return { status: 'failed', error: error.message };
       }
       if (id !== newest) return { status: 'replaced' };
-      const note = unheard || joined ? UNHEARD_NOTE : '';
+      const note = unheard || joined ? UNHEARD_NOTE : late ? LATE_NOTE : '';
       unheard = false;
+      late = false;
       const prompt = [snapshot, note, NO_THINKING_NOTE, `Kullanıcı: ${text}`].filter(Boolean).join('\n\n');
       const outcome = await exchange(prompt, { history, onSentence });
       if (outcome.status === 'done' && state.turns >= MAX_TURNS) void warm(history).catch(() => {});
@@ -208,6 +214,7 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
       state = {};
       warmed = false;
       unheard = false;
+      late = false;
       await saving;
       await fs.rm(stateFile, { force: true });
     },

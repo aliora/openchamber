@@ -1,15 +1,26 @@
 import Foundation
 
-/// The one conversation: its lines and the jobs that started in it.
+/// The one conversation: its lines and the work that started in it.
 struct Chat {
     enum Entry: Identifiable, Equatable {
         case line(Line)
         case job(Job)
+        case work(WorkCard)
 
         var id: String {
             switch self {
             case .line(let line): "line:\(line.id)"
             case .job(let job): "job:\(job.id)"
+            case .work(let card): "work:\(card.id)"
+            }
+        }
+
+        /// The host's clock in ms; a job of an old host may not say when it began.
+        fileprivate var began: Double {
+            switch self {
+            case .line(let line): line.at ?? -.infinity
+            case .job(let job): job.startedAt ?? .infinity
+            case .work(let card): card.startedAt
             }
         }
     }
@@ -18,6 +29,10 @@ struct Chat {
 
     private(set) var lines: [Line] = []
     var jobs: [Job] = []
+    /// Nil from a host that does not send cards; its jobs are shown instead.
+    var cards: [WorkCard]?
+    /// Vega's lines that came in just now and are still being written out.
+    private(set) var arriving: Set<String> = []
 
     mutating func receive(_ line: Line) {
         if line.final, line.text.isEmpty {
@@ -28,7 +43,29 @@ struct Chat {
             lines[index] = line
         } else {
             lines = (lines + [line]).suffix(Self.limit)
+            if !line.isUser { arriving.insert(line.id) }
         }
+    }
+
+    mutating func arrived(_ lineId: String) {
+        arriving.remove(lineId)
+    }
+
+    mutating func receive(_ card: WorkCard) {
+        guard let index = cards?.firstIndex(where: { $0.id == card.id }) else {
+            cards = (cards ?? []) + [card]
+            return
+        }
+        cards?[index] = card
+    }
+
+    mutating func withdraw(_ cardId: String) {
+        cards?.removeAll { $0.id == cardId }
+    }
+
+    /// The card to speak of when there is room for one: the one that waits for the user, or else the latest running.
+    var currentWork: WorkCard? {
+        cards?.last { $0.status == .waiting } ?? cards?.last { $0.status == .running }
     }
 
     /// The host's saved lines replace every finished one; a line still being written stays after them.
@@ -47,19 +84,19 @@ struct Chat {
         jobs[index].step = step
     }
 
-    /// Oldest first. A job stands after the last line sent before it began, both on the host's clock.
+    /// Oldest first. Work stands after the last line sent before it began, both on the host's clock.
     var entries: [Entry] {
-        var waiting = jobs.sorted { ($0.startedAt ?? .infinity) < ($1.startedAt ?? .infinity) }[...]
+        var waiting = (cards?.map(Entry.work) ?? jobs.map(Entry.job)).sorted { $0.began < $1.began }[...]
         var entries: [Entry] = []
         var clock = -Double.infinity
         for line in lines {
             clock = line.at ?? clock
-            while let job = waiting.first, (job.startedAt ?? .infinity) < clock {
-                entries.append(.job(job))
+            while let work = waiting.first, work.began < clock {
+                entries.append(work)
                 waiting.removeFirst()
             }
             entries.append(.line(line))
         }
-        return entries + waiting.map(Entry.job)
+        return entries + waiting
     }
 }

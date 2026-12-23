@@ -43,7 +43,10 @@ shows the conversation, the jobs and anything waiting for an answer.
   and write.
 - `hosts.js` reaches OpenChamber hosts, `jobs.js` persists followed jobs,
   `activity.js` turns a job's tool call into a screen line and a card step,
-  `job-steps.js` holds the step each job is on, `media.js` finds
+  `job-steps.js` holds the step each job is on, `work-cards.js` keeps the work
+  the brain was given as cards with their steps and sub-sessions,
+  `session-list.js` reads the sessions of every host for a client that lists
+  them, `media.js` finds
   picture and clip paths and resolves them inside the allowed directories,
   `critical.js` sorts permission requests into `voice`, `conversation` and
   `irreversible` (`classifyPermission`), `approval-audit.js` writes the
@@ -135,6 +138,16 @@ text was noise. Vega's lines then also carry
 fast answer and `ack` for the short line that covers a wait. A `vega` line can
 be withdrawn as a `user` line can, when the sentence it answers went on before
 the line was heard. Without the capability nothing in the protocol changes.
+A client that draws work sends `capabilities: ['work']`. After `hello` it gets
+`work {cards}` and `sessions {hosts}`, then `work.card {card}` at every change of
+a card and `sessions {hosts}` when a list changed. A card is `{id, title, status,
+startedAt, endedAt?, steps, dropped?}`, with status `queued`, `running`,
+`waiting`, `done`, `error` or `stopped`; a step is `{id, text, status, steps?}`
+and holds `steps` when it is a sub-session. A card with status `withdrawn`
+carries only its `id` and is removed. `dropped` counts early steps left out. A
+host is `{id, label, online, sessions}` and a session `{id, title, status,
+parentID?, step?, updatedAt}`; an unreachable host is listed with
+`online: false`. A client without the capability gets none of these messages.
 `at` is the server's clock in milliseconds: when a line was first sent, or
 written for a history line. Clients place job cards between lines by it, so
 lines and jobs (`startedAt`) are ordered on one clock.
@@ -246,6 +259,19 @@ lines and jobs (`startedAt`) are ordered on one clock.
   none, the card says only that the job runs. Of a shell command the step holds
   the program and its subcommand, never the arguments, which may hold a
   password in a form `maskSecrets` does not know.
+- The text of a card step and of a listed session's step is one of the fixed
+  Turkish lines of `stepText` (`activity.js`). It never holds a command, a path
+  or an argument: these lines also show on a locked phone. Titles go through
+  `maskSecrets`.
+- `work.card` carries the whole card. A client replaces what it has under the
+  `id`, so a lost message costs one update and never leaves a card wrong.
+- A card opens when a sentence goes to the brain and is saved when it opens and
+  closes. A card read back open after a restart is `stopped`: nobody follows
+  its session any more.
+- Work goes on after the call ends. Its card then follows the brain session
+  until that session ends, as does work still queued in it.
+- `/api/sessions/summary` is read only while a client with `work` is connected,
+  and at most every 2 s per host.
 - Media (G5) opens from `show_media`, from a picture or clip a job's write
   tool produced (sent after `session.tool.success`), and from paths in a
   tool's output or a finished job's last message. Only this server's files
@@ -403,7 +429,14 @@ lines and jobs (`startedAt`) are ordered on one clock.
   hands over in `<devret>`, which goes to the brain and is never shown or
   spoken. A turn that fails or writes nothing for 5 s goes to the brain too; on
   a cold process it may take 20 s. The process is started as soon as such a client
-  connects, and a sentence waits for that start.
+  connects, and a sentence waits for that start. A slow turn is not stopped: it
+  finishes unheard, and a sentence said more than 3 s before that goes to the
+  brain. Only a turn that has not ended after a minute more is stopped.
+- Of a brain reply only the text after its last tool is spoken and shown. The
+  sentences before a tool say what it is about to do, and the card shows that.
+- A line whose cloud voice fails goes to the local voice, and back to the cloud
+  when the local one cannot speak, for example while its model downloads. A
+  part that got no voice is skipped; the parts after it are still spoken.
 - For these clients a wait is silent and shown by the state `thinking`, which also
   lasts while the brain works. If nothing at all was heard 4 s after the sentence
   ended, one `ack` line is said, never a second one in the turn. The narrator's
@@ -624,8 +657,9 @@ Interrupting a session ends the process behind it, so the next turn starts
 cold. Measured on 2026-12-22 with sentences that went on after 300 to 1200 ms:
 the median from the second part to the first sound was 3.3 s when the running
 answer was interrupted and 1.8 s when it was left to finish unheard. A sentence
-without a break took 1.5 s. An answer still running after 3 s is
-interrupted. The next prompt says that the earlier answer was not heard and
+without a break took 1.5 s. A small machine needs over 15 s for a cold start,
+longer than the brain needs to answer, so a turn that goes on too long is left
+to finish as well and the sentence goes to the brain. The next prompt says that the earlier answer was not heard and
 its work did not start, because the session remembers it.
 
 ### Why the fast session has low effort and is told not to think
@@ -690,3 +724,11 @@ own, so `vegaVaultDir` defaults to empty. Empty means the manager starts
 without memory and nothing is written. Memory is read once the setting names a
 folder with `🔮 850-Companion/`, and written only when that folder also holds
 `beyin.py`. Tests point it at a temporary folder and never at a real vault.
+
+### Why work cards and not the jobs list
+
+`jobs` holds sub-sessions Vega follows. Most work the brain does has none: it
+runs tools in its own session, and the only sign of that was the narrator's
+spoken line. Turning those turns into jobs would put them into the job store,
+its reports and its reminders, and older clients would show them too. Cards
+stay beside the jobs and take a job in as an indented step.

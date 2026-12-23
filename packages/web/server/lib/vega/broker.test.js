@@ -2189,7 +2189,7 @@ describe('conversation history', () => {
     finishSummary({ summary: 'Silinmiş konuşma.' });
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(env.conversationLog.readHistory()).toEqual({ lines: [], summary: null });
+    expect(env.conversationLog.readHistory()).toEqual({ lines: [], summary: null, work: [] });
   });
 });
 

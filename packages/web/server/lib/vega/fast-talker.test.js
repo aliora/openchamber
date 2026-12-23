@@ -107,24 +107,55 @@ describe('createFastTalker', () => {
     expect(sent.map((prompt) => prompt.includes('iş başlatılmadı'))).toEqual([false, true, false]);
   });
 
-  it('stops an unheard answer that goes on too long and takes nothing that still arrives from it', async () => {
+  it('leaves the sentence to the brain while an unheard answer still runs, and keeps the process', async () => {
     vi.useFakeTimers();
-    const { talker, hosts, sent, event, delta, succeed, answer } = setup();
-    const said = [];
+    const { talker, hosts, sent, event, answer } = setup();
     void talker.say({ text: 'Bir', snapshot: '' }, () => {});
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     event('started');
-    const second = talker.say({ text: 'İki', snapshot: '' }, (sentence) => said.push(sentence));
+    const second = talker.say({ text: 'İki', snapshot: '' }, () => {});
     await vi.advanceTimersByTimeAsync(3000);
+    expect(await second).toEqual({ status: 'slow' });
+    answer('Eski cevap.');
+    const third = talker.say({ text: 'Üç', snapshot: '' }, () => {});
     await vi.waitFor(() => expect(sent).toHaveLength(2));
-    expect(hosts.interruptSession).toHaveBeenCalledWith('local', 'ses_t');
-    delta('Eski cevap. ');
-    succeed();
-    event('interrupted');
     event('started');
     answer('Tamam.');
-    expect((await second).text).toBe('Tamam.');
-    expect(said).toEqual(['Tamam.']);
+    expect((await third).text).toBe('Tamam.');
+    expect(hosts.interruptSession).not.toHaveBeenCalled();
+  });
+
+  it('keeps a slow process, and the next sentence finds it warm', async () => {
+    vi.useFakeTimers();
+    const { talker, hosts, sent, event, answer } = setup();
+    const first = talker.say({ text: 'Bir', snapshot: '' }, () => {});
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(await first).toEqual({ status: 'slow' });
+    event('started');
+    answer('Geç cevap.');
+    const second = talker.say({ text: 'İki', snapshot: '' }, () => {});
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    event('started');
+    answer('Selam.');
+    expect((await second).text).toBe('Selam.');
+    expect(hosts.interruptSession).not.toHaveBeenCalled();
+    expect(hosts.createRestrictedSession).toHaveBeenCalledOnce();
+  });
+
+  it('stops a turn that never ends', async () => {
+    vi.useFakeTimers();
+    const { talker, hosts, sent } = setup();
+    const first = talker.say({ text: 'Bir', snapshot: '' }, () => {});
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(20000);
+    await first;
+    await vi.advanceTimersByTimeAsync(59000);
+    expect(hosts.interruptSession).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(hosts.interruptSession).toHaveBeenCalledWith('local', 'ses_t');
+    void talker.say({ text: 'İki', snapshot: '' }, () => {});
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
   });
 
   it('gives the rules and the earlier talk again when the first turn failed', async () => {

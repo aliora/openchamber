@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The lines and jobs in time order, then whatever waits for the user. It follows the end until the user scrolls up.
+/// The lines and the work in time order, then whatever waits for the user. It follows the end until the user scrolls up.
 struct Transcript: View {
     let conversation: Conversation
     @State private var position = ScrollPosition(edge: .bottom)
@@ -11,11 +11,12 @@ struct Transcript: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 8) {
+            LazyVStack(spacing: 12) {
                 ForEach(conversation.chat.entries) { entry in
                     switch entry {
-                    case .line(let line): LineRow(line: line)
+                    case .line(let line): LineRow(line: line, conversation: conversation)
                     case .job(let job): JobRow(job: job)
+                    case .work(let card): WorkCardView(card: card).transition(.blurReplace)
                     }
                 }
                 if let question = conversation.question {
@@ -25,8 +26,9 @@ struct Transcript: View {
                     PermissionCard(item: permission, approval: conversation.approval).id(permission.id)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 16)
             .padding(.vertical, 12)
+            .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.12), value: conversation.chat.cards?.count)
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -56,7 +58,13 @@ struct Transcript: View {
     }
 
     private var empty: some View {
-        ContentUnavailableView("Vega hazır", systemImage: "waveform", description: Text("Bir şey yaz ya da konuşmaya başla."))
+        VStack(spacing: 12) {
+            AvatarView(state: conversation.connection.status == .online ? .listening : .asleep, level: 0).frame(width: 112, height: 112)
+            Text("Ne yapalım?").font(.title2.weight(.semibold))
+            Text("Yaz ya da dalgaya dokunup konuş.").font(.subheadline).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 24)
+        .multilineTextAlignment(.center)
     }
 
     private func scrollToEnd() {
@@ -66,22 +74,36 @@ struct Transcript: View {
 }
 
 private struct LineRow: View {
+    private static let bubble = RectangleCornerRadii(topLeading: 19, bottomLeading: 19, bottomTrailing: 6, topTrailing: 19)
+
     let line: Line
+    let conversation: Conversation
 
     var body: some View {
         if let html = line.page?.html {
             PageRow(id: line.id, title: line.text, html: html)
-        } else {
+        } else if line.isUser {
             Text(line.text)
-                .font(line.role == "narrator" ? .callout : .body)
-                .foregroundStyle(line.role == "narrator" || line.source == "ack" ? .secondary : .primary)
                 .textSelection(.enabled)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .background(line.isUser ? Color.accentColor.opacity(0.18) : Color(.secondarySystemBackground), in: .rect(cornerRadius: 18))
-                .frame(maxWidth: .infinity, alignment: line.isUser ? .trailing : .leading)
-                .padding(line.isUser ? .leading : .trailing, 44)
-                .accessibilityLabel("\(line.isUser ? "Sen" : "Vega"): \(line.text)")
+                .background(Color.accentColor.opacity(0.22), in: UnevenRoundedRectangle(cornerRadii: Self.bubble))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 44)
+                .accessibilityLabel("Sen: \(line.text)")
+        } else {
+            Group {
+                if conversation.chat.arriving.contains(line.id) {
+                    SpokenText(line: line, conversation: conversation)
+                } else {
+                    Text(line.text).textSelection(.enabled)
+                }
+            }
+            .font(line.role == "narrator" ? .callout : .body)
+            .foregroundStyle(line.role == "narrator" || line.source == "ack" ? .secondary : .primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, 16)
+            .accessibilityLabel("Vega: \(line.text)")
         }
     }
 }

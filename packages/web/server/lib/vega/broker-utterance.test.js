@@ -145,6 +145,25 @@ describe('sentences the client heard itself', () => {
     expect((await hear('u3', 'Yeter mi?')).snapshot).toContain('SONUÇ');
   });
 
+  it.each([
+    ['says only what the brain wrote after its last tool', 'Boş yer 200 gigabayt.', 'Boş yer 200 gigabayt.'],
+    ['says the whole reply when its live text did not arrive in full', 'gigabayt', 'Önce diske bakıyorum.Boş yer 200 gigabayt.'],
+  ])('%s', async (_name, live, expected) => {
+    const { hear, voice, brain, hosts, emit } = await setup();
+    hosts.execute.mockImplementation(async (_host, action) =>
+      action === 'session.messages' ? { messages: [{ text: 'Önce diske bakıyorum.Boş yer 200 gigabayt.' }] } : { projects: [] },
+    );
+    const event = (type, data = {}) => emit({ type, data: { sessionID: 'ses_b', ...data } });
+    (await hear('u1', 'Diskte ne kadar yer var?')).resolve({ status: 'done', text: '', handoff: 'Boş yeri ölç' });
+    await vi.waitFor(() => expect(brain.sent).toHaveLength(1));
+    event('session.execution.started');
+    event('session.text.delta', { delta: 'Önce diske bakıyorum.' });
+    event('session.tool.called', { id: 't1', input: {} });
+    event('session.text.delta', { delta: live });
+    event('session.execution.succeeded');
+    await vi.waitFor(() => expect(voice.spoken).toContain(expected), { timeout: 3000 });
+  });
+
   it('answers an utterance once when it arrives again after a reconnect', async () => {
     const { hear, client, turns } = await setup();
     await hear('u1', 'Selam');
@@ -528,5 +547,101 @@ describe('sentences the client heard itself', () => {
     client.say({ type: 'text', text: 'loglara bak' });
     await vi.waitFor(() => expect(brain.sent).toEqual(['loglara bak']));
     expect(talker.say).not.toHaveBeenCalled();
+  });
+});
+
+describe('a client that shows the work', () => {
+  const WORK = { capabilities: ['utterance', 'work'] };
+  const giveWork = async ({ hear, brain, emit }, id = 'u1', task = 'Testleri çalıştır') => {
+    const sent = brain.sent.length;
+    (await hear(id, task)).resolve({ status: 'done', text: '', handoff: task });
+    await vi.waitFor(() => expect(brain.sent).toHaveLength(sent + 1));
+    emit({ type: 'session.execution.started', data: { sessionID: 'ses_b' } });
+  };
+  const tool = (emit, id, name, input, sessionID = 'ses_b') => {
+    emit({ type: 'session.tool.input.started', data: { sessionID, id, name } });
+    emit({ type: 'session.tool.called', data: { sessionID, id, input } });
+  };
+  const child = { type: 'session.created', data: { sessionID: 'ses_child', info: { id: 'ses_child', parentID: 'ses_b', title: 'Alt iş', directory: '/w' } } };
+  const lastCard = (client) => client.of('work.card').at(-1)?.card;
+
+  it('sees handed over work with its steps in plain words, from start to end', async () => {
+    const app = await setup(WORK);
+    const { client, emit } = app;
+    await giveWork(app);
+    expect(lastCard(client)).toMatchObject({ title: 'Testleri çalıştır', status: 'running', steps: [] });
+    tool(emit, 't1', 'Bash', { command: 'npm test -- --token=gizli123456' });
+    expect(lastCard(client).steps).toMatchObject([{ status: 'running' }]);
+    expect(JSON.stringify(client.of('work.card'))).not.toMatch(/npm|gizli/);
+    emit({ type: 'session.tool.success', data: { sessionID: 'ses_b', id: 't1' } });
+    emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_b' } });
+    expect(lastCard(client)).toMatchObject({ status: 'done', steps: [{ status: 'done' }] });
+    expect(lastCard(client).endedAt).toBeGreaterThan(0);
+  });
+
+  it('sees a sub-session under the step list, waiting for a permission and stopped', async () => {
+    const app = await setup(WORK);
+    const { client, emit } = app;
+    await giveWork(app);
+    emit(child);
+    tool(emit, 'c1', 'Read', { file_path: '/w/a.js' }, 'ses_child');
+    expect(lastCard(client).steps).toMatchObject([{ text: 'Alt iş', status: 'running', steps: [{ status: 'running' }] }]);
+    emit({ type: 'permission.asked', data: { sessionID: 'ses_child', id: 'per_1', action: 'Bash', metadata: { input: { command: 'ls' } } } });
+    expect(lastCard(client)).toMatchObject({ status: 'waiting', steps: [{ status: 'waiting' }] });
+    emit({ type: 'session.execution.interrupted', data: { sessionID: 'ses_child' } });
+    expect(lastCard(client).steps).toMatchObject([{ status: 'stopped' }]);
+  });
+
+  it('sees failed work as failed and work taken back not at all', async () => {
+    const app = await setup(WORK);
+    const { client, emit } = app;
+    await giveWork(app);
+    emit({ type: 'session.execution.failed', data: { sessionID: 'ses_b', error: { message: 'boom' } } });
+    expect(lastCard(client).status).toBe('error');
+    const { id } = lastCard(client);
+    await giveWork(app, 'u2', 'Raporu yaz');
+    const second = lastCard(client).id;
+    expect(second).not.toBe(id);
+    (await app.hear('u3', 'ama kısa olsun')).resolve({ status: 'done', text: '', handoff: null });
+    expect(client.of('work.card').map((message) => message.card).filter((card) => card.id === second).at(-1).status).toBe('withdrawn');
+  });
+
+  it('gets all cards again on a new connection and follows work after the call ended', async () => {
+    const app = await setup(WORK);
+    const { broker, brain, client, emit } = app;
+    await giveWork(app);
+    brain.isBrain = () => false;
+    client.say({ type: 'sleep' });
+    await vi.waitFor(() => expect(client.of('state').at(-1).state).toBe('asleep'));
+    tool(emit, 't1', 'Bash', { command: 'npm test' });
+    const again = new Client();
+    broker.attachClient(again);
+    again.say({ type: 'hello', clientId: 'phone', platform: 'ios', ...WORK });
+    expect(again.of('work').at(-1).cards).toMatchObject([{ status: 'running', steps: [{ status: 'running' }] }]);
+    emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_b' } });
+    expect(lastCard(again).status).toBe('done');
+  });
+
+  it('gets the sessions of every machine, and their changes', async () => {
+    const { client, hosts, emit } = await setup(WORK);
+    await vi.waitFor(() => expect(client.of('sessions').at(-1)?.hosts).toEqual([{ id: 'local', label: 'Mac', online: true, sessions: [] }]));
+    hosts.getJson.mockResolvedValue({ sessions: [{ id: 'ses_x', title: 'Site', state: 'running', updatedAt: Date.now() }, { id: 'ses_t', title: 'Hızlı', state: 'running', updatedAt: Date.now() }] });
+    tool(emit, 'x1', 'Bash', { command: 'npm test' }, 'ses_x');
+    await vi.waitFor(() => expect(client.of('sessions').at(-1).hosts[0].sessions).toMatchObject([{ id: 'ses_x', status: 'running', step: expect.any(String) }]), { timeout: 4000 });
+  });
+
+  it('is left with no cards when the history is cleared', async () => {
+    const app = await setup(WORK);
+    await giveWork(app);
+    await app.broker.clearHistory();
+    expect(app.client.of('work').at(-1).cards).toEqual([]);
+    expect(app.conversationLog.readHistory().work).toEqual([]);
+  });
+
+  it('is the only one told', async () => {
+    const app = await setup();
+    await giveWork(app);
+    tool(app.emit, 't1', 'Bash', { command: 'npm test' });
+    expect(app.client.messages.filter(({ type }) => ['work', 'work.card', 'sessions'].includes(type))).toEqual([]);
   });
 });

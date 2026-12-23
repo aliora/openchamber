@@ -367,11 +367,15 @@ class FallbackVoiceSession extends EventEmitter {
     if (this.#closed) return;
     const epoch = this.#epoch;
     for (const [index, part] of parts.entries()) {
-      const pcm = await part.pcm;
-      if (this.#closed || epoch !== this.#epoch) return;
-      this.#remember('Vega', part.text);
-      this.emit('outputTranscript', { text: index === 0 ? part.text : ` ${part.text}` });
-      await this.#stream(pcm);
+      try {
+        const pcm = await part.pcm;
+        if (this.#closed || epoch !== this.#epoch) return;
+        this.#remember('Vega', part.text);
+        this.emit('outputTranscript', { text: index === 0 ? part.text : ` ${part.text}` });
+        await this.#stream(pcm);
+      } catch (error) {
+        this.#deps.logger.warn('[vega] a line stayed without a voice:', error.message);
+      }
     }
     if (!this.#closed) this.emit('turnComplete');
   }

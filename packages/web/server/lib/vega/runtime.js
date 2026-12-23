@@ -109,6 +109,7 @@ export function createVegaRuntime({
       hosts: [{ id: LOCAL_HOST_ID, label: localHostLabel(), url: localUrl(), headers: internalAuthHeaders() }, ...remoteHosts],
       fetchImpl,
       onReconnect: (hostId) => void broker?.refreshHostJobs(hostId),
+      onDisconnect: (hostId) => broker?.hostChanged(hostId),
     });
     const accountChoice = createAccountChoice(path.join(vegaDir, 'accounts.json'));
     const vegaHome = createVegaHome({ hosts, file: path.join(vegaDir, 'homes.json') });
@@ -177,6 +178,8 @@ export function createVegaRuntime({
         : sessionId;
     const speakLocally =
       platform === 'darwin' ? (text) => speakWithSay(text, { turkishVoice: settings.fallbackVoice }) : (text) => synthesizeWithPiper(text, dictationService);
+    // The first request starts the download, so the model is there before a line needs it.
+    if (platform !== 'darwin') void speakLocally('Hazır.').catch(() => {});
     // The key is read for every line, so one saved while the server runs is used from the next line on.
     const geminiSpeech = (create) => (text) => {
       const apiKey = geminiKey();
