@@ -10,7 +10,7 @@ settings:
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "4"
+    CURRENT_PROJECT_VERSION: "5"
     DEVELOPMENT_LANGUAGE: tr
 targets:
   Vega:
@@ -38,13 +38,15 @@ targets:
         LSApplicationQueriesSchemes: [openchamber]
         NSMicrophoneUsageDescription: "Vega ile konuşmak için mikrofon gerekir."
         NSSpeechRecognitionUsageDescription: "Söylediklerin telefonda yazıya çevrilir."
-        NSCameraUsageDescription: "Bilgisayarındaki eşleştirme kodunu okumak için kamera gerekir."
+        NSCameraUsageDescription: "Eşleştirme kodunu okumak ve Vega'ya fotoğraf göndermek için kamera gerekir."
+        NSPhotoLibraryAddUsageDescription: "Vega'nın gösterdiği resim ve videoları Fotoğraflar'a kaydetmek için gerekir."
         NSFaceIDUsageDescription: "Geri alınamaz işleri onaylamak için Face ID gerekir."
         NSLocalNetworkUsageDescription: "Vega aynı ağdaki bilgisayarına doğrudan bağlanır."
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     dependencies:
       - target: VegaLive
+      - target: VegaShare
   VegaLive:
     type: app-extension
     platform: iOS
@@ -62,6 +64,47 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  VegaShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Share
+      - Sources/App/AppIdentity.swift
+      - Sources/Connection
+      - Sources/Conversation/Protocol.swift
+      - Sources/Conversation/Work.swift
+      - Sources/Media
+      - Sources/Pairing/HostAddress.swift
+      - Sources/Pairing/PairedHost.swift
+      - Sources/Screens/AttachmentStrip.swift
+      - Sources/Screens/MediaProgress.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.agft.vega.share
+    # The paired computer is in the app's part of the Keychain.
+    entitlements:
+      path: Share/VegaShare.entitlements
+      properties:
+        keychain-access-groups: [$(AppIdentifierPrefix)com.agft.vega]
+    info:
+      path: Share/Info.plist
+      properties:
+        CFBundleDisplayName: Vega
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSLocalNetworkUsageDescription: "Vega aynı ağdaki bilgisayarına doğrudan bağlanır."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsMovieWithMaxCount: 20
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
   VegaTests:
     type: bundle.unit-test
     platform: iOS

@@ -1,7 +1,8 @@
 import UIKit
 
 enum AppIdentity {
-    static let bundleId = Bundle.main.bundleIdentifier ?? "com.agft.vega"
+    /// The share menu speaks to the host as the app too.
+    static let bundleId = "com.agft.vega"
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
 
     /// Names this installation to the host. The old app has its own, so pairing here leaves its access alone.

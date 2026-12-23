@@ -32,6 +32,8 @@ struct Transcript: View {
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
+        // A tall picture gets its real height only once it is on screen, after the scroll to its estimated end.
+        .defaultScrollAnchor(isFollowing ? .bottom : .top, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.visibleRect.maxY + $0.contentInsets.bottom } action: { _, distance in
             if distance < Self.endZone { isFollowing = true } else if position.isPositionedByUser { isFollowing = false }
@@ -80,9 +82,19 @@ private struct LineRow: View {
     let conversation: Conversation
 
     var body: some View {
-        if let html = line.page?.html {
-            PageRow(id: line.id, title: line.text, html: html)
-        } else if line.isUser {
+        if let page = line.page, let html = page.html {
+            PageRow(id: line.id, title: line.text, html: html, images: page.images?.items ?? [], conversation: conversation)
+        } else {
+            VStack(spacing: 10) {
+                if !line.words.isEmpty { words }
+                if let screen = line.screen { MarkdownView(screen).equatable() }
+                if !line.files.isEmpty { MediaRows(items: line.files, isUser: line.isUser, conversation: conversation) }
+            }
+        }
+    }
+
+    @ViewBuilder private var words: some View {
+        if line.isUser {
             Text(line.text)
                 .textSelection(.enabled)
                 .padding(.horizontal, 14)

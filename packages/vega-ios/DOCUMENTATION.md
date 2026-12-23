@@ -21,10 +21,12 @@ The signing team is not in the repository. Pass it on the command line with `DEV
 The UI test needs a scripted computer, which starts no agent and listens only on this machine:
 
 ```sh
-bun UITests/scripted-host.ts 3104 > /tmp/vega-link
+bun UITests/scripted-host.ts 3104 <folder> > /tmp/vega-link
 TEST_RUNNER_VEGA_PAIRING_LINK="$(cat /tmp/vega-link)" xcodebuild -project Vega.xcodeproj -scheme VegaUITests \
   -destination 'platform=iOS Simulator,name=iPhone 17e' test
 ```
+
+The folder holds the sample files of the media scenes; without it they show files that are gone.
 
 Without the link the test is skipped. Its screenshots are attachments in the result bundle.
 
@@ -43,9 +45,11 @@ are listed in the script; `story` plays a whole piece of work from the question 
 | `Sources/Hearing` | Microphone chunks, sentence boundaries, and dictation |
 | `Sources/Speaking` | Audio session, echo cancellation, and playback |
 | `Sources/Conversation` | Protocol messages, the transcript, approvals, and the conversation state |
+| `Sources/Media` | Files from and to the computer: the cache, the streaming player, uploads, and what waits to be sent |
 | `Sources/Screens` | SwiftUI views |
 | `Sources/Shared` | The live notification's data and buttons, compiled into the app and the extension |
 | `Live` | The widget extension (`com.agft.vega.live`) that draws the live notification |
+| `Share` | The share extension (`com.agft.vega.share`) that sends files and text from another app |
 
 ## Behaviour
 
@@ -66,3 +70,13 @@ are listed in the script; `story` plays a whole piece of work from the question 
   after the last update, so a killed app does not leave a call on the lock screen.
 - A step that names a file, a site or a command is not shown on the lock screen (`CallActivity.publicStep`), and
   nothing can be approved there.
+- The app sends the `media` capability. A line then carries files by id, never by path. They are fetched in 512 KB ranges
+  into `Caches/media` (500 MB, the oldest go first), so a file is never held in memory, also over the relay.
+- A video or a sound plays while it is still being fetched. In a call it plays beside the microphone, and nothing is
+  dictated while it is audible.
+- A picture keeps its place from the first moment: the line carries its size.
+- A picked file is copied, turned into JPEG when it is HEIC or RAW, and sent in 256 KB parts at once. Sending waits for
+  all of them. A dropped upload goes on from what the computer has. With an older server the button is not shown.
+- In a call the camera takes only photos, because recording a video would take the microphone.
+- The share extension reads the paired computer from the shared Keychain group and opens a line of its own. The server
+  does not give it the call (`share: true`).

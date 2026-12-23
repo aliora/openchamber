@@ -35,7 +35,7 @@ struct Chat {
     private(set) var arriving: Set<String> = []
 
     mutating func receive(_ line: Line) {
-        if line.final, line.text.isEmpty {
+        if line.final, line.isEmpty {
             lines.removeAll { $0.id == line.id }
         } else if let index = lines.firstIndex(where: { $0.id == line.id }) {
             var line = line

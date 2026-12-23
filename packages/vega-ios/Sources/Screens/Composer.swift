@@ -4,27 +4,59 @@ struct Composer: View {
     let conversation: Conversation
     let shapes: Namespace.ID
     @State private var text = ""
+    @State private var isSending = false
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .bottom, spacing: conversation.canSendFiles ? 4 : 8) {
+            if conversation.canSendFiles {
+                AttachMenu(conversation: conversation, onText: { text += $0 }) {
+                    Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Color.primary)
+                        .frame(width: 44, height: 44).contentShape(.circle)
+                }
+                .disabled(isSending)
+            }
             TextField("Vega'ya yaz", text: $text, axis: .vertical)
                 .lineLimit(1...6)
                 .focused($isFocused)
-                .padding(.leading, 12)
+                .padding(.leading, conversation.canSendFiles ? 0 : 12)
                 .padding(.vertical, 11)
                 .accessibilityIdentifier("composer")
-            if text.isEmpty {
+            if text.isEmpty, conversation.outbox.isEmpty {
                 RoundButton(title: "Vega ile konuş", symbol: "waveform", fill: .accentColor, ink: .white) {
                     isFocused = false
                     Task { await conversation.startCall() }
                 }
                 .matchedGeometryEffect(id: "voice", in: shapes)
             } else {
-                RoundButton(title: "Gönder", symbol: "arrow.up", fill: .accentColor, ink: .white) {
-                    if conversation.write(text) { text = "" }
-                }
+                SendButton(isSending: isSending, action: send)
             }
+        }
+        .disabled(isSending)
+    }
+
+    private func send() {
+        guard !conversation.outbox.isEmpty else {
+            if conversation.write(text) { text = "" }
+            return
+        }
+        isSending = true
+        Task {
+            if await conversation.writeWithFiles(text) { text = "" }
+            isSending = false
+        }
+    }
+}
+
+struct SendButton: View {
+    let isSending: Bool
+    let action: () -> Void
+
+    var body: some View {
+        if isSending {
+            ProgressView().tint(.white).frame(width: 44, height: 44).background(Color.accentColor, in: .circle).accessibilityLabel("Gönderiliyor")
+        } else {
+            RoundButton(title: "Gönder", symbol: "arrow.up", fill: .accentColor, ink: .white, action: action)
         }
     }
 }

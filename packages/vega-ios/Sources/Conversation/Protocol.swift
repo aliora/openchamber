@@ -65,17 +65,42 @@ struct StateMessage: Decodable {
     let state: VoiceState
     let voiceAvailable: Bool
     let reason: String?
+    /// Whether the user can send files; absent from an older server.
+    var files: Bool?
+}
+
+/// A list that loses only what cannot be read, never the message around it.
+struct Lossy<Element: Codable & Equatable>: Codable, Equatable {
+    private struct Anything: Decodable {}
+
+    var items: [Element]
+
+    init(_ items: [Element]) { self.items = items }
+
+    init(from decoder: Decoder) {
+        items = []
+        guard var list = try? decoder.unkeyedContainer() else { return }
+        while !list.isAtEnd {
+            if let item = try? list.decode(Element.self) { items.append(item) } else if (try? list.decode(Anything.self)) == nil { return }
+        }
+    }
+
+    func encode(to encoder: Encoder) throws { try items.encode(to: encoder) }
 }
 
 struct Line: Codable, Equatable, Identifiable {
     /// A page Vega drew. It never fails to decode: one bad page must not cost the whole history.
     struct Page: Codable, Equatable {
         let html: String?
+        /// The pictures the page names as `vega-media:<id>`.
+        let images: Lossy<MediaItem>?
 
-        private enum CodingKeys: String, CodingKey { case html }
+        private enum CodingKeys: String, CodingKey { case html, images }
 
         init(from decoder: Decoder) {
-            html = try? decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .html)
+            let fields = try? decoder.container(keyedBy: CodingKeys.self)
+            html = try? fields?.decode(String.self, forKey: .html)
+            images = try? fields?.decode(Lossy<MediaItem>.self, forKey: .images)
         }
     }
 
@@ -89,8 +114,16 @@ struct Line: Codable, Equatable, Identifiable {
     /// The server's clock in ms.
     var at: Double?
     var page: Page?
+    /// Markdown to read, next to the words that are spoken.
+    var screen: String?
+    var media: Lossy<MediaItem>?
 
     var isUser: Bool { role == "user" }
+    var files: [MediaItem] { media?.items ?? [] }
+    var isEmpty: Bool { text.isEmpty && screen == nil && files.isEmpty && page == nil }
+
+    /// The words to show. A line of files alone carries their names for clients that cannot show them.
+    var words: String { !files.isEmpty && text == files.map(\.name).joined(separator: ", ") ? "" : text }
 }
 
 enum ServerMessage {
@@ -157,13 +190,18 @@ struct Utterance: Equatable {
 }
 
 enum ClientMessage {
-    case hello(clientId: String)
+    /// What the app understands beyond plain lines.
+    static let capabilities = ["utterance", "work", "media"]
+
+    case hello(clientId: String, capabilities: [String] = ClientMessage.capabilities)
     /// `rejoin` marks a phone coming back after a drop; it never takes the call from another device.
     case wake(rejoin: Bool)
     case sleep
     case mic(on: Bool)
     case interrupt
-    case text(String)
+    case text(String, files: [String] = [])
+    /// From the share menu, which must not take a call from the app.
+    case share(String, files: [String])
     case utterance(Utterance, final: Bool)
     case approve(PendingItem, approved: Bool)
     case approveAlways(PendingItem, faceID: Bool)
@@ -171,8 +209,8 @@ enum ClientMessage {
 
     var json: String {
         let body: [String: Any] = switch self {
-        case .hello(let clientId):
-            ["type": "hello", "clientId": clientId, "platform": "ios", "capabilities": ["utterance", "work"]]
+        case .hello(let clientId, let capabilities):
+            ["type": "hello", "clientId": clientId, "platform": "ios", "capabilities": capabilities]
         case .wake(let rejoin):
             ["type": "wake", "rejoin": rejoin]
         case .sleep:
@@ -181,8 +219,10 @@ enum ClientMessage {
             ["type": "mic", "on": on]
         case .interrupt:
             ["type": "interrupt"]
-        case .text(let text):
-            ["type": "text", "text": text]
+        case .text(let text, let files):
+            files.isEmpty ? ["type": "text", "text": text] : ["type": "text", "text": text, "files": files]
+        case .share(let text, let files):
+            ["type": "text", "text": text, "files": files, "share": true]
         case .utterance(let utterance, let final):
             ["type": "utterance", "id": utterance.id, "text": utterance.text, "final": final,
              "startedAgoMs": max(0, Int(-utterance.startedAt.timeIntervalSinceNow * 1000))]

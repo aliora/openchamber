@@ -5,11 +5,14 @@ struct HostRequest {
     let path: String
     var headers: [String: String] = [:]
     var body: Data?
+    var limit = Duration.seconds(20)
 }
 
 struct HostResponse {
     let status: Int
     let body: Data
+    /// By lowercased name.
+    var headers: [String: String] = [:]
 
     func decoded<Body: Decodable>(_ type: Body.Type) throws -> Body {
         try JSONDecoder().decode(type, from: body)

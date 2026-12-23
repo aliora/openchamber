@@ -62,6 +62,7 @@ struct ChatScreen: View {
     private var footer: some View {
         VStack(spacing: 8) {
             Notices(conversation: conversation, onPairAgain: onUnpair)
+            if conversation.isInCall, conversation.canSendFiles { CallFiles(conversation: conversation).transition(.blurReplace) }
             Island(conversation: conversation, phase: phase)
         }
         .padding(.horizontal, 12)
@@ -101,6 +102,33 @@ struct ChatScreen: View {
         case .connecting: .orange
         case .offline, .rejected: .red
         }
+    }
+}
+
+/// Files during a call: picked and sent from above the call's own buttons.
+private struct CallFiles: View {
+    let conversation: Conversation
+    @State private var isSending = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Spacer()
+            AttachMenu(conversation: conversation) {
+                Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Color.primary)
+                    .frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
+            }
+            .disabled(isSending)
+            if !conversation.outbox.isEmpty {
+                SendButton(isSending: isSending) {
+                    isSending = true
+                    Task {
+                        _ = await conversation.writeWithFiles("")
+                        isSending = false
+                    }
+                }
+            }
+        }
+        .padding(.trailing, 8)
     }
 }
 

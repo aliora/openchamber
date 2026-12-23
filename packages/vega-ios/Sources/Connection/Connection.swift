@@ -34,13 +34,18 @@ final class Connection {
     @ObservationIgnored var onFrame: (SocketFrame) -> Void = { _ in }
 
     @ObservationIgnored private var socket: HostSocket?
+    @ObservationIgnored private var link: HostLink?
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var outgoing: Task<Void, Never>?
     @ObservationIgnored private var monitor: NWPathMonitor?
     @ObservationIgnored private var network: [String]?
 
-    init(host: PairedHost) {
+    /// What this side of the app can do with the host's messages.
+    @ObservationIgnored private let capabilities: [String]
+
+    init(host: PairedHost, capabilities: [String] = ClientMessage.capabilities) {
         self.host = host
+        self.capabilities = capabilities
     }
 
     func start() {
@@ -55,7 +60,7 @@ final class Connection {
         monitor?.cancel()
         (monitor, network) = (nil, nil)
         socket?.close()
-        socket = nil
+        (socket, link) = (nil, nil)
         if status != .rejected { status = .offline }
     }
 
@@ -76,6 +81,14 @@ final class Connection {
             try? await socket.send(message.json)
         }
         return true
+    }
+
+    /// A request over the line that is open now, as this phone.
+    func http(_ request: HostRequest) async throws -> HostResponse {
+        guard status == .online, let link else { throw URLError(.notConnectedToInternet) }
+        var request = request
+        request.headers.merge(host.authorization) { $1 }
+        return try await link.http(request)
     }
 
     private func run() async {
@@ -110,8 +123,8 @@ final class Connection {
         let socket = try await link.openSocket(path: "/api/vega/ws", query: "oc_url_token=\(token)")
         defer { socket.close() }
         try Task.checkCancellation()
-        try await socket.send(ClientMessage.hello(clientId: AppIdentity.deviceId).json)
-        (self.socket, outgoing) = (socket, nil)
+        try await socket.send(ClientMessage.hello(clientId: AppIdentity.deviceId, capabilities: capabilities).json)
+        (self.socket, self.link, outgoing) = (socket, link, nil)
         var isOpen = false
         let heartbeat = Task {
             while !Task.isCancelled {

@@ -56,6 +56,51 @@ final class VegaUITests: XCTestCase {
         shoot("yeniden-baglandi")
     }
 
+    /// Everything Vega can show, and what a tap on it opens.
+    func testMedia() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        for scene in ["image", "images", "video", "audio", "files", "gone", "rich", "picturePage"] {
+            try show(scene)
+            sleep(1)
+            shoot("medya-\(scene)")
+            if scene == "images" || scene == "video" {
+                let last = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", scene == "video" ? "Video: " : "Resim: ")).allElementsBoundByIndex.last
+                XCTAssertLessThan(try XCTUnwrap(last).frame.maxY, app.buttons["Ekle"].frame.minY, scene)
+            }
+        }
+        try show("image")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resim: '")).firstMatch.tap()
+        sleep(1)
+        shoot("medya-resim-tam")
+        app.pinch(withScale: 2.5, velocity: 2)
+        sleep(1)
+        shoot("medya-resim-yakin")
+        app.buttons["Kapat"].tap()
+        try show("video")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Video: '")).firstMatch.tap()
+        sleep(3)
+        shoot("medya-video-oynuyor")
+    }
+
+    /// The same files in the dark with large text.
+    func testMediaDarkAndLarge() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        pair(link)
+        XCTAssert(app.buttons["Ekle"].waitForExistence(timeout: 20))
+        for scene in ["images", "video", "audio", "files", "gone", "rich", "picturePage"] {
+            try show(scene)
+            sleep(1)
+            shoot("koyu-\(scene)")
+        }
+    }
+
     /// One screenshot of every state the live screen has, outside a call and in one.
     func testLiveScreen() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }

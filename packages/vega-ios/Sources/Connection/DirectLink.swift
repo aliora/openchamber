@@ -16,9 +16,14 @@ struct DirectLink: HostLink {
         var url = URLRequest(url: address(request.path))
         url.httpMethod = request.method
         url.httpBody = request.body
+        url.timeoutInterval = TimeInterval(request.limit.components.seconds)
         for (name, value) in request.headers { url.setValue(value, forHTTPHeaderField: name) }
         let (body, response) = try await session.data(for: url)
-        return HostResponse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: body)
+        let head = response as? HTTPURLResponse
+        let headers = (head?.allHeaderFields ?? [:]).reduce(into: [String: String]()) { headers, field in
+            if let name = field.key as? String, let value = field.value as? String { headers[name.lowercased()] = value }
+        }
+        return HostResponse(status: head?.statusCode ?? 0, body: body, headers: headers)
     }
 
     func openSocket(path: String, query: String) async throws -> HostSocket {

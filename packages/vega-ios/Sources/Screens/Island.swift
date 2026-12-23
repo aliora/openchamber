@@ -12,6 +12,9 @@ struct Island: View {
             if let work = conversation.chat.currentWork {
                 WorkStrip(work: work).transition(.blurReplace)
             }
+            if !conversation.outbox.isEmpty {
+                AttachmentStrip(outbox: conversation.outbox).padding(.top, 2).transition(.blurReplace)
+            }
             if conversation.isInCall {
                 CallRow(conversation: conversation, phase: phase, shapes: shapes).transition(.blurReplace)
             } else {
@@ -23,6 +26,7 @@ struct Island: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 32))
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.18), value: conversation.isInCall)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.18), value: conversation.chat.currentWork?.id)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.4), value: conversation.outbox.isEmpty)
     }
 }
 

@@ -43,6 +43,11 @@ final class Conversation {
     let approval: Approval
     let connection: Connection
     let dictation = DictationModel()
+    let media: MediaLibrary
+    let player = MediaPlayer()
+    let outbox: Outbox
+    /// False with a host that cannot take files yet.
+    private(set) var canSendFiles = false
 
     @ObservationIgnored private let listener = Listener()
     @ObservationIgnored private let audio = CallAudio()
@@ -57,10 +62,16 @@ final class Conversation {
     @ObservationIgnored private var mustResend = false
 
     init(host: PairedHost, approval: Approval? = nil) {
-        connection = Connection(host: host)
+        let connection = Connection(host: host)
+        self.connection = connection
+        let media = MediaLibrary { try await connection.http($0) }
+        self.media = media
+        outbox = Outbox { try await media.patiently($0) }
+        PickedFile.discardAll()
         self.approval = approval ?? Approval()
         chat.restore(ChatStore.load())
         self.approval.send = { [weak self] in self?.send($0) ?? false }
+        player.isInCall = { [weak self] in self?.isInCall ?? false }
         connection.onOpen = { [weak self] in self?.opened() }
         connection.onFrame = { [weak self] in self?.receive($0) }
         audio.onChunk = { [weak self] in self?.hear($0) }
@@ -73,6 +84,7 @@ final class Conversation {
     private var isWorking: Bool { voice == .thinking || chat.currentWork != nil || (chat.cards == nil && chat.jobs.contains { $0.status == "running" }) }
     private var isWaiting: Bool { question != nil || approval.item != nil || chat.currentWork?.status == .waiting }
     var isVegaAudible: Bool { audio.player.isAudible }
+    var isOnline: Bool { connection.status == .online }
     var workCount: WorkCount { WorkCount(cards: chat.cards ?? [], hosts: hosts) }
 
     var phase: CallPhase { CallPhase(avatar, isWaiting: isWaiting, hasWork: chat.currentWork != nil) }
@@ -114,6 +126,9 @@ final class Conversation {
         endCall()
         connection.stop()
         ChatStore.forget()
+        player.stop()
+        outbox.clear()
+        media.forget()
     }
 
     // MARK: - Typing
@@ -123,6 +138,21 @@ final class Conversation {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return true }
         return send(.text(text))
+    }
+
+    /// Sends the picked files with the words, once the host has them all.
+    func writeWithFiles(_ text: String) async -> Bool {
+        guard let items = await outbox.arrived() else {
+            tell("Bir dosya gönderilemedi. Yeniden dene ya da kaldır.")
+            return false
+        }
+        guard !items.isEmpty else { return write(text) }
+        guard send(.text(text.trimmingCharacters(in: .whitespacesAndNewlines), files: items.map(\.id))) else { return false }
+        for (attachment, item) in zip(outbox.attachments, items) {
+            if let file = attachment.file { media.file(item).adopt(file) }
+        }
+        outbox.clear()
+        return true
     }
 
     func arrived(_ lineId: String) {
@@ -143,6 +173,7 @@ final class Conversation {
         guard dictation.status == .ready else { return tell("Türkçe dikte henüz hazır değil. Yazarak devam edebilirsin.") }
         isMicrophoneDenied = await !AVAudioApplication.requestRecordPermission()
         guard !isMicrophoneDenied, !isInCall else { return }
+        player.stop()
         do {
             try audio.start()
         } catch {
@@ -192,7 +223,8 @@ final class Conversation {
     // MARK: - Hearing
 
     private func hear(_ chunk: AudioChunk) {
-        guard isInCall, !isMuted else { return }
+        // A recording that plays is not the user talking.
+        guard isInCall, !isMuted, !player.isAudible else { return }
         micLevel = chunk.level
         listener.feed(chunk, vegaAudible: audio.player.isAudible)
     }
@@ -240,6 +272,7 @@ final class Conversation {
         }
         chat.dropUnfinished()
         mustResend = true
+        outbox.cameOnline()
     }
 
     private func receive(_ frame: SocketFrame) {
@@ -288,6 +321,7 @@ final class Conversation {
 
     private func stateChanged(_ state: StateMessage) {
         voice = state.state
+        canSendFiles = state.files == true
         voiceProblem = state.voiceAvailable ? nil : state.reason ?? "Ses şu an kapalı."
         if mustResend {
             mustResend = false
@@ -309,7 +343,7 @@ final class Conversation {
         return true
     }
 
-    private func tell(_ text: String) {
+    func tell(_ text: String) {
         notice = text
         noticeTimer?.cancel()
         noticeTimer = Task {

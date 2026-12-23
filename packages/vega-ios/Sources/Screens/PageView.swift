@@ -12,6 +12,27 @@ enum PageTemplate {
         (isDark ? dark : light).replacingOccurrences(of: slot, with: html)
     }
 
+    /// Stands where a picture could not be fetched.
+    static let missingPicture: String = {
+        let drawing = "<svg xmlns='http://www.w3.org/2000/svg' width='160' height='90'><rect width='160' height='90' rx='10' fill='#8884'/><text x='80' y='49' font-family='-apple-system' font-size='12' text-anchor='middle' fill='#888'>Resim yok</text></svg>"
+        return "data:image/svg+xml;base64," + Data(drawing.utf8).base64EncodedString()
+    }()
+
+    /// The page names its pictures by id; its sandbox can load nothing from the host, so they are written into it.
+    static func html(_ html: String, with pictures: [String: String]) -> String {
+        pictures.reduce(html) { $0.replacingOccurrences(of: "vega-media:\($1.key)", with: $1.value) }
+    }
+
+    static func picture(_ file: URL?) async -> String {
+        guard let file else { return missingPicture }
+        return await Task.detached(priority: .userInitiated) {
+            guard let picture = MediaLibrary.shrink(file, longestSide: 1400) else { return missingPicture }
+            let isOpaque = picture.cgImage.map { [.none, .noneSkipFirst, .noneSkipLast].contains($0.alphaInfo) } ?? false
+            let data = isOpaque ? picture.jpegData(compressionQuality: 0.85) : picture.pngData()
+            return data.map { "data:image/\(isOpaque ? "jpeg" : "png");base64,\($0.base64EncodedString())" } ?? missingPicture
+        }.value
+    }
+
     private static func load(_ name: String) -> String {
         Bundle.main.url(forResource: name, withExtension: "html").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? slot
     }
@@ -25,6 +46,10 @@ struct PageRow: View {
     let id: String
     let title: String
     let html: String
+    let images: [MediaItem]
+    let conversation: Conversation
+    /// The pictures of the page, by id; the page is drawn once they are here, so it does not jump.
+    @State private var pictures: [String: String]?
     @State private var height: CGFloat
     @State private var waited = false
     @State private var failed = false
@@ -37,10 +62,13 @@ struct PageRow: View {
     private static let emptyAfter: Duration = .seconds(4)
     private static let emptyBelow: CGFloat = 8
 
-    init(id: String, title: String, html: String) {
+    init(id: String, title: String, html: String, images: [MediaItem], conversation: Conversation) {
         self.id = id
         self.title = title
         self.html = html
+        self.images = images
+        self.conversation = conversation
+        _pictures = State(initialValue: images.isEmpty ? [:] : nil)
         _height = State(initialValue: pageHeights[id] ?? 0)
     }
 
@@ -50,11 +78,18 @@ struct PageRow: View {
                 problem(String(localized: "Sayfa gösterilemedi."))
             } else if waited && height < Self.emptyBelow {
                 problem(String(localized: "Bu sayfa boş çıktı."))
+            } else if pictures == nil {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: min(max(height, Self.minHeight * 3), Self.maxHeight))
+                    .accessibilityLabel("\(title) yükleniyor")
             } else {
                 page
             }
         }
-        .task {
+        .task(id: conversation.isOnline) { await loadPictures() }
+        .task(id: pictures == nil) {
+            guard pictures != nil else { return }
             try? await Task.sleep(for: Self.emptyAfter)
             if !Task.isCancelled { waited = true }
         }
@@ -63,8 +98,21 @@ struct PageRow: View {
         }
     }
 
-    private var document: String { PageTemplate.document(html: html, dark: colorScheme == .dark) }
+    private var document: String {
+        PageTemplate.document(html: PageTemplate.html(html, with: pictures ?? [:]), dark: colorScheme == .dark)
+    }
     private var isCut: Bool { height > Self.maxHeight }
+
+    private func loadPictures() async {
+        guard pictures == nil || pictures?.values.contains(PageTemplate.missingPicture) == true, conversation.isOnline || pictures == nil else { return }
+        var loaded: [String: String] = [:]
+        for image in images {
+            await conversation.media.file(image).loadIfUseful()
+            if Task.isCancelled { return }
+            loaded[image.id] = await PageTemplate.picture(conversation.media.file(image).url)
+        }
+        pictures = loaded
+    }
 
     private var page: some View {
         PageWebView(document: document, scrolls: false, onHeight: measured, onFail: { failed = true })
@@ -117,6 +165,8 @@ private struct PageScreen: View {
     let document: String
     let dark: Bool
     @State private var failed = false
+    @State private var isDrawing = false
+    @State private var drawn: SharedFile?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -133,8 +183,20 @@ private struct PageScreen: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Kapat") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Kapat") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    if isDrawing { ProgressView() } else { Button("Resim olarak paylaş", systemImage: "square.and.arrow.up", action: share).disabled(failed) }
+                }
             }
+        }
+        .sheet(item: $drawn) { ShareSheet(items: [$0.url]).presentationDetents([.medium, .large]).ignoresSafeArea() }
+    }
+
+    private func share() {
+        isDrawing = true
+        Task {
+            drawn = await PagePicture.draw(document, title: title, dark: dark).map(SharedFile.init)
+            isDrawing = false
         }
     }
 }
@@ -154,7 +216,9 @@ struct PageWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> WKWebView { Self.webView(for: context.coordinator, scrolls: scrolls) }
+
+    fileprivate static func webView(for coordinator: Coordinator, scrolls: Bool) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -162,12 +226,12 @@ struct PageWebView: UIViewRepresentable {
         configuration.allowsInlineMediaPlayback = true
         // From the start: the frame may report its height before this document ends.
         // Only this world sees the handler; the page's own scripts run in another one, in a frame below it.
-        configuration.userContentController.add(context.coordinator, contentWorld: Self.world, name: Self.handler)
+        configuration.userContentController.add(coordinator, contentWorld: Self.world, name: Self.handler)
         configuration.userContentController.addUserScript(WKUserScript(
             source: Self.hostScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world
         ))
         let webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.navigationDelegate = context.coordinator
+        webView.navigationDelegate = coordinator
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
@@ -257,5 +321,44 @@ struct PageWebView: UIViewRepresentable {
             shown = nil
             show(document, in: webView)
         }
+    }
+}
+
+/// The whole page as one picture, drawn by a second web view behind the screen that is as tall as the page.
+@MainActor private enum PagePicture {
+    private static let width: CGFloat = 430
+    private static let margin: CGFloat = 16
+    private static let tallest: CGFloat = 6000
+    private static let patience = Duration.seconds(6)
+    /// Charts still draw after the page first knew its height.
+    private static let settling = Duration.milliseconds(700)
+
+    static func draw(_ document: String, title: String, dark: Bool) async -> URL? {
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return nil }
+        let coordinator = PageWebView.Coordinator()
+        let webView = PageWebView.webView(for: coordinator, scrolls: false)
+        webView.overrideUserInterfaceStyle = dark ? .dark : .light
+        webView.frame = CGRect(x: 0, y: 0, width: width - margin * 2, height: 800)
+        var height: CGFloat = 0
+        coordinator.onHeight = { height = $0 }
+        window.insertSubview(webView, at: 0)
+        defer { webView.removeFromSuperview(); PageWebView.dismantleUIView(webView, coordinator: coordinator) }
+        coordinator.show(document, in: webView)
+        let deadline = ContinuousClock.now + patience
+        while height == 0, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+        guard height > 0 else { return nil }
+        try? await Task.sleep(for: settling)
+        webView.frame.size.height = min(height, tallest)
+        try? await Task.sleep(for: settling)
+        guard let page = try? await webView.takeSnapshot(configuration: nil) else { return nil }
+        let size = CGSize(width: width, height: page.size.height + margin * 2)
+        let picture = UIGraphicsImageRenderer(size: size).pngData { context in
+            (dark ? UIColor.black : .white).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            page.draw(at: CGPoint(x: margin, y: margin))
+        }
+        let name = title.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: "-").trimmingCharacters(in: .whitespaces)
+        let file = URL.temporaryDirectory.appending(path: "\(name.isEmpty ? "Sayfa" : String(name.prefix(60))).png")
+        return (try? picture.write(to: file)).map { file }
     }
 }

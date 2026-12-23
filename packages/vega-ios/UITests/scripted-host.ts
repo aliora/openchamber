@@ -1,8 +1,11 @@
-// Plays the computer for the UI tests and prints the link to pair with: bun packages/vega-ios/UITests/scripted-host.ts [port]
+// Plays the computer for the UI tests and prints the link to pair with: bun packages/vega-ios/UITests/scripted-host.ts [port] [folder of files to show]
 // GET /scene/<name> shows one of the scenes below on the connected phone.
 import type { ServerWebSocket } from 'bun';
+import { existsSync, readdirSync } from 'node:fs';
+import { extname, join } from 'node:path';
 
-type Line = { id: string; role: string; text: string; final: boolean; at: number; source?: string; page?: { html: string } };
+type Line = { id: string; role: string; text: string; final: boolean; at: number; source?: string; screen?: string; page?: { html: string; images?: Media[] }; media?: Media[] };
+type Media = { id: string; kind: string; name: string; mime: string; size: number; width?: number; height?: number; duration?: number };
 type Item = {
   id: string; jobId: string; kind: string; title: string; detail: string;
   critical?: boolean; irreversible?: boolean; approvalType?: { kind: string; tool: string; rule: string };
@@ -18,9 +21,9 @@ type Outgoing =
   | { type: 'history'; lines: Line[] }
   | { type: 'jobs'; jobs: typeof jobs }
   | { type: 'pending'; item: Item | null }
-  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null }
+  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true }
   | ({ type: 'transcript' } & Line);
-type Incoming = { type: string; text: string; decision: string; answer: string };
+type Incoming = { type: string; text: string; decision: string; answer: string; files?: string[] };
 
 const port = Number(process.argv[2] ?? 3104);
 const LABEL = 'Deneme bilgisayarı';
@@ -41,9 +44,56 @@ const pending = new Map<string, Item>([
   ['soru', { id: 'q1', jobId: 'j1', kind: 'question', title: 'Hangi renk kullanılsın?', detail: 'Turuncu düğme beyaz zeminde daha okunaklı, mavi düğme öteki ekranlarla aynı.' }],
 ]);
 
+// The files of the folder by name; a name like `photo.1200x900.jpg` or `clip.720x1280.6s.mp4` carries the measures.
+const KINDS: Record<string, [kind: string, mime: string]> = {
+  '.png': ['image', 'image/png'], '.jpg': ['image', 'image/jpeg'], '.gif': ['image', 'image/gif'], '.mp4': ['video', 'video/mp4'],
+  '.mp3': ['audio', 'audio/mpeg'], '.pdf': ['file', 'application/pdf'], '.csv': ['file', 'text/csv'], '.txt': ['file', 'text/plain'],
+};
+const folder = process.argv[3];
+const files = new Map((folder ? readdirSync(folder) : []).filter((name) => KINDS[extname(name)]).sort().map((name) => {
+  const [kind, mime] = KINDS[extname(name)];
+  const [, width, height] = name.match(/\.(\d+)x(\d+)\./) ?? [];
+  const duration = name.match(/\.(\d+)s\./)?.[1];
+  const item: Media = { id: `f-${name}`, kind, name, mime, size: Bun.file(join(folder, name)).size, ...(width && { width: Number(width), height: Number(height) }), ...(duration && { duration: Number(duration) }) };
+  return [item.id, { item, path: join(folder, name) }];
+}));
+const uploads = new Map<string, { item: Media; body: Buffer }>();
+const mediaOf = (kind: string) => [...files.values()].map(({ item }) => item).filter((item) => item.kind === kind);
+const showMedia = (text: string, media: Media[]) => show({ type: 'transcript', id: `m${Date.now()}`, role: 'vega', source: 'manager', text, media, final: true, at: Date.now() });
+const RICH = [
+  '# Ödeme ekranı', 'Üç şey **değişti**, ayrıntı [burada](https://example.com):', '- Açıklama kısaldı\n- Satır aralığı açıldı\n  - küçük telefonda 6 pt\n1. Önce ölçtüm\n2. Sonra düzelttim',
+  '> Metin iki satıra sığmıyordu.', '```swift\nstruct Odeme: View {\n    let tutar: Decimal // uzun bir satır yana kayar, ekranı genişletmez\n}\n```',
+  '| Ekran | Önce | Sonra |\n|---|---:|---:|\n| Ödeme | 3 satır | 2 satır |\n| Rapor | 5 satır | 4 satır |',
+].join('\n\n');
+
+const serveMedia = async (request: Request, id: string) => {
+  if (request.method === 'POST') {
+    const { name, size } = await request.json() as { name: string; size: number };
+    const [kind, mime] = KINDS[extname(name).toLowerCase()] ?? ['file', 'application/octet-stream'];
+    const item: Media = { id: `u${uploads.size + 1}`, kind, name, mime, size };
+    uploads.set(item.id, { item, body: Buffer.alloc(0) });
+    return Response.json({ id: item.id, offset: 0 });
+  }
+  const upload = uploads.get(id);
+  if (request.method === 'PUT') {
+    if (!upload) return Response.json({ error: 'gone', code: 'gone' }, { status: 410 });
+    upload.body = Buffer.concat([upload.body, Buffer.from(await request.arrayBuffer())]);
+    const offset = upload.body.length;
+    return Response.json({ id, offset, ...(offset === upload.item.size && { item: upload.item }) });
+  }
+  const path = files.get(id)?.path;
+  if (!upload && !(path && existsSync(path))) return Response.json({ error: 'gone', code: 'gone' }, { status: 410 });
+  const body = upload?.body ?? Buffer.from(await Bun.file(path!).arrayBuffer());
+  const [, from, to] = request.headers.get('range')?.match(/bytes=(\d+)-(\d*)/) ?? [];
+  if (from === undefined) return new Response(body);
+  const end = Math.min(to ? Number(to) : Infinity, body.length - 1);
+  if (Number(from) > end) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${body.length}` } });
+  return new Response(body.subarray(Number(from), end + 1), { status: 206, headers: { etag: `"${body.length}"`, 'content-range': `bytes ${from}-${end}/${body.length}` } });
+};
+
 const phones = new Set<ServerWebSocket>();
 const show = (body: Outgoing) => phones.forEach((phone) => phone.send(JSON.stringify(body)));
-const setState = (name: string) => show({ type: 'state', state: name, voiceAvailable: true, reason: null });
+const setState = (name: string) => show({ type: 'state', state: name, voiceAvailable: true, reason: null, files: true });
 const done = (id: string, text: string): Step => ({ id, text, status: 'done' });
 const running = (id: string, text: string, steps?: Step[]): Step => ({ id, text, status: 'running', ...(steps && { steps }) });
 const steps = [done('s1', "Pi5'e bağlanıyor"), done('s2', 'Yedek kayıtlarını okuyor'), done('s3', 'Boş alanı ölçüyor')];
@@ -99,6 +149,18 @@ const scenes: Record<string, () => void | Promise<void>> = {
   thinking: () => setState('thinking'),
   speaking: async () => sayResult(await voice()),
   hangup: () => setState('asleep'),
+  image: () => showMedia('Ekranın son hali.', mediaOf('image').slice(0, 1)),
+  images: () => showMedia('Dört ekran yan yana.', mediaOf('image')),
+  video: () => showMedia('Ekran kaydı.', mediaOf('video')),
+  audio: () => showMedia('Ses kaydı.', mediaOf('audio')),
+  files: () => showMedia('Rapor ve tablo.', mediaOf('file')),
+  gone: () => showMedia('Bu dosya silindi.', ['image', 'video', 'audio', 'file'].map((kind) => ({ ...mediaOf(kind)[0], id: `gone-${kind}` }))),
+  rich: () => show({ type: 'transcript', id: `m${Date.now()}`, role: 'vega', source: 'manager', text: 'Ödeme ekranını düzelttim, ayrıntısı ekranda.', screen: RICH, final: true, at: Date.now() }),
+  picturePage: () => {
+    const images = mediaOf('image').slice(0, 2);
+    const html = `${page}${images.map(({ id }) => `<img src="vega-media:${id}" style="width:100%">`).join('')}`;
+    show({ type: 'transcript', id: `m${Date.now()}`, role: 'vega', source: 'manager', text: 'Resimli özet', page: { html, images }, final: true, at: Date.now() });
+  },
   story: async () => {
     reset();
     show({ type: 'work', cards: [] });
@@ -127,8 +189,8 @@ const link = () => {
 let count = 0;
 const receive = (ws: ServerWebSocket, message: Incoming) => {
   const send = (body: Outgoing) => ws.send(JSON.stringify(body));
-  const say = (role: string, text: string, extra: Pick<Line, 'source' | 'page'> = {}) => send({ type: 'transcript', id: `l${++count}`, role, text, final: true, at: Date.now(), ...extra });
-  const state = (name: string) => send({ type: 'state', state: name, voiceAvailable: true, reason: null });
+  const say = (role: string, text: string, extra: Pick<Line, 'source' | 'page' | 'media'> = {}) => send({ type: 'transcript', id: `l${++count}`, role, text, final: true, at: Date.now(), ...extra });
+  const state = (name: string) => send({ type: 'state', state: name, voiceAvailable: true, reason: null, files: true });
   const ask = (item: Item | null) => send({ type: 'pending', item });
   switch (message.type) {
     case 'hello':
@@ -147,7 +209,8 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
       ask(null);
       return say('narrator', `Yanıtın iletildi: ${message.answer}`);
     case 'text': {
-      say('user', message.text);
+      const media = (message.files ?? []).flatMap((id) => uploads.get(id)?.item ?? []);
+      say('user', message.text || media.map(({ name }) => name).join(', '), media.length ? { media } : {});
       if (message.text === 'kop') return ws.close();
       if (message.text === 'sayfa') return say('vega', 'Haftalık özet', { source: 'manager', page: { html: page } });
       const item = pending.get(message.text);
@@ -168,6 +231,7 @@ Bun.serve({
       return new Response('ok\n');
     }
     if (pathname === '/api/vega/ws' && server.upgrade(request)) return;
+    if (pathname.startsWith('/api/vega/media')) return serveMedia(request, decodeURIComponent(pathname.split('/')[4] ?? ''));
     switch (pathname) {
       case '/health':
         return Response.json({ status: 'ok' });

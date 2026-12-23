@@ -4,7 +4,7 @@ import Foundation
 /// Requests and sockets over one end-to-end encrypted channel through the relay.
 actor RelayLink: HostLink {
     private enum StreamEvent: Sendable {
-        case response(status: Int)
+        case response(ResponseHead)
         case body(Data)
         case opened
         case frame(SocketFrame)
@@ -32,7 +32,12 @@ actor RelayLink: HostLink {
         let hasBody: Bool
     }
 
-    private struct ResponseHead: Decodable { let status: Int }
+    private struct ResponseHead: Decodable {
+        let status: Int
+        var headers: [String: String]?
+    }
+
+
     private struct SocketHead: Encodable { let path: String, query: String }
     private struct SocketEnd: Codable { var code: Int?, reason: String? }
 
@@ -151,7 +156,7 @@ actor RelayLink: HostLink {
             guard let head = try? JSONDecoder().decode(ResponseHead.self, from: frame.payload) else {
                 return drop(frame.stream, RelayError.brokenFrame)
             }
-            stream.yield(.response(status: head.status))
+            stream.yield(.response(head))
         case .httpBody:
             stream.yield(.body(frame.payload))
         case .wsOpened:
@@ -208,7 +213,7 @@ actor RelayLink: HostLink {
     }
 
     nonisolated func http(_ request: HostRequest) async throws -> HostResponse {
-        try await withTimeout(Self.requestLimit) { try await self.exchange(request) }
+        try await withTimeout(request.limit) { try await self.exchange(request) }
     }
 
     private func exchange(_ request: HostRequest) async throws -> HostResponse {
@@ -220,13 +225,15 @@ actor RelayLink: HostLink {
         var frames = [TunnelFrame(.httpRequest, stream: id, payload: try JSONEncoder().encode(head))]
         if let body = request.body { frames += TunnelFrame.split(.httpBody, stream: id, payload: body) }
         try await send(frames + [TunnelFrame(.streamEnd, stream: id)])
-        var status = 0
+        var answer = ResponseHead(status: 0)
         var body = Data()
         for try await event in events {
             switch event {
-            case .response(let code): status = code
+            case .response(let head): answer = head
             case .body(let part): body += part
-            case .end: return HostResponse(status: status, body: body)
+            case .end:
+                let headers = Dictionary((answer.headers ?? [:]).map { ($0.key.lowercased(), $0.value) }) { $1 }
+                return HostResponse(status: answer.status, body: body, headers: headers)
             default: break
             }
         }
