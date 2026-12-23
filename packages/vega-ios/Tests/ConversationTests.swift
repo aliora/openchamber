@@ -19,30 +19,14 @@ struct SpokenTurnsTests {
     private mutating func say(_ text: String, id: String, at offset: TimeInterval = 0) -> ClientMessage? {
         _ = turns.began(id: id, at: start + offset)
         _ = turns.heard(text, id: id)
-        return turns.ended(text, id: id, at: start + offset + 1)
+        return turns.ended(text, id: id)
     }
 
-    @Test mutating func aNewSentenceIsAnnouncedWithItsFirstWords() {
-        #expect(turns.began(id: "a", at: start) == nil)
+    @Test mutating func everySentenceIsAnnouncedBeforeItsWords() throws {
+        let message = try #require(utterance(turns.began(id: "a", at: start)))
+        #expect(message.0.text.isEmpty && !message.final)
         #expect(utterance(turns.heard("Merhaba", id: "a"))?.final == false)
         #expect(utterance(turns.ended("Merhaba.", id: "a"))?.0.text == "Merhaba.")
-    }
-
-    @Test mutating func goingOnIsAnnouncedAtOnce() throws {
-        _ = say("Bana şunu", id: "a")
-        let message = try #require(utterance(turns.began(id: "b", at: start + 1.9)))
-        #expect(message.0.continues == "a" && message.0.text.isEmpty && !message.final)
-    }
-
-    @Test mutating func aHeardAnswerEndsTheTurn() {
-        _ = say("Saat kaç", id: "a")
-        turns.received(line("x", "assistant", "Bakıyorum", source: "ack", turn: "a"))
-        #expect(turns.began(id: "b", at: start + 2) != nil)
-        turns.received(line("y", "assistant", "Üç", final: false, source: "talker", turn: "a"))
-        #expect(turns.began(id: "c", at: start + 2) == nil)
-        turns.received(line("y", "assistant", "", source: "talker", turn: "a"))
-        #expect(turns.began(id: "d", at: start + 2) != nil)
-        #expect(turns.began(id: "e", at: start + 60) == nil)
     }
 
     @Test mutating func aCoughLetsTheHostGoOn() throws {
@@ -61,6 +45,8 @@ struct SpokenTurnsTests {
         turns.received(line("said-b", "user", "Bir iki", final: false))
         #expect(turns.undelivered.count == 2)
         turns.received(line("said-b", "user", "Bir iki"))
+        #expect(turns.undelivered.map(\.id) == ["a"])
+        turns.received(line("said-a", "user", ""))
         #expect(turns.undelivered.isEmpty)
     }
 }
@@ -166,10 +152,10 @@ struct ProtocolTests {
         #expect(ServerMessage("garbage") == nil)
     }
 
-    @Test func tellsWhichSentenceGoesOn() throws {
-        let message = ClientMessage.utterance(Utterance(id: "b", text: "", startedAt: Date() - 0.2, continues: "a"), final: false)
+    @Test func tellsHowLongAgoASentenceBegan() throws {
+        let message = ClientMessage.utterance(Utterance(id: "b", text: "", startedAt: Date() - 0.2), final: false)
         let body = try #require(JSONSerialization.jsonObject(with: Data(message.json.utf8)) as? [String: Any])
-        #expect(body["continues"] as? String == "a" && body["final"] as? Bool == false)
+        #expect(body["final"] as? Bool == false)
         #expect((200...400).contains(try #require(body["startedAgoMs"] as? Int)))
     }
 }

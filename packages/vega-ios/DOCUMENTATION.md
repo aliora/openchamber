@@ -45,8 +45,8 @@ Without the link the test is skipped. Its screenshots are attachments in the res
 ## Behaviour
 
 - Dictation runs on the phone. Only text goes to the computer. There is no fallback to the server.
-- A sentence ends after 700 ms of silence. When the user starts again before Vega answers, the app sends a partial
-  `utterance` with `continues`, and the server joins both parts into one turn.
+- A sentence ends after 700 ms of silence. The app sends an empty partial `utterance` as soon as the user
+  speaks, and the server joins every sentence said before Vega's answer was heard into one turn.
 - Speech that dictation cannot read plays `ask-to-repeat.pcm`, a bundled 24 kHz mono recording.
 - Names in the server's `names` message are given to dictation as context.
 - The app tries local addresses first and the relay second.

@@ -54,14 +54,15 @@ final class Conversation {
         listener.onEvent = { [weak self] in self?.heard($0) }
     }
 
+    private var isWorking: Bool { voice == .thinking || chat.jobs.contains { $0.status == "running" } }
+
     var avatar: AvatarState {
         guard isInCall, connection.status == .online else { return .asleep }
         if audio.player.isAudible { return .speaking }
         return switch voice {
         case .asleep, .connecting: .asleep
-        case .thinking: .thinking
         case .speaking: .speaking
-        case .listening: chat.jobs.contains { $0.status == "running" } && micLevel < Self.recentVoice ? .thinking : .listening
+        case .thinking, .listening: isWorking && micLevel < Self.recentVoice ? .thinking : .listening
         }
     }
 

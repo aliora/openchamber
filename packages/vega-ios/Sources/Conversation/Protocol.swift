@@ -138,8 +138,6 @@ struct Utterance: Equatable {
     let id: String
     var text: String
     var startedAt: Date
-    /// The sentence this one goes on with, when the user only paused.
-    var continues: String?
 }
 
 enum ClientMessage {
@@ -172,7 +170,6 @@ enum ClientMessage {
         case .utterance(let utterance, let final):
             ["type": "utterance", "id": utterance.id, "text": utterance.text, "final": final,
              "startedAgoMs": max(0, Int(-utterance.startedAt.timeIntervalSinceNow * 1000))]
-                .merging(utterance.continues.map { ["continues": $0] } ?? [:]) { $1 }
         case .approve(let item, let approved):
             ["type": "approve", "jobId": item.jobId, "itemId": item.id, "decision": approved ? "approve" : "deny"]
         case .approveAlways(let item, let faceID):
