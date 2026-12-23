@@ -26,6 +26,7 @@ describe('what is said on waking', () => {
   it('counts instead of naming many, and keeps marks in a title from ending the sentence', () => {
     expect(summary(['a', 'b', 'c', 'd'].map((title) => card(title, 'done', 200)))).toBe('4 iş bitti.');
     expect(summary([card('Bak. Sonra yaz!', 'done', 200)])).toBe('Bak Sonra yaz işi bitti.');
+    expect(summary([card('Dosyayı oku, sonra toplamı söyle', 'done', 200)])).toBe('Dosyayı oku işi bitti.');
   });
 
   it('tells a question of the brain and work a restart cut off', () => {

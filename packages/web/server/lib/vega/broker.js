@@ -633,7 +633,7 @@ export function createBroker({
 
   /** During a nap answers and results are kept; the narrator's lines are not, as the summary on waking tells the outcome. */
   const keepForWaking = ({ text, role, source, screen, turn }) => {
-    if (role === 'vega' && source !== 'ack') showLine(role, text, { source, ...(screen ? { screen } : {}) });
+    if (role === 'vega' && source !== 'ack') showLine(role, text, { source, screen });
     if (turn) soundBegan(turn, source);
   };
 

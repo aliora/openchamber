@@ -104,8 +104,8 @@ export const napLine = (until) => {
   return `Tamam, uyuyorum, uyanma saatim ${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}.`;
 };
 
-/** A title inside a sentence: short, and without marks that would end the sentence. */
-const spokenTitle = (title) => title.replace(/[.!?…:;"“”]+/g, ' ').trim().split(/\s+/).slice(0, MAX_TITLE_WORDS).join(' ');
+/** A title inside a sentence: its first clause, short, and without marks that would end the sentence. */
+const spokenTitle = (title) => title.split(/,\s/)[0].replace(/[.!?…:;"“”]+/g, ' ').trim().split(/\s+/).slice(0, MAX_TITLE_WORDS).join(' ');
 
 const about = (titles, verb) => {
   const names = titles.map(spokenTitle).filter(Boolean);
