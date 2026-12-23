@@ -1287,6 +1287,20 @@ describe('engine routes', () => {
     expect('parentID' in parent.body.data).toBe(false);
   });
 
+  it('guards what a guarded session starts or forks, and never takes the guard off', async () => {
+    const send = async (path, method, body) => (await request(path, { method, body })).body?.data;
+    const parent = await send('/api/session', 'POST', { engine: 'fake', guarded: true });
+    const child = await send('/api/session', 'POST', { engine: 'fake', parentID: parent.id, guarded: false });
+    const fork = await send(`/api/session/${parent.id}/fork`, 'POST', {});
+    await send(`/api/session/${child.id}`, 'PATCH', { guarded: false });
+    const plain = await send('/api/session', 'POST', { engine: 'fake' });
+    const read = async (id) => (await request(`/api/session/${id}`)).body.data.guarded;
+
+    expect(await Promise.all([parent.id, child.id, fork.id, plain.id].map(read))).toEqual([true, true, true, undefined]);
+    await send(`/api/session/${plain.id}`, 'PATCH', { guarded: true });
+    expect(await read(plain.id)).toBe(true);
+  });
+
   it('serves and announces a session created without a title as untitled', async () => {
     const created = await request('/api/session', { body: { engine: 'fake' } });
     const id = created.body.data.id;

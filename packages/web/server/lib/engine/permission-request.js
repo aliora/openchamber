@@ -9,7 +9,7 @@ export const toPermissionRequest = (sessionId, request) => {
     action: request.toolName || 'tool',
     resources: resource ? [String(resource)] : [],
     save: ['*'],
-    metadata: { input },
+    metadata: request.guard ? { input, guard: request.guard } : { input },
     message: request.summary || `${request.toolName || 'A tool'} wants to run`,
   };
 };

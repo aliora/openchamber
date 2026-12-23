@@ -171,6 +171,10 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     if (confirmed.permissionMode !== patch.permissionMode) {
       throw new Error(`Session ${sessionId} was created, but its permission mode stayed ${confirmed.permissionMode}`);
     }
+    // A host that does not know the flag drops it without a word, and its brain would send mail unasked.
+    if (patch.guarded && confirmed.guarded !== true) {
+      throw new Error(`Session ${sessionId} was created, but its host cannot ask before a mail or a payment. Update OpenChamber there`);
+    }
   };
 
   // Created over the session route, not the control action: only it takes a parent at creation, which the open
@@ -195,7 +199,8 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     const host = hostOf(hostId);
     const created = await createSession(host, { directory, title, model, accountId, parentID });
     const sessionId = created.id;
-    await patchMode(host, sessionId, { permissionMode });
+    // Guarded: a mail, an invitation, a delete or a payment waits for the owner in every permission mode.
+    await patchMode(host, sessionId, { permissionMode, guarded: true });
     return { sessionId, directory: created.directory ?? directory, permissionMode };
   };
 

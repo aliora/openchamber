@@ -7,6 +7,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { ClaudeProcess } from './claude-process.js';
 import { ClaudeInstaller } from './installer.js';
+import { guardRule } from '../guard.js';
 import { CLAUDE_FALLBACK_CATALOG, claudeModelLimit, readClaudeModels } from './model-catalog.js';
 import { createModelCatalog, installedCliIdentity, modelCatalogMethods } from '../model-catalog.js';
 import { isString } from '../../shared/guards.js';
@@ -154,7 +155,10 @@ class ClaudeEngineProcess extends EventEmitter {
     // started one, so every later process resumes it.
     const hasTranscript = options.engineState?.transcript === true;
     const transcriptId = options.engineState?.transcriptId ?? (options.handoff ? crypto.randomUUID() : options.sessionId);
-    this.inner = new ClaudeProcess({ ...options, sessionId: transcriptId, resume: hasTranscript || options.resume });
+    // OpenChamber's own tools keep their limits on the server, so the guard leaves them out.
+    const ownPrefix = options.toolServer ? `mcp__${options.toolServer.name}__` : null;
+    const guard = options.guarded ? (name, input) => (ownPrefix && String(name).startsWith(ownPrefix) ? null : guardRule(name, input)) : null;
+    this.inner = new ClaudeProcess({ ...options, guard, sessionId: transcriptId, resume: hasTranscript || options.resume });
     if (!hasTranscript) {
       const state = transcriptId === options.sessionId ? { transcript: true } : { transcript: true, transcriptId };
       this.inner.once('init', () => this.emit('engine.state', state));
@@ -205,6 +209,7 @@ class ClaudeEngineProcess extends EventEmitter {
         toolName: toolName(request.toolName),
         input: request.input,
         summary: permissionSummary(request),
+        guard: guard?.(request.toolName, request.input) ?? undefined,
       });
     });
     this.inner.on('error', (error) => this.emit('error', error));
@@ -227,8 +232,8 @@ class ClaudeEngineProcess extends EventEmitter {
     this.inner.sendUserMessage(text, attachments);
   }
 
-  respondPermission(requestId, behavior) {
-    this.inner.sendControlResponse(requestId, behavior);
+  respondPermission(requestId, behavior, message) {
+    this.inner.sendControlResponse(requestId, behavior, message);
   }
 
   askQuestion({ requestId, input }) {

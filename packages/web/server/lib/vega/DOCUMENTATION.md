@@ -88,7 +88,7 @@ Text frames are JSON, binary frames are audio: client to server PCM16 LE
 
 Client to server: `hello {clientId, platform, capabilities?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
 `text {text, files?: [id]}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
-`approve {jobId, itemId, decision, scope?: 'conversation' | 'always', conversationId?, method?}`,
+`approve {jobId, itemId, decision, scope?: 'conversation' | 'today' | 'always', conversationId?, method?}`,
 `answer {jobId, itemId, answer}`, `grant {conversationId, method}`, `revoke`.
 
 Server to client: `state {state, voiceAvailable, voiceEngine, files, reason?,
@@ -107,7 +107,10 @@ older than the field keeps showing the status word. A pending permission carries
 (not voice-approvable) and `irreversible` (delete, push to master/main,
 deploy, payment: never approved for the conversation), and `approvalType
 {kind, tool?, rule?, irreversible}`, what `scope: 'always'` on it would cover;
-a client offers "Always approve" only when it is there. `conversationId` goes
+a client offers "Always approve" only when it is there. A card of the brain's
+own call (`jobId: 'vega'`) carries `fields [{label, value}]`, the account, the
+people and the content in reading order, with the same in `detail` for older
+clients, and `today {recipients}` when "do not ask again today" can be given. `conversationId` goes
 only to the client that holds the voice. `voiceEngine` is `gemini` or
 `fallback`; a client older than the field ignores it. A Vega or narrator
 transcript carries `source` (`gemini`, `manager`, `narrator`, `system`) and
@@ -164,6 +167,9 @@ text was noise. Vega's lines then also carry
 fast answer and `ack` for the short line that covers a wait. A `vega` line can
 be withdrawn as a `user` line can, when the sentence it answers went on before
 the line was heard. Without the capability nothing in the protocol changes.
+A client that can check the owner's face sends `capabilities: ['confirm']`. A
+spoken yes to a card of the brain then brings `approve.request {itemId}`: the
+client runs the check and sends `approve` itself, or nothing.
 A client that draws work sends `capabilities: ['work']`. After `hello` it gets
 `work {cards}` and `sessions {hosts}`, then `work.card {card}` at every change of
 a card and `sessions {hosts}` when a list changed. A card is `{id, title, status,
@@ -278,6 +284,32 @@ lines and jobs (`startedAt`) are ordered on one clock.
   type is never covered). An action that would switch a session to bypass must
   not offer "always approve". The clients no longer send `scope:
   'conversation'`; the grant stays for older ones.
+- The brain asks before it acts for the owner towards others. Its session is
+  guarded (`../engine/DOCUMENTATION.md`, *Guarded sessions*), so a mail, an
+  invitation, a delete, a payment, a lock or a bulk change arrives here as
+  `permission.asked` with `metadata.guard`. `owner-asks.js` holds it and
+  `guard-card.js` words it; the client gets an ordinary `pending` item with
+  `jobId: 'vega'`, `critical` and `irreversible`, which every client since the
+  first iPhone build can show and answer. The conversation grant and "always
+  approve" never answer it. A spoken no refuses it. A spoken yes asks a client
+  with the `confirm` capability for the owner check, and sends any other client
+  to the screen. The card outlives a locked phone, a lost line and another
+  device taking over, and Vega does not fall asleep meanwhile. Ending the talk,
+  half a day without an answer and a server restart refuse it. A phone that comes back may
+  answer it unless another device is talking. Any other permission request of
+  the brain is refused, as before.
+- Do not ask again today: `approve` with `scope: 'today'` answers the card and
+  saves its scope in `$DATA/vega/today-approvals.json` (0600) until midnight in
+  Turkey. `today-approvals.js` computes the scope from the call, never from the
+  client: the same host, connector tool, rule and account fields, and for a mail,
+  an invitation or a share exactly the same people. There is no scope, so no
+  such button and an `error` for a client that sends it anyway, for payments,
+  locks, bulk changes, deletes other than a move to the trash, and calls that do
+  not name everyone they reach, such as a reply. It is taken under the grant's
+  condition, and the audit log gets `today_granted`. The server cannot check
+  Face ID: `method` is what the authenticated client says.
+- A brain never opens unguarded: when the host does not confirm the flag,
+  because its OpenChamber is older, `createBrainSession` fails.
 - Activity rows (G4) are screen-only: one per `session.tool.called` of a
   followed job and one per automatic approval. They never reach `injectText`.
 - A job's card names its current step (`job-steps.js`), worded by the client in
@@ -374,7 +406,7 @@ lines and jobs (`startedAt`) are ordered on one clock.
   (`Vega Okuyucu`, replaced after 10 turns), and injects its answer.
 - `$DATA/vega/auto-approvals.jsonl` (0600, rotated at 5 MB, one old file) logs
   `grant`, `revoke`, `expired`, `auto_approved`, `irreversible_blocked`,
-  `always_granted` and `always_revoked`
+  `always_granted`, `always_revoked` and `today_granted`
   with the command or path, secrets masked, never file contents.
 - Sessions Vega opens, the manager's included, are created without a prompt,
   switched to an asking permission mode (Claude `manual`, never `dontAsk`) and

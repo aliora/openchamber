@@ -55,6 +55,11 @@ const controlResponseSchema = z.object({
 // Claude answers a control request at once; one that never answers must not
 // hold the route that sent it.
 const CONTROL_REQUEST_TIMEOUT_MS = 5000;
+// The first answer waits for the whole CLI to start.
+const GUARD_TIMEOUT_MS = 30_000;
+const GUARD_HOOK_ID = 'openchamber-guard';
+// Connector calls, and the shell for the programs that write to other people (../guard.js).
+const GUARDED_TOOLS = 'mcp__.*|Bash';
 
 // The token counts of one model call. `message_start` has what the call read
 // and a partial output count; `message_delta` has the final counts, where a
@@ -177,6 +182,8 @@ export class ClaudeProcess extends EventEmitter {
     this.toolInstructions = options.toolInstructions ?? null;
     this.lean = Boolean(options.lean);
     this.noTools = Boolean(options.noTools);
+    // `(toolName, input) => rule | null`: which calls ask the owner whatever the permission mode.
+    this.guard = options.guard ?? null;
     this.mcpConfigDirectory = options.mcpConfigDirectory;
     this.spawn = options.spawn ?? spawnClaudeProcess;
     this.controlRequestTimeoutMs = options.controlRequestTimeoutMs ?? CONTROL_REQUEST_TIMEOUT_MS;
@@ -267,7 +274,31 @@ export class ClaudeProcess extends EventEmitter {
       this.emit('exit', { code, signal });
     });
 
-    return Promise.resolve();
+    return this.guard ? this.startGuard() : Promise.resolve();
+  }
+
+  /**
+   * Registers the guard as a `PreToolUse` hook before the first prompt is written. Claude then asks about every
+   * tool call it covers, also one that `auto` mode or an allow rule would run. A process that did not take the
+   * hook is ended: a session that must ask never runs without it.
+   */
+  async startGuard() {
+    try {
+      await this.sendControlRequest({
+        subtype: 'initialize',
+        hooks: { PreToolUse: [{ matcher: GUARDED_TOOLS, hookCallbackIds: [GUARD_HOOK_ID] }] },
+      }, GUARD_TIMEOUT_MS);
+    } catch (error) {
+      await this.abort();
+      throw error;
+    }
+  }
+
+  answerGuard(requestId, { tool_name: toolName, tool_input: input } = {}) {
+    const rule = this.guard?.(toolName, input);
+    this.sendPermissionResult(requestId, rule
+      ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `The owner approves this every time (${rule}).` } }
+      : {});
   }
 
   handleOutputLine(line) {
@@ -343,6 +374,10 @@ export class ClaudeProcess extends EventEmitter {
 
       if (obj.type === 'control_request') {
         const req = obj.request || {};
+        if (req.subtype === 'hook_callback') {
+          this.answerGuard(obj.request_id, req.input);
+          return;
+        }
         this.emit('control_request', {
           requestId: obj.request_id,
           subtype: req.subtype,
@@ -466,7 +501,7 @@ export class ClaudeProcess extends EventEmitter {
    * Claude answers it with success. Rejects with Claude's reason on an error
    * answer, after the timeout, or when the process ends first.
    */
-  sendControlRequest(request) {
+  sendControlRequest(request, timeoutMs = this.controlRequestTimeoutMs) {
     if (!this.child || !this.child.stdin || !this.child.stdin.writable) {
       return Promise.reject(new Error('Claude process stdin is not writable'));
     }
@@ -475,7 +510,7 @@ export class ClaudeProcess extends EventEmitter {
       const timer = setTimeout(() => {
         this.pendingControl.delete(requestId);
         reject(new Error(`Claude Code did not answer ${request.subtype} in time`));
-      }, this.controlRequestTimeoutMs);
+      }, timeoutMs);
       this.pendingControl.set(requestId, {
         resolve: () => {
           clearTimeout(timer);
@@ -521,9 +556,9 @@ export class ClaudeProcess extends EventEmitter {
     this.child.stdin.write(JSON.stringify(payload) + '\n');
   }
 
-  sendControlResponse(requestId, behavior = 'allow') {
+  sendControlResponse(requestId, behavior = 'allow', message = 'The user denied this action.') {
     // A denial without a message reads to the agent as an empty refusal.
-    this.sendPermissionResult(requestId, behavior === 'deny' ? { behavior, message: 'The user denied this action.' } : { behavior });
+    this.sendPermissionResult(requestId, behavior === 'deny' ? { behavior, message } : { behavior });
   }
 
   sendPermissionResult(requestId, result) {
