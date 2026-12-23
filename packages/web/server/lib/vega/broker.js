@@ -1064,6 +1064,7 @@ export function createBroker({
   /** The sentence the brain works on; until the brain acts on it, the user can still go on with it. */
   let brainTurn = null;
   let brainQueue = Promise.resolve();
+  let brainText = '';
   let brainTakenBack = false;
   let ackIndex = 0;
   const brainChildren = new Set();
@@ -1313,13 +1314,19 @@ export function createBroker({
     pagesByTool.clear();
   };
 
+  /** What the brain wrote after its last tool; the sentences before one only say what it is about to do. */
+  const lastWords = (whole = '') => {
+    const written = brainText.trim();
+    return written && whole.endsWith(written) ? written : whole;
+  };
+
   const readBrainReply = async (hostId, sessionId) => {
     endBrainRequest();
     try {
       const messages = await hosts.execute(hostId, 'session.messages', { sessionId, lastAssistant: true });
       // Sleep closes the brain; a reply read after it must not wake Vega.
       if (!brain.isBrain(hostId, sessionId)) return;
-      const { html, text } = takePage(messages.messages?.at(-1)?.text);
+      const { html, text } = takePage(lastWords(messages.messages?.at(-1)?.text));
       if (html) showPage({ html, title: '' });
       const { speech, screen } = splitReply(text);
       lastBrainResult = speech;
@@ -1342,6 +1349,7 @@ export function createBroker({
     if (brainTakenBack && event.type !== 'permission.asked') return;
     switch (event.type) {
       case 'session.execution.started':
+        brainText = '';
         // A second task waits in the session until the first is done, and that end closed the request.
         if (ownerHears()) brainRequestId ??= nextId('brain');
         settleState();
@@ -1353,7 +1361,11 @@ export function createBroker({
       case 'session.tool.input.started':
         toolNames.set(toolKey, data.name);
         return;
+      case 'session.text.delta':
+        brainText += data.delta ?? '';
+        return;
       case 'session.tool.called':
+        brainText = '';
         if (brainTurn) brainTurn.answered = true;
         if (isRenderTool(toolNames.get(toolKey))) onRenderCalled(toolKey, data.input);
         if (brainRequestId) narrator.observe(brainRequestId, { type: 'tool', toolName: toolNames.get(toolKey), input: data.input });

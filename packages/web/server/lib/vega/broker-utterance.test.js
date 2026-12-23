@@ -145,6 +145,25 @@ describe('sentences the client heard itself', () => {
     expect((await hear('u3', 'Yeter mi?')).snapshot).toContain('SONUÇ');
   });
 
+  it.each([
+    ['says only what the brain wrote after its last tool', 'Boş yer 200 gigabayt.', 'Boş yer 200 gigabayt.'],
+    ['says the whole reply when its live text did not arrive in full', 'gigabayt', 'Önce diske bakıyorum.Boş yer 200 gigabayt.'],
+  ])('%s', async (_name, live, expected) => {
+    const { hear, voice, brain, hosts, emit } = await setup();
+    hosts.execute.mockImplementation(async (_host, action) =>
+      action === 'session.messages' ? { messages: [{ text: 'Önce diske bakıyorum.Boş yer 200 gigabayt.' }] } : { projects: [] },
+    );
+    const event = (type, data = {}) => emit({ type, data: { sessionID: 'ses_b', ...data } });
+    (await hear('u1', 'Diskte ne kadar yer var?')).resolve({ status: 'done', text: '', handoff: 'Boş yeri ölç' });
+    await vi.waitFor(() => expect(brain.sent).toHaveLength(1));
+    event('session.execution.started');
+    event('session.text.delta', { delta: 'Önce diske bakıyorum.' });
+    event('session.tool.called', { id: 't1', input: {} });
+    event('session.text.delta', { delta: live });
+    event('session.execution.succeeded');
+    await vi.waitFor(() => expect(voice.spoken).toContain(expected), { timeout: 3000 });
+  });
+
   it('answers an utterance once when it arrives again after a reconnect', async () => {
     const { hear, client, turns } = await setup();
     await hear('u1', 'Selam');
