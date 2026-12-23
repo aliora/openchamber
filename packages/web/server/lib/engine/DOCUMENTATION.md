@@ -12,12 +12,13 @@ OpenChamber drives coding CLIs as child processes. Each CLI is an engine adapter
 | `catalog.js` | The OpenCode 2.x model and provider records the model picker reads, whether each engine's CLI is installed and signed in, and the readiness answer that greys out an engine in the picker. See *Catalog*. |
 | `permission-tiers.js` | The one ladder every engine's permission modes sit on, and the mode a sub-session takes after its parent. See *Sub-session permission modes*. |
 | `agent-permission.js` | What an agent may do to permission modes through OpenChamber's tool. See *Sub-session permission modes*. |
+| `guard.js` | Which calls the owner answers every time in a guarded session. Pure. See *Guarded sessions*. |
 | `session-runtime.js` | One live CLI process per session and its queue of prompts. |
 | `turn-translator.js` | Engine events of one prompt to OpenCode 2.x wire events, plus the assistant message to store and, while the turn runs, its current state. |
 | `wire-messages.js` | Stored messages to the OpenCode 2.x messages the history routes serve, and paging. See *History*. |
 | `data-dir.js` | The engine folder that holds `sessions.json`, `attachments/` and `engine-models.json`. The default instance uses `~/.openchamber/data`, and so does an `OPENCHAMBER_DATA_DIR` that names the default root `~/.config/openchamber`. Any other `OPENCHAMBER_DATA_DIR` gets its own `engine/` folder under it, so a second instance never writes the default instance's sessions. Nothing is copied into a new `engine/` folder: the sessions in `~/.openchamber/data` stay with the default instance, which still reads them. |
 | `store.js` | Sessions and messages in `sessions.json` in the engine folder (`data-dir.js`). Every server using that folder shares the file: each one re-reads it before a read or write when it changed on disk, and an unreadable file is moved aside as `sessions.json.unreadable-<time>`, never saved over. |
-| `control-bridge.js` | Pending permission prompts until the user answers or the 2 minute timeout denies them, and pending questions until the user answers or dismisses them, or their session ends. |
+| `control-bridge.js` | Pending permission prompts until the user answers or the 2 minute timeout (10 minutes for a guarded call) denies them, and pending questions until the user answers or dismisses them, or their session ends. |
 | `question-form.js` | An engine's `question.requested` as the OpenCode 2.x form the UI renders, and the form reply as the answers per question. See *Questions*. |
 | `stream-hub.js` | SSE subscribers per session and the `global` stream. Gives every event an `id`, which the UI requires of a wire event. |
 | `tool-server.js` | What every adapter needs to hand its CLI OpenChamber's tool server: the child environment that keeps the server's host away from a proxy. See *Tool server*. |
@@ -108,7 +109,7 @@ An engine process is an `EventEmitter` with `isAlive`, `start()`, `sendUserMessa
 | `prompt.merged` | No payload. The CLI took the next queued prompt into the running turn, and that turn's `turn.completed` answers both. |
 | `turn.started` | No payload. Optional. The CLI opened a turn: it took a prompt, or began one of its own without a prompt, such as Claude Code answering a background task that finished after its last `result`. With no turn queued the runtime opens one for it, so its output is shown and stored and its `turn.completed` ends it; with a turn queued it changes nothing. |
 | `background.changed` | `{ tasks: [{ id, type, description }] }`. Optional. The whole list of work the CLI still runs in the background, sent each time it changes. Only Claude Code has it (`background_tasks_changed`: Bash calls run in the background, background subagents, monitors); Codex and Antigravity never open a turn of their own, so they have nothing to wait for. |
-| `permission.requested` | `{ requestId, toolName, input, summary }` |
+| `permission.requested` | `{ requestId, toolName, input, summary, guard }`; `guard` names the rule when the owner must answer (*Guarded sessions*) |
 | `question.requested` | `{ requestId, title?, questions: [{ id, header?, question, options: [{ label, description? }], multiple, custom }] }`: the agent waits for the user's answer. `custom` lets the user type an answer of their own. See *Questions*. |
 | `turn.completed` | `{ outcome: 'succeeded' \| 'failed', usage, error? }`, with `usage` as `{ input, output, reasoning, cacheRead, cacheWrite, total? }` and `error` as `{ type, message }` on a failed turn. The five counts add up every model call of the turn and must not overlap. `total` is the context the turn ended with: what its last model call read and wrote. The context meter reads `total`; without it the UI adds up the five counts, and that sum grows with every tool call, because each call re-reads the whole conversation. An adapter that cannot tell leaves `total` out. |
 | `engine.state` | A JSON object the CLI needs to resume this session later, such as its own conversation id. The runtime stores it as the session's `engineState` and passes it to the next `createProcess`. |
@@ -314,6 +315,19 @@ A session with a `parentID` is a sub-session. Its mode is its own: the user chan
 **Agents** (`agent-permission.js`, through `registerEngineRoutes(...).agentPermissions`, which `index.js` hands to the control service). `setByAgent({ callerSessionId, sessionId, mode })` lets the calling session change a session below it, its sub-sessions and theirs, through the same path as the user's PATCH. It answers 403 for a caller that is not an engine session, for the caller itself, for a session not below it, and for a mode whose tier is above the caller's own; 400 for a mode the session's engine does not have; 404 for a session that does not exist. `checkNewSubSession({ callerSessionId, mode, providerID })` makes the same checks before a sub-session exists, against the engine of `providerID`, or every engine that has the mode when the model is not known yet. The caller is the session the tool grant belongs to (*Tool server*), never one a payload names.
 
 **Claude subagents.** Claude's own Task subagents run inside the parent's process and are no OpenChamber session, so they run in the parent's process mode and nothing here applies to them.
+
+## Guarded sessions
+
+`guarded: true` on a session makes some calls wait for the owner in every permission mode, `bypassPermissions` included. Vega's brain runs this way. `guardRule(tool, input)` in `guard.js` decides: a connector (MCP) call that sends, invites, deletes, pays, shares, moves a lock or an alarm, or changes three or more items, a connector call whose verb it does not know, and a shell command that writes to other people (`sendmail`, `osascript` with Mail or Messages, `shortcuts run`). Reads and ordinary writes, a draft or an event without guests, run as the mode allows. OpenChamber's own tools are left out; they have their own gates.
+
+- The flag is set at creation or by `PATCH`, and nothing takes it off: the session can reach that route itself. A child session and a fork inherit it.
+- Claude Code gets a `PreToolUse` hook through the `initialize` control request. It answers `ask`, which reaches the host as an ordinary `can_use_tool`. When the CLI refuses the hook, or does not answer in 30 seconds, the process is stopped and the turn fails, so no guarded session runs without it.
+- The request carries `metadata.guard`. "Allow the rest of the chat" neither answers it nor covers the next one. It waits 10 minutes; then the call is denied and the agent is told that nobody answered. `dontAsk` denies at once.
+- Limits: Codex, Antigravity and OpenCode ignore the flag. A guarded session can still give work to an existing session that is not guarded, or schedule a task. A delete or an HTTP request in the shell follows the permission mode.
+
+### Why a hook and not the CLI's auto mode
+
+Measured with a fake connector on Claude Code 2.1.357 in `auto`: a mail, an event with a guest and an order all ran without a question. Auto mode stopped a delete by its own judgement, which no rule can rely on.
 
 ## History
 

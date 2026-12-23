@@ -130,6 +130,7 @@ export class LocalSessionStore {
     // own word for an untitled session in the user's language.
     if (data.title) session.title = data.title;
     if (typeof data.parentID === 'string' && data.parentID) session.parentID = data.parentID;
+    if (data.guarded === true) session.guarded = true;
 
     if (!this.data.sessions) this.data.sessions = {};
     if (!this.data.messages) this.data.messages = {};

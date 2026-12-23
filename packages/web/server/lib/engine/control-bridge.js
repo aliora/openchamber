@@ -1,3 +1,6 @@
+// The owner may be away from the screen when a guarded call asks.
+const GUARD_TIMEOUT_MS = 10 * 60_000;
+
 export class ControlBridge {
   constructor() {
     this.pending = new Map();
@@ -24,8 +27,8 @@ export class ControlBridge {
     }
   }
 
-  async handleControlRequest(sessionId, request, permissionMode = 'manual', timeoutMs = 120000) {
-    if (permissionMode === 'bypass' || permissionMode === 'bypassPermissions' || this.allowedSessions.has(sessionId)) {
+  async handleControlRequest(sessionId, request, permissionMode = 'manual', timeoutMs = request.guard ? GUARD_TIMEOUT_MS : 120000) {
+    if (!request.guard && (permissionMode === 'bypass' || permissionMode === 'bypassPermissions' || this.allowedSessions.has(sessionId))) {
       return { behavior: 'allow' };
     }
 
@@ -97,11 +100,12 @@ export class ControlBridge {
     return this.allowedSessions.has(sessionId);
   }
 
-  allowSession(sessionId) {
+  /** Allows what waits and what comes; a guarded request is answered only when it is the one the user replied to. */
+  allowSession(sessionId, repliedTo) {
     this.allowedSessions.add(sessionId);
     const answered = [];
     for (const [requestId, item] of this.pending.entries()) {
-      if (item.sessionId !== sessionId) continue;
+      if (item.sessionId !== sessionId || (item.request.guard && requestId !== repliedTo)) continue;
       this.pending.delete(requestId);
       item.resolve({ behavior: 'allow' });
       answered.push(requestId);

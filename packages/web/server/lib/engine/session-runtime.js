@@ -398,6 +398,7 @@ export class EngineSessionRuntime {
   async ensureProcess({ session, adapter, model, effort, permissionMode }) {
     const accountId = session.accountId ?? 'default';
     if (accountId !== 'default' && !this.accounts) throw new Error('Engine account resolver is unavailable');
+    const guarded = session.guarded === true;
     const env = accountId === 'default' ? undefined : this.accounts.environment(adapter.id, accountId);
     const existing = this.live.get(session.id);
     if (existing && existing.process.isAlive) {
@@ -408,7 +409,8 @@ export class EngineSessionRuntime {
       const sameSettings = existing.adapter === adapter
         && existing.model === model
         && existing.effort === effort
-        && existing.permissionMode === permissionMode;
+        && existing.permissionMode === permissionMode
+        && existing.guarded === guarded;
       if (sameSettings || isBusy(existing)) return existing;
       await this.retire(existing);
     }
@@ -435,12 +437,13 @@ export class EngineSessionRuntime {
         toolInstructions,
         lean: session.lean === true,
         noTools: session.noTools === true,
+        guarded,
       });
     } catch (error) {
       toolGrant?.revoke();
       throw error;
     }
-    const entry = { sessionId: session.id, directory: session.cwd, adapter, accountId, process, model, effort, permissionMode, toolGrant, handoff, turns: [], taken: [], lastStamp: 0, ended: false, backgroundTasks: [], held: null, settleTimer: null };
+    const entry = { sessionId: session.id, directory: session.cwd, adapter, accountId, process, model, effort, permissionMode, guarded, toolGrant, handoff, turns: [], taken: [], lastStamp: 0, ended: false, backgroundTasks: [], held: null, settleTimer: null };
     this.live.set(session.id, entry);
 
     for (const eventName of TURN_EVENTS) {
@@ -501,11 +504,12 @@ export class EngineSessionRuntime {
   }
 
   async handlePermission(entry, request) {
-    if (
+    // A guarded call waits for the owner in every mode, also after "allow the rest of the chat".
+    if (!request.guard && (
       entry.permissionMode === 'bypass'
       || entry.permissionMode === 'bypassPermissions'
       || this.controlBridge.isSessionAllowed(entry.sessionId)
-    ) {
+    )) {
       entry.process.respondPermission(request.requestId, 'allow');
       return;
     }
@@ -525,7 +529,8 @@ export class EngineSessionRuntime {
       data: { sessionID: entry.sessionId, requestID: request.requestId },
     });
     if (entry.ended || !entry.process.isAlive) return;
-    entry.process.respondPermission(request.requestId, decision.behavior);
+    const unanswered = decision.reason === 'timeout' ? 'Nobody answered the approval request in time, so this was not done.' : undefined;
+    entry.process.respondPermission(request.requestId, decision.behavior, unanswered);
   }
 
   async handleQuestion(entry, request) {
