@@ -232,6 +232,12 @@ export const useEngineControlsStore = defineHostStore<EngineControlsState>('engi
         set((state) => ({ sessions: withSession(state.sessions, sessionId, previous) }));
       }
       throw error;
+    } finally {
+      // Picked before the session's record was read: this change made that read
+      // drop its answer, so nothing else would bring the control back.
+      if (started === requests.generation && !get().sessions.has(sessionId)) {
+        void get().loadSession(sessionId, transport);
+      }
     }
   },
 
