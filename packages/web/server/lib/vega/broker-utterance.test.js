@@ -8,6 +8,7 @@ import { createBroker } from './broker.js';
 import { createConversationLog } from './conversation-log.js';
 import { createJobStore } from './jobs.js';
 import { ACK_LINES } from './spoken-reply.js';
+import { createTodayApprovals } from './today-approvals.js';
 
 class Client extends EventEmitter {
   readyState = 1;
@@ -55,7 +56,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-const setup = async ({ capabilities = ['utterance'], knownNames, awake = true } = {}) => {
+const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, todayFile, grantAllowed = true } = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-utterance-'));
   const voice = new Voice();
   const turns = [];
@@ -84,6 +85,8 @@ const setup = async ({ capabilities = ['utterance'], knownNames, awake = true } 
   const conversationLog = createConversationLog({ dir: path.join(dir, 'log') });
   const broker = createBroker({
     conversationLog,
+    todayApprovals: createTodayApprovals({ file: todayFile ?? path.join(dir, 'today.json') }),
+    isConversationGrantAllowed: () => grantAllowed,
     createGemini: () => {
       throw new Error('not used');
     },
@@ -519,11 +522,11 @@ describe('sentences the client heard itself', () => {
     expect(hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_t', 'p-9', 'reject');
   });
 
-  const askGuarded = async (env, id = 'g-1') => {
-    env.emit({
-      type: 'permission.asked',
-      data: { sessionID: 'ses_b', id, action: 'mcp__mail__send_message', metadata: { guard: 'send-outside', input: { to: 'a@example.com', subject: 'Merhaba' } } },
-    });
+  const MAIL = { to: 'a@example.com', subject: 'Merhaba' };
+  const emitGuarded = (env, id, action = 'mcp__mail__send_message', input = MAIL) =>
+    env.emit({ type: 'permission.asked', data: { sessionID: 'ses_b', id, action, metadata: { guard: 'send-outside', input } } });
+  const askGuarded = async (env, id = 'g-1', action, input) => {
+    emitGuarded(env, id, action, input);
     await vi.waitFor(() => expect(env.client.of('pending').at(-1).item?.id).toBe(id));
     return env.client.of('pending').at(-1).item;
   };
@@ -532,7 +535,9 @@ describe('sentences the client heard itself', () => {
     const env = await setup();
     const item = await askGuarded(env);
     expect(item).toMatchObject({ jobId: 'vega', kind: 'permission', irreversible: true, title: 'Başkasına gönderilsin mi?' });
-    expect(item.detail).toContain('to: a@example.com');
+    expect(item.detail).toBe('Hesap: mail\nKime: a@example.com\nKonu: Merhaba\nİşlem: send message');
+    expect(item.fields).toContainEqual({ label: 'Kime', value: 'a@example.com' });
+    expect(item.approvalType).toBeUndefined();
     expect(env.hosts.replyPermission).not.toHaveBeenCalled();
     env.client.say({ type: 'approve', jobId: 'vega', itemId: 'g-1', decision: 'approve' });
     await vi.waitFor(() => expect(env.hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_b', 'g-1', 'once'));
@@ -542,12 +547,107 @@ describe('sentences the client heard itself', () => {
     await vi.waitFor(() => expect(env.hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_b', 'g-2', 'reject'));
   });
 
-  it('never takes a spoken yes for a guarded call', async () => {
+  const replied = (env, id, decision) => vi.waitFor(() => expect(env.hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_b', id, decision));
+  const spokenNow = (env, id, text) => env.client.say({ type: 'utterance', id, text, final: true, startedAgoMs: 0 });
+
+  it('answers a spoken yes with a request for the owner check, never with an approval', async () => {
+    const env = await setup({ capabilities: ['utterance', 'confirm'] });
+    await askGuarded(env);
+    spokenNow(env, 'u1', 'onayla');
+    await vi.waitFor(() => expect(env.client.of('approve.request')).toEqual([{ type: 'approve.request', itemId: 'g-1' }]));
+    expect(env.hosts.replyPermission).not.toHaveBeenCalled();
+    expect(env.client.of('pending').at(-1).item.id).toBe('g-1');
+    expect(env.talker.say).not.toHaveBeenCalled();
+  });
+
+  it('sends a client that cannot check the owner to the screen on a spoken yes', async () => {
     const env = await setup();
     await askGuarded(env);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await env.hear('u1', 'evet', { startedAgoMs: 0 });
+    spokenNow(env, 'u1', 'evet');
+    await vi.waitFor(() => expect(env.voice.spoken).toContain('Bunu ekrandan onaylaman gerekiyor.'));
+    expect(env.client.of('approve.request')).toEqual([]);
     expect(env.hosts.replyPermission).not.toHaveBeenCalled();
+  });
+
+  it('takes a spoken no, but not one begun before the card came', async () => {
+    const env = await setup();
+    await askGuarded(env);
+    await env.hear('u1', 'hayır', { startedAgoMs: 60000 });
+    expect(env.hosts.replyPermission).not.toHaveBeenCalled();
+    spokenNow(env, 'u2', 'reddet');
+    await replied(env, 'g-1', 'reject');
+  });
+
+  const approveToday = (env, id) => env.client.say({ type: 'approve', jobId: 'vega', itemId: id, decision: 'approve', scope: 'today', method: 'faceid' });
+
+  it('asks no more today for the same work to the same person, and asks for anybody else', async () => {
+    const env = await setup();
+    expect((await askGuarded(env)).today).toEqual({ recipients: ['a@example.com'] });
+    approveToday(env, 'g-1');
+    await replied(env, 'g-1', 'once');
+    emitGuarded(env, 'g-2', undefined, { ...MAIL, subject: 'Başka' });
+    await replied(env, 'g-2', 'once');
+    expect(env.client.of('pending').some(({ item }) => item?.id === 'g-2')).toBe(false);
+    await askGuarded(env, 'g-3', undefined, { ...MAIL, to: 'b@example.com' });
+    expect(env.hosts.replyPermission).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets the same work that already waited through with it', async () => {
+    const env = await setup();
+    await askGuarded(env);
+    emitGuarded(env, 'g-2');
+    emitGuarded(env, 'g-3', undefined, { ...MAIL, to: 'b@example.com' });
+    approveToday(env, 'g-1');
+    await replied(env, 'g-2', 'once');
+    expect(env.client.of('pending').at(-1).item.id).toBe('g-3');
+    expect(env.hosts.replyPermission).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['an order', 'mcp__food__place_order', { restaurant: 'Deneme' }],
+    ['a delete for good', 'mcp__mail__delete_thread', { thread_id: 't1' }],
+  ])('refuses "today" for %s, whatever the client sends', async (_what, action, input) => {
+    const env = await setup();
+    expect((await askGuarded(env, 'g-1', action, input)).today).toBeUndefined();
+    approveToday(env, 'g-1');
+    env.client.say({ type: 'approve', jobId: 'vega', itemId: 'g-1', decision: 'approve', scope: 'always' });
+    expect(env.client.of('error')).toHaveLength(2);
+    expect(env.client.of('pending').at(-1).item.id).toBe('g-1');
+    expect(env.hosts.replyPermission).not.toHaveBeenCalled();
+  });
+
+  it('neither offers nor takes "today" on an open network', async () => {
+    const env = await setup({ grantAllowed: false });
+    expect((await askGuarded(env)).today).toBeUndefined();
+    approveToday(env, 'g-1');
+    expect(env.client.of('error')).toHaveLength(1);
+    expect(env.hosts.replyPermission).not.toHaveBeenCalled();
+  });
+
+  it('keeps the card for hours while the phone is locked, and shows it to the phone that comes back', async () => {
+    const env = await setup();
+    await askGuarded(env);
+    vi.useFakeTimers(FAKE);
+    env.client.emit('close');
+    await vi.advanceTimersByTimeAsync(3 * 60 * 60 * 1000);
+    expect(env.hosts.replyPermission).not.toHaveBeenCalled();
+    const again = new Client();
+    env.broker.attachClient(again);
+    again.say({ type: 'hello', clientId: 'phone', platform: 'ios', capabilities: ['utterance'] });
+    expect(again.of('pending').at(-1).item.id).toBe('g-1');
+    again.say({ type: 'approve', jobId: 'vega', itemId: 'g-1', decision: 'approve' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(env.hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_b', 'g-1', 'once');
+  });
+
+  it('keeps the card through the quiet of an open call and refuses it after half a day', async () => {
+    const env = await setup();
+    vi.useFakeTimers(FAKE);
+    emitGuarded(env, 'g-1');
+    await vi.advanceTimersByTimeAsync(11 * 60 * 60 * 1000);
+    expect(env.hosts.replyPermission).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(61 * 60 * 1000);
+    expect(env.hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_b', 'g-1', 'reject');
   });
 
   it('drops the card once the engine stopped waiting, and refuses it when the talk ends', async () => {

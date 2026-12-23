@@ -1,5 +1,5 @@
-// The owner may be away from the screen when a guarded call asks.
-const GUARD_TIMEOUT_MS = 10 * 60_000;
+// The owner's phone may be locked for hours, and a call nobody answered must not run.
+const GUARD_TIMEOUT_MS = 12 * 60 * 60_000;
 
 export class ControlBridge {
   constructor() {

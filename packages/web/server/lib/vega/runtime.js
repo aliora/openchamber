@@ -13,6 +13,7 @@ import { createAccountChoice } from './accounts.js';
 import { createBrain, isBrainTitle } from './brain.js';
 import { mainSessionFor } from './main-session.js';
 import { createAlwaysApprovals } from './always-approvals.js';
+import { createTodayApprovals } from './today-approvals.js';
 import { createApprovalAudit } from './approval-audit.js';
 import { createBroker } from './broker.js';
 import { resolveGeminiKey } from './config.js';
@@ -73,6 +74,7 @@ export function createVegaRuntime({
   const vegaDir = path.join(dataDir, 'vega');
   const conversationLog = createConversationLog({ dir: path.join(vegaDir, 'conversations'), logger });
   const alwaysApprovals = createAlwaysApprovals({ file: path.join(vegaDir, 'always-approvals.json'), logger });
+  const todayApprovals = createTodayApprovals({ file: path.join(vegaDir, 'today-approvals.json'), logger });
   const auditLogPath = path.join(vegaDir, 'auto-approvals.jsonl');
   let settings = readVegaSettings({});
   let broker = null;
@@ -231,6 +233,7 @@ export function createVegaRuntime({
       honestyLogPath: path.join(vegaDir, 'honesty.log'),
       auditLogPath,
       alwaysApprovals,
+      todayApprovals,
       // Without UI auth on a LAN-exposed server anyone on the network could open the grant.
       isConversationGrantAllowed: () => Boolean(uiAuthController?.enabled) || !isUnsafeUnauthenticatedLanAllowed(env),
       conversationLog,
