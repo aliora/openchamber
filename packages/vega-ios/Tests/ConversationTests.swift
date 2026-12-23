@@ -152,6 +152,18 @@ struct ProtocolTests {
         #expect(ServerMessage("garbage") == nil)
     }
 
+    @Test func tellsANapFromAHostThatKnowsNone() throws {
+        func state(_ nap: String) throws -> StateMessage {
+            guard case .state(let state)? = ServerMessage(#"{"type":"state","state":"asleep","voiceAvailable":true\#(nap)}"#) else { throw CancellationError() }
+            return state
+        }
+        #expect(try !state("").canNap)
+        let awake = try state(#","nap":null"#)
+        #expect(awake.canNap && awake.nap == nil)
+        #expect(try state(#","nap":{"since":1000,"until":2000}"#).nap?.end == Date(timeIntervalSince1970: 2))
+        #expect(try state(#","nap":{"since":1000}"#).nap != nil)
+    }
+
     @Test func tellsHowLongAgoASentenceBegan() throws {
         let message = ClientMessage.utterance(Utterance(id: "b", text: "", startedAt: Date() - 0.2), final: false)
         let body = try #require(JSONSerialization.jsonObject(with: Data(message.json.utf8)) as? [String: Any])

@@ -61,12 +61,35 @@ struct Job: Decodable, Equatable, Identifiable {
     var step: JobStep?
 }
 
+/// Vega neither listens nor speaks until it is woken; its work goes on.
+struct Nap: Decodable, Equatable {
+    /// The server's clock in ms.
+    var until: Double?
+
+    var end: Date? { until.map { Date(timeIntervalSince1970: $0 / 1000) } }
+}
+
 struct StateMessage: Decodable {
     let state: VoiceState
     let voiceAvailable: Bool
     let reason: String?
     /// Whether the user can send files; absent from an older server.
     var files: Bool?
+    let nap: Nap?
+    /// False with a server that does not know the nap and leaves the field out.
+    let canNap: Bool
+
+    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, nap }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        state = try fields.decode(VoiceState.self, forKey: .state)
+        voiceAvailable = try fields.decode(Bool.self, forKey: .voiceAvailable)
+        reason = try fields.decodeIfPresent(String.self, forKey: .reason)
+        files = try fields.decodeIfPresent(Bool.self, forKey: .files)
+        nap = try fields.decodeIfPresent(Nap.self, forKey: .nap)
+        canNap = fields.contains(.nap)
+    }
 }
 
 /// A list that loses only what cannot be read, never the message around it.
@@ -117,6 +140,8 @@ struct Line: Codable, Equatable, Identifiable {
     /// Markdown to read, next to the words that are spoken.
     var screen: String?
     var media: Lossy<MediaItem>?
+    /// Written while Vega napped, so Vega never read it.
+    var napping: Bool?
 
     var isUser: Bool { role == "user" }
     var files: [MediaItem] { media?.items ?? [] }
@@ -191,12 +216,13 @@ struct Utterance: Equatable {
 
 enum ClientMessage {
     /// What the app understands beyond plain lines.
-    static let capabilities = ["utterance", "work", "media"]
+    static let capabilities = ["utterance", "work", "media", "nap"]
 
     case hello(clientId: String, capabilities: [String] = ClientMessage.capabilities)
     /// `rejoin` marks a phone coming back after a drop; it never takes the call from another device.
     case wake(rejoin: Bool)
     case sleep
+    case nap(on: Bool)
     case mic(on: Bool)
     case interrupt
     case text(String, files: [String] = [])
@@ -215,6 +241,8 @@ enum ClientMessage {
             ["type": "wake", "rejoin": rejoin]
         case .sleep:
             ["type": "sleep"]
+        case .nap(let on):
+            ["type": "nap", "on": on]
         case .mic(let on):
             ["type": "mic", "on": on]
         case .interrupt:

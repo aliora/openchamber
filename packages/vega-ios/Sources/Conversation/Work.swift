@@ -101,6 +101,8 @@ struct WorkCount: Equatable {
         if waiting > 0 { return "\(waiting) iş seni bekliyor" }
         return active > 0 ? "\(active) iş çalışıyor" : nil
     }
+
+    var napLabel: String? { waiting > 0 ? label : active > 0 ? "\(active) iş sürüyor" : nil }
 }
 
 extension WorkCount {

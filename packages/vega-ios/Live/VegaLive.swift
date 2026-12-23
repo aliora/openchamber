@@ -22,7 +22,7 @@ struct CallWidget: Widget {
                     VegaMark().frame(width: 40, height: 40)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    CallControls(isMuted: context.state.isMuted)
+                    CallControls(state: context.state)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -53,7 +53,7 @@ private struct LockScreenCall: View {
             HStack(spacing: 12) {
                 VegaMark().frame(width: 44, height: 44)
                 CallText(call: call).frame(maxWidth: .infinity, alignment: .leading)
-                if !call.isStale { CallControls(isMuted: call.state.isMuted) }
+                if !call.isStale { CallControls(state: call.state) }
             }
             if let work = call.state.work, !call.isStale { WorkProgress(work: work, tint: call.state.phase.tint) }
         }
@@ -77,6 +77,7 @@ private struct CallText: View {
 
     private var detail: String {
         if call.isStale { return "Sürdürmek için Vega'yı aç" }
+        if call.state.phase == .napping { return call.state.napDetail ?? "Uyan deyince uyanır" }
         if let work = call.state.work { return work.step ?? work.title }
         return call.state.isMuted ? "Mikrofon kapalı" : "Görüşme sürüyor"
     }
@@ -109,14 +110,21 @@ private struct WorkProgress: View {
 }
 
 private struct CallControls: View {
-    let isMuted: Bool
+    let state: CallActivity.ContentState
+
+    private var isMuted: Bool { state.isMuted }
 
     var body: some View {
         HStack(spacing: 8) {
-            Button(intent: ToggleMicrophoneIntent()) {
-                symbol(isMuted ? "mic.slash.fill" : "mic.fill", fill: isMuted ? .orange : .white.opacity(0.18), ink: isMuted ? .black : .white)
+            if state.phase == .napping {
+                Button(intent: WakeIntent()) { symbol("sun.max.fill", fill: .white.opacity(0.18), ink: .white) }
+                    .accessibilityLabel("Uyandır")
+            } else {
+                Button(intent: ToggleMicrophoneIntent()) {
+                    symbol(isMuted ? "mic.slash.fill" : "mic.fill", fill: isMuted ? .orange : .white.opacity(0.18), ink: isMuted ? .black : .white)
+                }
+                .accessibilityLabel(isMuted ? "Mikrofonu aç" : "Mikrofonu kapat")
             }
-            .accessibilityLabel(isMuted ? "Mikrofonu aç" : "Mikrofonu kapat")
             Button(intent: EndCallIntent()) { symbol("xmark", fill: .red, ink: .white) }
                 .accessibilityLabel("Görüşmeyi bitir")
         }

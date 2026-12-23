@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 enum AvatarState {
-    case asleep, listening, thinking, speaking
+    case asleep, listening, thinking, speaking, napping
 }
 
 extension CallPhase {
@@ -11,6 +11,7 @@ extension CallPhase {
         self = switch avatar {
         case .asleep: .connecting
         case .speaking: .speaking
+        case .napping: .napping
         case .listening where isWaiting, .thinking where isWaiting: .waiting
         case .listening: .listening
         case .thinking: hasWork ? .working : .thinking
@@ -48,11 +49,18 @@ final class Conversation {
     let outbox: Outbox
     /// False with a host that cannot take files yet.
     private(set) var canSendFiles = false
+    /// Set while Vega naps, on every device alike.
+    private(set) var nap: Nap? {
+        didSet { napEar.isNapping = nap != nil }
+    }
+    /// False with a host that does not know the nap yet.
+    private(set) var canNap = false
 
     @ObservationIgnored private let listener = Listener()
     @ObservationIgnored private let audio = CallAudio()
     @ObservationIgnored private let notification = CallNotification()
     @ObservationIgnored private var spoken = SpokenTurns()
+    @ObservationIgnored private var napEar = NapEar()
     @ObservationIgnored private var lastAskedToRepeat = Date.distantPast
     @ObservationIgnored private var noticeTimer: Task<Void, Never>?
     @ObservationIgnored private var isInForeground = true
@@ -79,6 +87,7 @@ final class Conversation {
         listener.onEvent = { [weak self] in self?.heard($0) }
         CallButtons.toggleMicrophone = { [weak self] in self?.toggleMute() }
         CallButtons.end = { [weak self] in self?.endCall() }
+        CallButtons.wake = { [weak self] in self?.setNap(false) }
     }
 
     private var isWorking: Bool { voice == .thinking || chat.currentWork != nil || (chat.cards == nil && chat.jobs.contains { $0.status == "running" }) }
@@ -89,8 +98,15 @@ final class Conversation {
 
     var phase: CallPhase { CallPhase(avatar, isWaiting: isWaiting, hasWork: chat.currentWork != nil) }
 
+    /// What goes on during the nap and when it ends.
+    var napDetail: String? {
+        let parts = [workCount.napLabel, nap?.end.map { "\($0.formatted(date: .omitted, time: .shortened)) uyanır" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private var notificationState: CallActivity.ContentState {
-        CallActivity.ContentState(phase: phase, isMuted: isMuted, work: chat.currentWork.map {
+        if phase == .napping { return CallActivity.ContentState(phase: .napping, isMuted: isMuted, napDetail: napDetail) }
+        return CallActivity.ContentState(phase: phase, isMuted: isMuted, work: chat.currentWork.map {
             CallActivity.Work(title: CallActivity.publicStep($0.title) ?? "Bir iş sürüyor", step: $0.currentStep.flatMap { CallActivity.publicStep($0.text) },
                               stepCount: $0.stepCount, startedAt: $0.started)
         })
@@ -99,6 +115,7 @@ final class Conversation {
     var avatar: AvatarState {
         guard isInCall, connection.status == .online else { return .asleep }
         if audio.player.isAudible { return .speaking }
+        if nap != nil { return .napping }
         return switch voice {
         case .asleep, .connecting: .asleep
         case .speaking: .speaking
@@ -205,6 +222,11 @@ final class Conversation {
         audio.player.muted = isSpeakerOff
     }
 
+    /// Awake at once here, so that what is said right after the order is already heard.
+    func setNap(_ on: Bool) {
+        if send(.nap(on: on)), !on { nap = nil }
+    }
+
     func interrupt() {
         guard audio.player.isAudible || voice == .speaking else { return }
         audio.player.flush()
@@ -225,11 +247,18 @@ final class Conversation {
     private func hear(_ chunk: AudioChunk) {
         // A recording that plays is not the user talking.
         guard isInCall, !isMuted, !player.isAudible else { return }
-        micLevel = chunk.level
+        micLevel = nap == nil ? chunk.level : 0
         listener.feed(chunk, vegaAudible: audio.player.isAudible)
     }
 
     private func heard(_ event: Listener.Event) {
+        let verdict = napEar.hear(event)
+        if verdict == .wakes { setNap(false) }
+        guard verdict == .forVega else {
+            // The host may have been told of a sentence that began before the nap.
+            if case .ended(let id, _) = event, let message = spoken.ended("", id: id) { connection.send(message) }
+            return
+        }
         let message: ClientMessage?
         switch event {
         case .began(let id, let startedAt):
@@ -322,6 +351,12 @@ final class Conversation {
     private func stateChanged(_ state: StateMessage) {
         voice = state.state
         canSendFiles = state.files == true
+        if nap == nil, state.nap != nil {
+            micLevel = 0
+            // A sentence that began before the nap may have paused Vega's last words.
+            audio.player.resume()
+        }
+        (nap, canNap) = (state.nap, state.canNap)
         voiceProblem = state.voiceAvailable ? nil : state.reason ?? "Ses şu an kapalı."
         if mustResend {
             mustResend = false

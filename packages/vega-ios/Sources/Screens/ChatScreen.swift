@@ -47,6 +47,12 @@ struct ChatScreen: View {
                 if !conversation.hosts.isEmpty {
                     Button("Oturumlar", systemImage: "list.bullet") { showsSessions = true }
                 }
+                if conversation.canNap, conversation.nap == nil {
+                    Button("Uyut", systemImage: "moon.zzz") { conversation.setNap(true) }
+                }
+                if conversation.nap != nil, conversation.isInCall {
+                    Button("Görüşmeyi bitir", systemImage: "xmark", action: conversation.endCall)
+                }
                 Button("Eşleştirmeyi kaldır", systemImage: "link.badge.minus", role: .destructive) { asksToUnpair = true }
             }
             .labelStyle(.iconOnly)
@@ -70,6 +76,7 @@ struct ChatScreen: View {
     }
 
     private var mood: Backlight.Mood {
+        if conversation.nap != nil, phase != .speaking { return .call(.napping) }
         if conversation.isInCall { return .call(phase) }
         return switch conversation.chat.currentWork?.status {
         case .waiting: .call(.waiting)

@@ -42,7 +42,7 @@ are listed in the script; `story` plays a whole piece of work from the question 
 | `Sources/App` | App entry and identity |
 | `Sources/Pairing` | Pairing link, address types, and the host record in the Keychain |
 | `Sources/Connection` | Direct link, encrypted relay link, and reconnecting |
-| `Sources/Hearing` | Microphone chunks, sentence boundaries, and dictation |
+| `Sources/Hearing` | Microphone chunks, sentence boundaries, dictation, and what a nap keeps on the phone |
 | `Sources/Speaking` | Audio session, echo cancellation, and playback |
 | `Sources/Conversation` | Protocol messages, the transcript, approvals, and the conversation state |
 | `Sources/Media` | Files from and to the computer: the cache, the streaming player, uploads, and what waits to be sent |
@@ -78,5 +78,14 @@ are listed in the script; `story` plays a whole piece of work from the question 
 - A picked file is copied, turned into JPEG when it is HEIC or RAW, and sent in 256 KB parts at once. Sending waits for
   all of them. A dropped upload goes on from what the computer has. With an older server the button is not shown.
 - In a call the camera takes only photos, because recording a video would take the microphone.
+- The app sends the `nap` capability. While Vega naps, dictation goes on in a call, but a sentence that began or ended
+  during the nap is neither sent nor kept (`NapEar`). Only the order to wake is looked for, with the same words as
+  `nap-words.js`. The order, the button on the island and the button of the live notification all send `nap` off.
+  Outside a call the microphone is closed, so only the button wakes Vega.
+- A nap belongs to the server, so it outlives a dropped connection and a restarted app. With a server that leaves `nap`
+  out of its state the app does not offer one.
+- A nap in a call keeps the microphone and the echo canceller on, and dictation runs whenever somebody near it talks, so
+  it uses the battery like a quiet call. Only the network, Vega's voice and most of the drawing rest: the cube is drawn
+  12 times a second instead of 30. A nap outside a call uses no microphone.
 - The share extension reads the paired computer from the shared Keychain group and opens a line of its own. The server
   does not give it the call (`share: true`).
