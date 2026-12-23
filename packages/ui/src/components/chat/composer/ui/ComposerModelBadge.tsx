@@ -1,10 +1,10 @@
 /**
- * The composer's upper-left corner: the model and effort pickers. With a
- * mouse only the model shows at rest, and the effort unfolds beside it (see
- * .oc-fold in design-system.css).
+ * The tab on the composer box's upper-left edge (.oc-composer-notch in
+ * design-system.css): the model and effort pickers. With a mouse only the
+ * model shows at rest, and the effort unfolds beside it (see .oc-fold).
  *
- * At rest they are bare controls. While the column's session works, the same
- * controls become the status badge: a tone rises behind them, the model's
+ * While the column's session works, the same tab becomes the status badge:
+ * a tone rises behind the controls, the model's
  * logo comes alive and the live status unrolls after them. The status comes
  * last so no picker moves when a turn starts or its status text changes; all
  * of them stay clickable throughout.
@@ -52,6 +52,7 @@ export const ComposerModelBadge: React.FC<ComposerModelBadgeProps> = ({ provider
     const statusRef = React.useRef<HTMLDivElement>(null);
     const previousRef = React.useRef({ working, sessionId });
     const turnStartedRef = React.useRef(false);
+    const narrowingRef = React.useRef<Animation | null>(null);
 
     const [peeking, setPeeking] = React.useState(false);
     const peekedRef = React.useRef({ detailsValue, sessionId });
@@ -97,7 +98,7 @@ export const ComposerModelBadge: React.FC<ComposerModelBadgeProps> = ({ provider
         const surface = surfaceRef.current;
         if (root) {
             const width = root.offsetWidth;
-            surface?.animate([{ width: `${width}px` }, { width: `${width - statusNode.offsetWidth}px` }], { ...timing, fill: 'forwards' });
+            narrowingRef.current = surface?.animate([{ width: `${width}px` }, { width: `${width - statusNode.offsetWidth}px` }], { ...timing, fill: 'forwards' }) ?? null;
         }
         exit.onfinish = () => setPresent(false);
         return () => {
@@ -106,9 +107,15 @@ export const ComposerModelBadge: React.FC<ComposerModelBadgeProps> = ({ provider
         };
     }, [sessionId, working]);
 
-    // The surface follows the badge's width instead of jumping to it. It is
-    // out of flow and has no children, so its width lays out nothing else; a
-    // scale would squash its round ends.
+    // The exit holds the narrowed width until the status is gone; then the
+    // tab follows its content again.
+    React.useLayoutEffect(() => {
+        if (!present) narrowingRef.current?.cancel();
+    }, [present]);
+
+    // The tab's surface follows the badge's width instead of jumping to it. It
+    // is out of flow, so its width lays out nothing else; a scale would squash
+    // its corners.
     React.useLayoutEffect(() => {
         const root = rootRef.current;
         if (!root || !working || !globalThis.ResizeObserver) return;
@@ -140,18 +147,18 @@ export const ComposerModelBadge: React.FC<ComposerModelBadgeProps> = ({ provider
     return (
         <div
             ref={rootRef}
-            className={cn('oc-model-badge relative isolate flex h-7 w-max min-w-0 max-w-full items-center rounded-full ps-1.5 pe-2', present && 'oc-working')}
+            className={cn('oc-model-badge relative isolate flex h-8 w-max min-w-0 max-w-full items-center px-2.5 pointer-coarse:h-10', present && 'oc-working')}
             data-persona={present ? getWorkingPersona(providerId, modelId) : undefined}
             data-composer-model-badge={working ? 'working' : 'idle'}
         >
-            <span
-                ref={surfaceRef}
-                className={cn(
-                    'oc-tile-inset pointer-events-none absolute inset-y-0 start-0 -z-10 w-full rounded-full [corner-shape:round] transition-opacity duration-200 motion-reduce:transition-none',
-                    working ? 'opacity-100' : 'opacity-0',
-                )}
-                aria-hidden="true"
-            />
+            <span ref={surfaceRef} className="oc-composer-notch pointer-events-none absolute inset-y-0 start-0 -z-10 w-full" aria-hidden="true">
+                <span
+                    className={cn(
+                        'oc-tile-inset absolute inset-1 rounded-full [corner-shape:round] transition-opacity duration-200 motion-reduce:transition-none',
+                        working ? 'opacity-100' : 'opacity-0',
+                    )}
+                />
+            </span>
             <div className="oc-fold-host flex min-w-0 items-center" data-peeking={peeking ? 'true' : undefined}>
                 {children}
                 {details ? (

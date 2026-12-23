@@ -115,6 +115,7 @@ export const EnginePermissionControl = React.memo(function EnginePermissionContr
                 className={cn(TRIGGER_CLASS, heightClass)}
                 aria-label={t('chat.composer.permission.loading')}
                 data-testid="composer-permission-control"
+                data-composer-chip="true"
             >
                 <Icon name="shield" className={cn(iconSizeClass, 'text-muted-foreground')} aria-hidden="true" />
             </button>
@@ -155,6 +156,7 @@ export const EnginePermissionControl = React.memo(function EnginePermissionContr
                     aria-expanded={sheetOpen}
                     onClick={() => setSheetOpen(true)}
                     data-testid="composer-permission-control"
+                    data-composer-chip="true"
                 >
                     {triggerContent}
                 </button>
@@ -199,6 +201,7 @@ export const EnginePermissionControl = React.memo(function EnginePermissionContr
                             className={triggerClass}
                             aria-label={triggerLabel}
                             data-testid="composer-permission-control"
+                            data-composer-chip="true"
                         >
                             {triggerContent}
                         </button>
