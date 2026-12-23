@@ -186,7 +186,7 @@ describe('settings registry', () => {
       .toEqual({ vegaSilenceTimeoutSec: 15, vegaCriticalPatterns: ['git push', ...patterns.slice(0, 19)] });
     expect(parseSettingsDocument({ vegaSilenceTimeoutSec: 9000 })).toEqual({ vegaSilenceTimeoutSec: 600 });
     expect(SETTINGS_REGISTRY.vegaEnabled.scope).toBe('instance');
-    expect(parseSettingsDocument({ vegaVoiceEngine: 'fallback', vegaFallbackVoice: ' Yelda ' })).toEqual({ vegaVoiceEngine: 'fallback', vegaFallbackVoice: 'Yelda' });
+    expect(parseSettingsDocument({ vegaVoiceEngine: 'fallback', vegaFallbackVoice: ' Yelda ', vegaElevenVoice: ' abcDEF1234 ' })).toEqual({ vegaVoiceEngine: 'fallback', vegaFallbackVoice: 'Yelda', vegaElevenVoice: 'abcDEF1234' });
     expect(parseSettingsDocument({ vegaVoiceEngine: 'cloud' })).toEqual({});
     expect(parseSettingsDocument({ vegaGeminiEndpoint: 'vertex', vegaVertexProject: ' 123456789012 ', vegaVertexRegion: 'us-central1' }))
       .toEqual({ vegaGeminiEndpoint: 'vertex', vegaVertexProject: '123456789012', vegaVertexRegion: 'us-central1' });

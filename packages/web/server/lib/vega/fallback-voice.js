@@ -100,6 +100,7 @@ class FallbackVoiceSession extends EventEmitter {
   #stopPlayback = null;
   #toolCalls = new Map();
   #prepared = new Map();
+  #sounds = new Set();
   #callCounter = 0;
   #utteranceCounter = 0;
 
@@ -144,6 +145,7 @@ class FallbackVoiceSession extends EventEmitter {
     }
     const utterance = this.#utterance;
     utterance.chunks.push(chunk);
+    utterance.ear?.push(chunk);
     utterance.ms += ms;
     if (peak >= SPEECH_PEAK) {
       utterance.speechMs += ms;
@@ -163,6 +165,7 @@ class FallbackVoiceSession extends EventEmitter {
     this.#utterance = null;
     for (const utterance of dropped) {
       utterance.settled = true;
+      utterance.ear?.cancel();
       this.#withdrawPartial(utterance);
     }
   }
@@ -177,6 +180,7 @@ class FallbackVoiceSession extends EventEmitter {
     const epoch = this.#epoch;
     const parts = this.#prepared.get(text) ?? this.#synthesizeParts(text);
     this.#prepared.delete(text);
+    for (const part of parts) this.#sounds.add(part);
     this.#enqueue(() => (epoch === this.#epoch ? this.#playParts(parts) : undefined));
   }
 
@@ -188,7 +192,7 @@ class FallbackVoiceSession extends EventEmitter {
   /** The user started talking on a client that hears by itself: the line being said, or about to be, ends here. */
   stopSpeaking() {
     this.#interrupt();
-    this.#prepared.clear();
+    this.#dropPrepared();
   }
 
   sendToolResponse(responses) {
@@ -202,10 +206,13 @@ class FallbackVoiceSession extends EventEmitter {
     if (this.#closed) return;
     this.#closed = true;
     this.#stopPlayback?.();
+    this.#dropSounds();
+    this.#utterance?.ear?.cancel();
+    for (const { ear } of this.#unheard) ear?.cancel();
     for (const pending of this.#pendingTranscripts.splice(0)) pending.resolve('');
     for (const resolve of this.#toolCalls.values()) resolve(undefined);
     this.#toolCalls.clear();
-    this.#prepared.clear();
+    this.#dropPrepared();
     this.#transcriber?.close();
   }
 
@@ -230,13 +237,17 @@ class FallbackVoiceSession extends EventEmitter {
       partialText: '',
       partialWords: 0,
       settled: false,
+      ear: null,
     };
     this.#preRoll = [];
+    const utterance = this.#utterance;
+    utterance.ear = this.#transcriber?.listen?.({ onPartial: (text) => this.#showPartial(utterance, text) }) ?? null;
+    for (const chunk of utterance.chunks) utterance.ear?.push(chunk);
   }
 
   /** Transcribes the sentence while it is still being said, so its words show live. */
   async #hearSoFar(utterance) {
-    if (!this.#transcriber.partial) return;
+    if (!this.#transcriber.partial || utterance.ear?.live) return;
     // After a failure (a rate limit, a slow network) one request at a time leaves room for the final one.
     const atOnce = utterance.partialMissed ? 1 : (this.#transcriber.partialsAtOnce ?? 1);
     if (utterance.partialsRunning >= atOnce) return;
@@ -247,10 +258,15 @@ class FallbackVoiceSession extends EventEmitter {
     const text = await this.#transcriber.partial(Buffer.concat(utterance.chunks));
     utterance.partialsRunning -= 1;
     utterance.partialMissed = !text;
-    if (!text || utterance.settled || this.#closed || heardMs < utterance.partialHeardMs) return;
+    if (heardMs < utterance.partialHeardMs) return;
+    if (text) utterance.partialHeardMs = heardMs;
+    this.#showPartial(utterance, text);
+  }
+
+  #showPartial(utterance, text) {
+    if (!text || utterance.settled || this.#closed) return;
     const words = agreedWords(utterance.partialText, text);
     utterance.partialText = text;
-    utterance.partialHeardMs = heardMs;
     if (words.length <= utterance.partialWords) return;
     utterance.partialWords = words.length;
     this.emit('inputPartial', { text: words.join(' '), utterance: utterance.id });
@@ -265,9 +281,12 @@ class FallbackVoiceSession extends EventEmitter {
   #endUtterance() {
     const utterance = this.#utterance;
     this.#utterance = null;
-    if (utterance.speechMs < MIN_SPEECH_MS) return;
+    if (utterance.speechMs < MIN_SPEECH_MS) {
+      utterance.ear?.cancel();
+      return;
+    }
     const endedAt = this.#deps.now();
-    const text = this.#transcribe(Buffer.concat(utterance.chunks));
+    const text = utterance.ear ? utterance.ear.finish() : this.#transcribe(Buffer.concat(utterance.chunks));
     this.#unheard.add(utterance);
     // Listeners may speak right away; their line queues ahead of the transcript and plays while it is heard.
     this.emit('speechEnded', { speechMs: utterance.speechMs });
@@ -363,6 +382,21 @@ class FallbackVoiceSession extends EventEmitter {
     return { text, pcm };
   }
 
+  /** Ends the making of sounds nobody will hear any more. */
+  #stopMaking(parts) {
+    for (const { pcm } of parts) void pcm.then((sound) => sound.return?.()).catch(() => {});
+  }
+
+  #dropSounds() {
+    this.#stopMaking(this.#sounds);
+    this.#sounds.clear();
+  }
+
+  #dropPrepared() {
+    for (const parts of this.#prepared.values()) this.#stopMaking(parts);
+    this.#prepared.clear();
+  }
+
   async #playParts(parts) {
     if (this.#closed) return;
     const epoch = this.#epoch;
@@ -376,6 +410,7 @@ class FallbackVoiceSession extends EventEmitter {
       } catch (error) {
         this.#deps.logger.warn('[vega] a line stayed without a voice:', error.message);
       }
+      this.#sounds.delete(part);
     }
     if (!this.#closed) this.emit('turnComplete');
   }
@@ -431,6 +466,7 @@ class FallbackVoiceSession extends EventEmitter {
   #interrupt() {
     this.#epoch += 1;
     this.#stopPlayback?.();
+    this.#dropSounds();
     this.emit('interrupted');
   }
 

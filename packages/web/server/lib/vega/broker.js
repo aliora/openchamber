@@ -28,6 +28,7 @@ import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
 import { createSessionList } from './session-list.js';
 import { createSessionWatch, formatWatchNews } from './session-watch.js';
 import { createOwnerAsks } from './owner-asks.js';
+import { createPhoneHearing } from './phone-hearing.js';
 import { buildSnapshot, namesToKnow } from './snapshot.js';
 import { ACK_LINES, sanitizeSpeech, splitReply } from './spoken-reply.js';
 import { EXPLAIN_SYSTEM, VEGA_TOOLS, buildSystemInstruction, explainPrompt } from './tools.js';
@@ -125,6 +126,8 @@ export function createBroker({
   brain,
   talker,
   speechOut,
+  phoneVoice,
+  voiceStages,
   reader,
   createNarrator = createDefaultNarrator,
   jobs,
@@ -274,6 +277,7 @@ export function createBroker({
       grantAvailable: isConversationGrantAllowed(),
       autoApprove: Boolean(grant),
     };
+    if (voiceStages) message.voiceStages = voiceStages();
     const reason = owner && ws !== owner ? ELSEWHERE : voiceReason;
     if (reason) message.reason = reason;
     if (conversationId && ws === owner) message.conversationId = conversationId;
@@ -1108,12 +1112,20 @@ export function createBroker({
     }
   }
 
+  /** What was said so far is dropped, not misheard, so nobody is asked to repeat it. */
+  const discardOpenSentence = () => {
+    for (const utterance of unheardUtterances) utterance.acknowledged = false;
+    voice?.discardInput?.();
+  };
+
   /** Vega stays in the call and its work goes on; from here on nothing reaches a model and nothing is said. */
   const startNap = ({ until } = {}) => {
     if (nap.current()) return;
     timers.clearTimeout(sleepToolTimer);
     stopTalking();
     const unsaid = injectQueue.splice(0);
+    discardOpenSentence();
+    for (const { hearing } of clients.values()) hearing?.drop();
     if (lastRead) lastRead.voiceAnswerOpen = false;
     if (latestUtterance) latestUtterance.answered = true;
     injectText(napLine(until), { role: 'vega', source: 'system', kind: 'start', wakes: false });
@@ -1219,10 +1231,8 @@ export function createBroker({
     for (const [ws, { hears }] of clients) if (hears) send(ws, namesMessage());
   };
 
-  const namesMessage = () => ({
-    type: 'names',
-    names: namesToKnow({ hosts: hosts.list(), projectNames, knownNames: settings().knownNames }),
-  });
+  const currentNames = () => namesToKnow({ hosts: hosts.list(), projectNames, knownNames: settings().knownNames });
+  const namesMessage = () => ({ type: 'names', names: currentNames() });
 
   const startJob = async (action, requestId) => {
     const label = hosts.labelOf(action.host);
@@ -2303,13 +2313,28 @@ export function createBroker({
     }
   };
 
+  /** What a client that hears by itself needs from this machine; nobody is heard during a nap. */
+  const handleHearing = (ws, message) => {
+    const { hearing } = clients.get(ws);
+    const id = String(message.id ?? '');
+    if (!hearing || !id) return;
+    if (message.type === 'hearing.end') void hearing.end(id);
+    else if (message.type === 'hearing.cancel') hearing.drop();
+    else if (nap.current()) return;
+    else if (message.type === 'hearing.token') void hearing.token(id);
+    else hearing.start(id);
+  };
+
   const handleClientMessage = (ws, message) => {
     switch (message.type) {
-      case 'hello':
+      case 'hello': {
+        clients.get(ws)?.hearing?.drop();
+        const hears = Boolean(talker) && Array.isArray(message.capabilities) && message.capabilities.includes('utterance');
         clients.set(ws, {
           clientId: String(message.clientId ?? ''),
           platform: String(message.platform ?? 'web'),
-          hears: Boolean(talker) && Array.isArray(message.capabilities) && message.capabilities.includes('utterance'),
+          hears,
+          hearing: hears && phoneVoice ? createPhoneHearing({ ...phoneVoice, send: (reply) => send(ws, reply) }) : null,
           work: Array.isArray(message.capabilities) && message.capabilities.includes('work'),
           media: Array.isArray(message.capabilities) && message.capabilities.includes('media'),
           naps: Array.isArray(message.capabilities) && message.capabilities.includes('nap'),
@@ -2326,6 +2351,13 @@ export function createBroker({
         send(ws, namesMessage());
         warmTalker();
         warmAckLines();
+        return;
+      }
+      case 'hearing.token':
+      case 'hearing.start':
+      case 'hearing.end':
+      case 'hearing.cancel':
+        handleHearing(ws, message);
         return;
       case 'wake':
         if (message.rejoin === true && speakingElsewhere(ws)) return;
@@ -2643,8 +2675,12 @@ export function createBroker({
   };
 
   const handleAudio = (ws, chunk) => {
-    if (owner && ws !== owner) return;
     if (nap.current()) return;
+    if (clients.get(ws)?.hearing) {
+      clients.get(ws).hearing.audio(chunk);
+      return;
+    }
+    if (owner && ws !== owner) return;
     // Audio already on its way when the microphone was muted.
     if (ws === owner && micMuted) return;
     claimOwner(ws);
@@ -2669,9 +2705,7 @@ export function createBroker({
       voice.sendAudio(MUTE_SILENCE);
       return;
     }
-    // The dropped words were not misheard, so nobody is asked to repeat them.
-    for (const utterance of unheardUtterances) utterance.acknowledged = false;
-    voice.discardInput();
+    discardOpenSentence();
   };
 
   for (const host of hosts.list()) {
@@ -2702,6 +2736,7 @@ export function createBroker({
         handleClientMessage(ws, message);
       });
       ws.on('close', () => {
+        clients.get(ws)?.hearing?.drop();
         clients.delete(ws);
         if (owner !== ws) return;
         dropGrant('owner-gone');
@@ -2718,6 +2753,8 @@ export function createBroker({
     refreshHostJobs,
     hostChanged: (hostId) => sessionList.hostChanged(hostId),
     injectText,
+    publishState,
+    names: currentNames,
     get state() {
       return state;
     },

@@ -387,6 +387,7 @@ export const SETTINGS_REGISTRY = {
   vegaSttFallback: field({ scope: 'instance', parse: fromSchema(z.enum(VEGA_STT_FALLBACK_ENGINES)) }),
   vegaSttHints: field({ scope: 'instance', parse: parseVegaPatterns }),
   vegaKnownNames: field({ scope: 'instance', parse: parseVegaKnownNames }),
+  vegaElevenVoice: field({ scope: 'instance', parse: parseTrimmedStringUpTo(128) }),
   vegaFallbackVoice: field({ scope: 'instance', parse: parseTrimmedStringUpTo(128) }),
   vegaGeminiEndpoint: field({ scope: 'instance', parse: parseOneOf(VEGA_GEMINI_ENDPOINTS) }),
   vegaVertexProject: field({ scope: 'instance', parse: parseVegaCloudId }),

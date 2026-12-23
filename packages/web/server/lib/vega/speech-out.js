@@ -1,8 +1,5 @@
-// A rate-limited or failing Gemini is not asked again for every sentence; the local voice speaks meanwhile.
-const PRIMARY_RETRY_AFTER_MS = 60 * 1000;
-
-/** Starts reading at once and keeps what arrives, so a line waiting its turn already has its sound. */
-const readAhead = (source) => {
+/** Starts reading at once and keeps what arrives, so a line waiting its turn already has its sound; `return` stops the making. */
+const readAhead = (source, stop) => {
   const pieces = [];
   let wake = () => {};
   let ended = false;
@@ -19,90 +16,113 @@ const readAhead = (source) => {
     ended = true;
     wake();
   })();
-  return (async function* pull() {
-    for (;;) {
-      if (pieces.length > 0) yield pieces.shift();
-      else if (failure) throw failure;
-      else if (ended) return;
-      else
+  return {
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+    async next() {
+      while (pieces.length === 0 && !ended) {
         await new Promise((resolve) => {
           wake = resolve;
         });
-    }
-  })();
+      }
+      if (pieces.length > 0) return { value: pieces.shift(), done: false };
+      if (failure) throw failure;
+      return { value: undefined, done: true };
+    },
+    async return() {
+      pieces.length = 0;
+      stop();
+      return { value: undefined, done: true };
+    },
+  };
 };
 
 /**
- * Speech for Vega's lines: Gemini first, the local voice when Gemini fails or is missing. Only the lines warmed
- * up front (the acknowledgements) are cached, so brain replies do not grow memory.
+ * Speech for Vega's lines through the voices in their order: a voice that fails before its first sound hands the line
+ * to the next one. Only the lines warmed up front (the acknowledgements) are cached, so brain replies do not grow memory.
+ *
+ * @param {{ voiceStages: ReturnType<typeof import('./voice-stages.js').createVoiceStages>,
+ *   voices: Record<string, { speak: (text: string, signal: AbortSignal) => AsyncIterable<Buffer>, warms?: boolean, firstSoundMs?: number }>,
+ *   logger?: Pick<Console, 'warn'> }} options
  */
-export function createSpeechOut({ primary, primaryStream, fallback, onFallback = () => {}, now = Date.now }) {
+export function createSpeechOut({ voiceStages, voices, logger = console }) {
   const cache = new Map();
-  let primaryRetryAt = 0;
-  let fellBack = false;
+  const cacheKey = (stage, text) => JSON.stringify([stage.id, stage.setup?.(), text]);
+  const cached = (stage, text) => cache.get(cacheKey(stage, text));
 
-  /** The local voice may still be downloading; a pause for Gemini must not leave the line without any voice. */
-  const useFallback = async (reason, text) => {
-    let pcm;
-    try {
-      pcm = await fallback(text);
-    } catch (error) {
-      if (!primary) throw error;
-      return { pcm: await primary(text), primary: true };
-    }
-    if (!fellBack) {
-      fellBack = true;
-      onFallback(reason);
-    }
-    return { pcm, primary: false };
-  };
-
-  const fresh = async (text) => {
-    if (!primary) return useFallback('no Gemini text-to-speech', text);
-    if (now() < primaryRetryAt) return useFallback('Gemini text-to-speech is paused', text);
-    try {
-      return { pcm: await primary(text), primary: true };
-    } catch (error) {
-      primaryRetryAt = now() + PRIMARY_RETRY_AFTER_MS;
-      return useFallback(error.message, text);
-    }
-  };
-
-  const streamed = async function* (text) {
-    if (!primaryStream || now() < primaryRetryAt) {
-      yield (await fresh(text)).pcm;
+  const speakWith = async function* (voice, text, signal) {
+    if (!voice.firstSoundMs) {
+      yield* voice.speak(text, signal);
       return;
     }
-    let started = false;
+    const late = new AbortController();
+    const timer = setTimeout(() => late.abort(new Error('no sound in time')), voice.firstSoundMs);
     try {
-      for await (const piece of primaryStream(text)) {
-        started = true;
+      for await (const piece of voice.speak(text, AbortSignal.any([signal, late.signal]))) {
+        clearTimeout(timer);
         yield piece;
       }
-    } catch (error) {
-      primaryRetryAt = now() + PRIMARY_RETRY_AFTER_MS;
-      // Half a sentence is already out; saying it again in another voice is worse than leaving the rest to the screen.
-      if (!started) yield (await useFallback(error.message, text)).pcm;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const streamed = async function* (text, signal) {
+    const tried = new Set();
+    let failure = null;
+    for (;;) {
+      const stage = voiceStages.pick(tried);
+      if (!stage) throw failure ?? new Error('no voice can speak');
+      tried.add(stage.id);
+      const ready = cached(stage, text);
+      if (ready) {
+        yield ready;
+        return;
+      }
+      let started = false;
+      try {
+        for await (const piece of speakWith(voices[stage.id], text, signal)) {
+          started = true;
+          yield piece;
+        }
+        voiceStages.worked(stage.id);
+        return;
+      } catch (error) {
+        if (signal.aborted) return;
+        logger.warn(`[vega] ${stage.label} could not speak:`, error.message);
+        voiceStages.failed(stage.id, error);
+        // Half a sentence is already out; saying it again in another voice is worse than leaving the rest to the screen.
+        if (started) return;
+        failure = error;
+      }
     }
   };
 
   return {
     /** The line's sound: a Buffer when it is cached, otherwise its pieces as they are made. */
     speak(text) {
-      return cache.get(text) ?? readAhead(streamed(text));
-    },
-    async synthesize(text) {
-      return cache.get(text) ?? (await fresh(text)).pcm;
+      const stage = voiceStages.pick();
+      const ready = stage && cached(stage, text);
+      if (ready) return ready;
+      const stop = new AbortController();
+      return readAhead(streamed(text, stop.signal), () => stop.abort());
     },
     async warm(lines) {
-      if (!primary) return;
-      await Promise.all(
-        lines.map(async (line) => {
-          if (cache.has(line)) return;
-          const result = await fresh(line);
-          if (result.primary) cache.set(line, result.pcm);
-        }),
-      );
+      const stage = voiceStages.pick();
+      if (!stage || !voices[stage.id].warms) return;
+      for (const line of lines) {
+        if (cached(stage, line)) continue;
+        const pieces = [];
+        try {
+          for await (const piece of speakWith(voices[stage.id], line, new AbortController().signal)) pieces.push(piece);
+        } catch (error) {
+          voiceStages.failed(stage.id, error);
+          throw error;
+        }
+        voiceStages.worked(stage.id);
+        cache.set(cacheKey(stage, line), Buffer.concat(pieces));
+      }
     },
   };
 }

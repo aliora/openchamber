@@ -6,6 +6,10 @@ const stringList = z.array(z.string().max(80)).max(20).catch([]);
 // The project and region go into the Vertex hostname and model path, so only Google Cloud id characters pass.
 const cloudId = z.string().regex(/^[a-z0-9-]{1,63}$/);
 
+const ELEVENLABS_VOICE_ID = /^[A-Za-z0-9]{8,64}$/;
+// One of the voices every ElevenLabs plan may use, the free one included.
+const DEFAULT_ELEVENLABS_VOICE = 'EXAVITQu4vr4xnSDxMaL';
+
 // Sanitizing on write belongs to the settings registry; this read side only fills defaults and drops
 // values of the wrong shape, so a bad entry falls back to its default instead of breaking the broker.
 const vegaSettingsSchema = z.object({
@@ -23,6 +27,7 @@ const vegaSettingsSchema = z.object({
   vegaKnownNames: z.array(z.string().max(60)).max(40).catch([]).default([]),
   vegaVaultDir: z.string().min(1).optional().catch(undefined),
   vegaVoiceEngine: z.enum(['auto', 'gemini', 'fallback']).catch('auto').default('auto'),
+  vegaElevenVoice: z.string().regex(ELEVENLABS_VOICE_ID).catch(DEFAULT_ELEVENLABS_VOICE).default(DEFAULT_ELEVENLABS_VOICE),
   vegaFallbackVoice: z.string().min(1).max(80).catch('Yelda').default('Yelda'),
   vegaBrainModel: z.enum(['opus', 'sonnet']).catch('opus').default('opus'),
   vegaTalkerModel: z.enum(['sonnet', 'haiku']).catch('sonnet').default('sonnet'),
@@ -47,6 +52,7 @@ export function readVegaSettings(settings) {
     voiceApprovable: parsed.vegaVoiceApprovable,
     vaultDir: parsed.vegaVaultDir,
     voiceEngine: parsed.vegaVoiceEngine,
+    elevenVoice: parsed.vegaElevenVoice,
     fallbackVoice: parsed.vegaFallbackVoice,
     brainModel: parsed.vegaBrainModel,
     talkerModel: parsed.vegaTalkerModel,

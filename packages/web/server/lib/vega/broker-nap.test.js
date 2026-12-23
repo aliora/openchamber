@@ -21,6 +21,10 @@ class Client extends EventEmitter {
     this.emit('message', Buffer.from(JSON.stringify(message)), false);
   }
 
+  sound() {
+    this.emit('message', Buffer.alloc(3200, 1), true);
+  }
+
   of(type) {
     return this.messages.filter((message) => message.type === type);
   }
@@ -32,6 +36,10 @@ class Voice extends EventEmitter {
 
   async connect() {}
   sendAudio() {}
+  discarded = 0;
+  discardInput() {
+    this.discarded += 1;
+  }
   sendText() {}
   close() {}
   stopSpeaking() {
@@ -85,6 +93,15 @@ const setup = async ({ capabilities = APP, awake = true, dir = fs.mkdtempSync(pa
   const conversationLog = createConversationLog({ dir: path.join(dir, 'log') });
   const manager = { summarize: vi.fn(async () => '') };
   const jobs = createJobStore({ persistPath: path.join(dir, 'jobs.json') });
+  const google = [];
+  const phoneVoice = {
+    ticket: vi.fn(async () => 'wss://hearing.example/one-use'),
+    openGoogle: vi.fn(() => {
+      const ear = { heard: 0, cancelled: false, push: () => (ear.heard += 1), cancel: () => (ear.cancelled = true), finish: async () => 'Merhaba Vega.' };
+      google.push(ear);
+      return ear;
+    }),
+  };
   const broker = createBroker({
     conversationLog,
     createGemini: () => {
@@ -94,6 +111,8 @@ const setup = async ({ capabilities = APP, awake = true, dir = fs.mkdtempSync(pa
     brain,
     talker,
     speechOut: { warm: async () => {} },
+    phoneVoice,
+    voiceStages: () => ({ hearing: { stage: 'google', note: 'Duyma: Google' }, speech: { stage: 'elevenlabs', note: null } }),
     jobs,
     hosts,
     manager,
@@ -138,7 +157,7 @@ const setup = async ({ capabilities = APP, awake = true, dir = fs.mkdtempSync(pa
     event('session.execution.started');
   };
   const lines = (from = client) => from.of('transcript').filter((line) => line.final !== false).map(({ role, text }) => `${role}: ${text}`);
-  return { dir, jobs, manager, broker, client, join, voice, talker, hosts, brain, turns, hear, conversationLog, event, napping, startWork, lines };
+  return { google, phoneVoice, dir, jobs, manager, broker, client, join, voice, talker, hosts, brain, turns, hear, conversationLog, event, napping, startWork, lines };
 };
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
@@ -340,5 +359,50 @@ describe('nap', () => {
     expect(client.of('show')).toHaveLength(0);
     client.say({ type: 'nap', on: false });
     await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe('Rapor yaz işi bitti.'));
+  });
+});
+
+describe('hearing for a phone', () => {
+  it('gives it a one-use address and hears its sentence with Google', async () => {
+    const { client, google, turns } = await setup();
+    expect(client.of('state').at(-1).voiceStages.hearing.note).toBe('Duyma: Google');
+    client.say({ type: 'hearing.token', id: 't1' });
+    await vi.waitFor(() => expect(client.of('hearing.token')).toEqual([{ type: 'hearing.token', id: 't1', url: 'wss://hearing.example/one-use' }]));
+    client.sound(); // belongs to no sentence
+    client.say({ type: 'hearing.start', id: 's1' });
+    client.sound();
+    client.sound();
+    client.say({ type: 'hearing.end', id: 's1' });
+    await vi.waitFor(() => expect(client.of('hearing.text')).toEqual([{ type: 'hearing.text', id: 's1', text: 'Merhaba Vega.' }]));
+    expect(google).toHaveLength(1);
+    expect(google[0].heard).toBe(2);
+    // The phone sends the sentence itself.
+    expect(turns).toHaveLength(0);
+  });
+
+  it('hears nothing during a nap and drops the sentence it began in', async () => {
+    const { client, voice, google, phoneVoice, napping } = await setup();
+    client.say({ type: 'hearing.start', id: 's1' });
+    client.sound();
+    await napping();
+    expect(google[0].cancelled).toBe(true);
+    expect(voice.discarded).toBe(1);
+    client.sound();
+    client.say({ type: 'hearing.end', id: 's1' });
+    client.say({ type: 'hearing.start', id: 's2' });
+    client.sound();
+    client.say({ type: 'hearing.token', id: 't1' });
+    await settle();
+    expect(google).toHaveLength(1);
+    expect(google[0].heard).toBe(1);
+    expect(phoneVoice.ticket).not.toHaveBeenCalled();
+    expect(client.of('hearing.text')).toEqual([]);
+  });
+
+  it('lets go of the sentence when the phone is gone', async () => {
+    const { client, google } = await setup();
+    client.say({ type: 'hearing.start', id: 's1' });
+    client.emit('close');
+    expect(google[0].cancelled).toBe(true);
   });
 });
