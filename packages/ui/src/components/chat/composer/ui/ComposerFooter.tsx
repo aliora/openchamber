@@ -1,8 +1,8 @@
 /**
  * The composer's footer row.
  *
- * Desktop lays it out as attachments, the expand and goal toggles and the
- * Permission menu on the left, dictation and send on the right. Mobile keeps
+ * Desktop lays it out as attachments, the session's host and the Permission
+ * menu on the left, dictation and send on the right. Mobile keeps
  * everything on one line. The model and effort controls sit above the text on
  * both (ComposerModelBadge). The row is a size container (`composer-footer`):
  * below its width threshold the Permission label collapses to its icon
@@ -195,7 +195,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
             {isMobile ? (
                 <>
                     <div className="flex w-full items-center justify-between gap-x-1.5">
-                        <div className="composer-mobile-actions flex items-center gap-x-2 ps-1">
+                        <div className="composer-mobile-actions flex min-w-0 items-center gap-x-2 ps-1">
                             <ComposerAttachmentControls
                                 isVSCode={isVSCode}
                                 footerIconButtonClass={footerIconButtonClass}
@@ -210,10 +210,10 @@ function ComposerFooterView(props: ComposerFooterProps) {
                                 onOpenGuestAttach={onOpenGuestAttach}
                                 filesOnly={isBtw}
                             />
+                            {newSessionDraftOpen ? null : <ComposerHostChip />}
                             {composerPermission.kind === 'engine' ? null : renderPermissionControl(false)}
                         </div>
                         <div className="flex items-center min-w-0 gap-x-1 justify-end">
-                            {newSessionDraftOpen ? null : <ComposerHostChip />}
                             {waitingForOpenCode ? <OpenCodeStartupNote /> : null}
                             <div className="flex items-center gap-x-1 flex-shrink-0">
                                 {!isBtw && showDictation ? <button
@@ -270,8 +270,8 @@ function ComposerFooterView(props: ComposerFooterProps) {
                             onOpenGuestAttach={onOpenGuestAttach}
                             filesOnly={isBtw}
                         />
-                        {renderPermissionControl(true)}
                         {newSessionDraftOpen ? null : <ComposerHostChip />}
+                        {renderPermissionControl(true)}
                     </div>
                     <div className={cn('flex items-center flex-1 justify-end', footerGapClass, 'md:gap-x-3')} data-dictation-chain="true">
                         {waitingForOpenCode ? <OpenCodeStartupNote className="flex-shrink-0" /> : null}

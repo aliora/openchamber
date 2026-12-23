@@ -3,7 +3,9 @@
  * this chat only, or in a draft the account the new chat starts on. Other
  * chats keep theirs; Settings → Engines sets the default new chats start on.
  * A signed-out account is not picked; its sign-in dialog opens instead.
- * The trigger and the menu name the engine, so a chat shows whose accounts these are.
+ * The trigger is a notch on the composer's lower edge. With a mouse it shows
+ * the engine's mark and the account at rest, and unfolds the engine's name and
+ * the full account name (see .oc-fold in design-system.css).
  */
 
 import React from 'react';
@@ -29,13 +31,10 @@ import { useEngineAccountMenu } from '../state/useEngineAccountMenu';
 
 interface EngineAccountMenuProps {
     providerId: string;
-    heightClass: string;
-    iconSizeClass: string;
-    textClass: string;
     isMobile: boolean;
 }
 
-export const EngineAccountMenu = ({ providerId, heightClass, iconSizeClass, textClass, isMobile }: EngineAccountMenuProps) => {
+export const EngineAccountMenu = ({ providerId, isMobile }: EngineAccountMenuProps) => {
     const { t } = useI18n();
     const host = useScopedHostRuntime();
     const menu = useEngineAccountMenu(providerId);
@@ -88,57 +87,63 @@ export const EngineAccountMenu = ({ providerId, heightClass, iconSizeClass, text
 
     return (
         <>
-            <DropdownMenu open={open} onOpenChange={setOpen}>
-                <DropdownMenuTrigger asChild>
-                    <button
-                        type="button"
-                        disabled={switching}
-                        className={cn(
-                            'model-controls__account-trigger flex min-w-0 items-center gap-1 rounded-md select-none cursor-pointer text-foreground hover:opacity-70 disabled:cursor-default disabled:opacity-50 focus-visible:bg-[var(--interactive-hover)]',
-                            heightClass,
-                        )}
-                        aria-label={t('chat.composer.account.triggerAria', { engine: engineName, account: activeLabel })}
-                        title={scopeInfo}
-                        data-testid="composer-account-control"
-                    >
-                        {engineMark(cn(iconSizeClass, 'flex-shrink-0'))}
-                        {isMobile ? null : (
-                            <span dir="auto" className={cn('model-controls__account-engine max-w-[100px] truncate text-muted-foreground', textClass)}>{engineName} ·</span>
-                        )}
-                        <span dir="auto" className={cn('model-controls__account-label truncate font-medium', isMobile ? 'max-w-[68px]' : 'max-w-[120px]', textClass)}>
-                            {activeLabel}
-                        </span>
-                        {isMobile ? null : <Icon name="arrow-down-s" className="size-3.5 flex-shrink-0 opacity-60" aria-hidden="true" />}
-                    </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent side="top" align="start" className="w-[min(300px,calc(100vw-2rem))] overflow-y-auto">
-                    <DropdownMenuLabel className="flex items-center gap-1.5">
-                        {engineMark('size-3.5 flex-shrink-0')}
-                        <span dir="auto" className="truncate">{t('chat.composer.account.groupTitle', { engine: engineName })}</span>
-                    </DropdownMenuLabel>
-                    <DropdownMenuRadioGroup value={menu.active?.id ?? ''}>
-                        {menu.accounts.map((account) => (
-                            <DropdownMenuRadioItem
-                                key={account.id}
-                                value={account.id}
-                                label={nameOf(account)}
-                                closeOnClick
-                                onClick={() => void handleSelect(account.id)}
-                                className={isMobile ? 'min-h-11' : 'py-1.5'}
-                            >
-                                <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
-                                    <span dir="auto" className="typography-ui-label truncate font-medium text-foreground">{nameOf(account)}</span>
-                                    {account.isDefault ? <span className="typography-micro text-muted-foreground">{t('engines.accounts.default')}</span> : null}
-                                    {signedIn.get(account.id) === false ? (
-                                        <span className="typography-micro text-[var(--status-warning)]">{t('chat.composer.account.signInRequired')}</span>
-                                    ) : null}
+            <div className="oc-composer-notch oc-fold-host" data-composer-account-notch="true">
+                <DropdownMenu open={open} onOpenChange={setOpen}>
+                    <DropdownMenuTrigger asChild>
+                        <button
+                            type="button"
+                            disabled={switching}
+                            className={cn(
+                                'relative flex min-w-0 items-center rounded-md px-3 select-none cursor-pointer text-muted-foreground hover:text-foreground aria-expanded:text-foreground disabled:cursor-default disabled:opacity-50 focus-visible:bg-[var(--interactive-hover)]',
+                                isMobile ? 'h-9 typography-ui-label' : 'h-6.5 typography-micro',
+                            )}
+                            aria-label={t('chat.composer.account.triggerAria', { engine: engineName, account: activeLabel })}
+                            title={scopeInfo}
+                            data-testid="composer-account-control"
+                        >
+                            {engineMark('size-3.5 flex-shrink-0')}
+                            {isMobile ? null : (
+                                <span className="oc-fold shrink-[100]">
+                                    <span className="min-w-0 truncate ps-1.5"><bdi>{engineName}</bdi> ·</span>
                                 </span>
-                            </DropdownMenuRadioItem>
-                        ))}
-                    </DropdownMenuRadioGroup>
-                    <p className="typography-micro px-2 pb-1.5 pt-1 text-muted-foreground">{scopeInfo}</p>
-                </DropdownMenuContent>
-            </DropdownMenu>
+                            )}
+                            <span dir="auto" className="oc-fold-label truncate ps-1.5 font-medium">{activeLabel}</span>
+                            <span className="oc-fold flex-shrink-0">
+                                <span className="flex min-w-0 overflow-hidden ps-1">
+                                    <Icon name="arrow-down-s" className="size-3.5 flex-shrink-0 opacity-60" aria-hidden="true" />
+                                </span>
+                            </span>
+                        </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent side="top" align="center" className="w-[min(300px,calc(100vw-2rem))] overflow-y-auto">
+                        <DropdownMenuLabel className="flex items-center gap-1.5">
+                            {engineMark('size-3.5 flex-shrink-0')}
+                            <span dir="auto" className="truncate">{t('chat.composer.account.groupTitle', { engine: engineName })}</span>
+                        </DropdownMenuLabel>
+                        <DropdownMenuRadioGroup value={menu.active?.id ?? ''}>
+                            {menu.accounts.map((account) => (
+                                <DropdownMenuRadioItem
+                                    key={account.id}
+                                    value={account.id}
+                                    label={nameOf(account)}
+                                    closeOnClick
+                                    onClick={() => void handleSelect(account.id)}
+                                    className={isMobile ? 'min-h-11' : 'py-1.5'}
+                                >
+                                    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
+                                        <span dir="auto" className="typography-ui-label truncate font-medium text-foreground">{nameOf(account)}</span>
+                                        {account.isDefault ? <span className="typography-micro text-muted-foreground">{t('engines.accounts.default')}</span> : null}
+                                        {signedIn.get(account.id) === false ? (
+                                            <span className="typography-micro text-[var(--status-warning)]">{t('chat.composer.account.signInRequired')}</span>
+                                        ) : null}
+                                    </span>
+                                </DropdownMenuRadioItem>
+                            ))}
+                        </DropdownMenuRadioGroup>
+                        <p className="typography-micro px-2 pb-1.5 pt-1 text-muted-foreground">{scopeInfo}</p>
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            </div>
             {signingIn ? (
                 <EngineSignInDialog
                     engine={menu.engine}

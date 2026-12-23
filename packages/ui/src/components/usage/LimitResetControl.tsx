@@ -62,8 +62,9 @@ const failureMessage = ({ outcome, reason }: LimitResetOutcome) => {
 /**
  * Claude's one-time limit reset: a row for an unused reset behind a two-step
  * confirmation, or a way into Claude Code's own reset screen when it cannot be
- * used here. Without a terminal it links to the reset page. Each usage surface
- * draws the row in its own vocabulary.
+ * used here. Without a terminal it links to the reset page. Without a reported
+ * reset there is no row, but the control stays mounted for its open dialogs.
+ * Each usage surface draws the row in its own vocabulary.
  */
 export const LimitResetControl: React.FC<{
   accountName: string;
@@ -84,7 +85,9 @@ export const LimitResetControl: React.FC<{
 
   const formatDate = (timestamp: number) => formatQuotaResetLabel(timestamp, null, timeFormatPreference);
 
-  const rowContent = (): LimitResetRowContent => {
+  const rowContent = (): LimitResetRowContent | null => {
+    // A rate-limited read repeats the last answer for up to an hour, past the expiry.
+    if (!limitReset || (limitReset.expiresAt !== null && limitReset.expiresAt <= Date.now())) return null;
     const page = {
       tooltip: t('limitReset.row.pageTooltip', { account: accountName }),
       actionLabel: t('limitReset.row.page'),
@@ -96,12 +99,6 @@ export const LimitResetControl: React.FC<{
       actionAriaLabel: t('limitReset.row.claudeCodeAria', { account: accountName }),
       onAction: () => setTerminalHostId(focusedHostId),
     } : null;
-    // A rate-limited read repeats the last answer for up to an hour, past the expiry.
-    if (!limitReset || (limitReset.expiresAt !== null && limitReset.expiresAt <= Date.now())) {
-      return claudeCode
-        ? { ...claudeCode, label: t('limitReset.row.none'), note: t('limitReset.row.claudeCodeNote') }
-        : { ...page, label: t('limitReset.row.none'), note: t('limitReset.row.pageNote') };
-    }
     const label = t(ROW_LABELS[limitReset.kind]);
     const expiry = limitReset.expiresAt === null ? null : t('limitReset.row.until', { date: formatDate(limitReset.expiresAt) });
     if (limitReset.status === 'page') return { ...page, label, note: expiry };
@@ -120,9 +117,11 @@ export const LimitResetControl: React.FC<{
     };
   };
 
+  const row = rowContent();
+
   return (
     <>
-      {children(rowContent())}
+      {row ? children(row) : null}
       <Dialog open={open} onOpenChange={(next) => { if (!sendingRef.current) setOpen(next); }}>
         <DialogContent className="max-w-sm">
           {offered ? (

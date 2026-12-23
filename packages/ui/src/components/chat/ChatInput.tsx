@@ -4570,12 +4570,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         // attach icon below; the buttons drop their padding. min-h-11 keeps the
         // row's height while the permission control has yet to load.
         <div className="flex min-h-11 items-center justify-between gap-x-1.5 px-2 pt-2" data-composer-model-row="true" data-composer-morph-head="true">
-            <ComposerModelBadge providerId={currentProviderId} modelId={currentModelId} gapClass="gap-x-2.5">
+            <ComposerModelBadge providerId={currentProviderId} modelId={currentModelId} details={<MemoMobileEffortButton onOpenEffort={() => handleOpenMobilePanel('variant')} className="px-0" />}>
                 <MemoMobileModelButton onOpenModel={() => handleOpenMobilePanel('model')} className="min-w-0 flex-shrink-0 max-w-[40vw] px-0" />
-                <MemoMobileEffortButton onOpenEffort={() => handleOpenMobilePanel('variant')} className="px-0" />
-                {currentProviderId ? (
-                    <EngineAccountMenu providerId={currentProviderId} heightClass="h-7" iconSizeClass={iconSizeClass} textClass="typography-ui-label" isMobile />
-                ) : null}
             </ComposerModelBadge>
             {composerPermission.kind === 'engine' ? (
                 // Holds its width when the badge's status appears.
@@ -5009,6 +5005,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     />
                 ) : null}
                 </div>
+                {/* Outside the pill conditional so it stays put across the
+                    pill ↔ composer swap. */}
+                {currentProviderId && !mobileCommentActive && !isBtwActive && !parallel.isActive && !pinnedComposerSelection ? (
+                    <EngineAccountMenu providerId={currentProviderId} isMobile={isMobile} />
+                ) : null}
                 {/* Hidden host for the model/agent/variant bottom sheets. Kept
                     outside the pill conditional so an open panel survives (and
                     stays visible over) the collapsed composer. */}

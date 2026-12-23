@@ -611,20 +611,20 @@ row's tooltip.
 
 ## Limit reset
 
-A configured Claude account ends with a limit reset row
+A Claude account with a reported, unexpired reset ends with a limit reset row
 (`components/usage/LimitResetControl.tsx`, shared with the mobile usage cards).
-With an unused reset reported it names what the reset renews, with its last day
-and a Reset button. The button opens a two-step confirmation that names the
+It names what the reset renews, with its last day and a Reset button. The button opens a two-step confirmation that names the
 account, says what is renewed and that it cannot be undone, and says when the
 weekly limit renews anyway. The second step sends the request, once: the window
 cannot close and the button stays off until the answer. Usage is read again
 after every answer. A refusal offers Anthropic's reset page; an unclear answer
 says that the reset may be spent and is never sent again.
 
-Anthropic may hide a reset from OpenChamber, so without a reported one the row
-neither claims a reset nor says there is none. There, and for a reset that
-cannot be used now (no limit reached or held back, which the row says), the
-button leads to Claude Code's own reset screen. A window names the account, then
+Without a reported reset there is no row. Anthropic may hide a reset from
+OpenChamber, so a reset can exist that the panel does not show; it stays
+reachable with `/limit-reset` in Claude Code. For a reported reset that cannot
+be used now (no limit reached or held back, which the row says), the button
+leads to Claude Code's own reset screen. A window names the account, then
 the terminal of the focused machine opens Claude Code with that account's
 sign-in and `/limit-reset` typed in. OpenChamber never presses Enter and does
 not read the output: the decision stays in Claude Code. Usage is read again when
