@@ -36,7 +36,7 @@ const BULK_ITEMS = 3;
 const SHELL_SEND = /\bosascript\b[\s\S]*\b(mail|messages|whatsapp|facetime|calendar|reminders|contacts)\b|(^|[\s;&|(/])(sendmail|mailx?|mutt|msmtp|imsg)\s|\bshortcuts\s+run\b/i;
 
 const isEmpty = (value) => value === undefined || value === null || value === '' || value === false || (Array.isArray(value) && value.length === 0);
-const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRecord = (value) => value instanceof Object && !Array.isArray(value);
 
 /** Every named value in the input, nested ones too. */
 const fieldsOf = (input, depth = 0) => {

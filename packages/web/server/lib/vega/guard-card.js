@@ -13,8 +13,8 @@ const MAX_VALUE_CHARS = 200;
 const MAX_FIELDS = 8;
 
 const shown = (value) => {
-  const text = typeof value === 'string' ? value : JSON.stringify(value);
-  const line = String(text).replace(/\s+/g, ' ').trim();
+  const text = value instanceof Object ? JSON.stringify(value) : String(value);
+  const line = text.replace(/\s+/g, ' ').trim();
   return line.length > MAX_VALUE_CHARS ? `${line.slice(0, MAX_VALUE_CHARS)}…` : line;
 };
 
