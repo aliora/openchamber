@@ -134,6 +134,7 @@ const WebVegaView: React.FC<VegaViewProps> = ({ onClose, onLeave, callRequested,
   const voiceState = useVegaSessionStore((state) => state.voiceState);
   const voiceAvailable = useVegaSessionStore((state) => state.voiceAvailable);
   const voiceEngine = useVegaSessionStore((state) => state.voiceEngine);
+  const voiceStages = useVegaSessionStore((state) => state.voiceStages);
   const reason = useVegaSessionStore((state) => state.reason);
   const transcript = useVegaSessionStore((state) => state.transcript);
   const jobs = useVegaSessionStore((state) => state.jobs);
@@ -270,6 +271,7 @@ const WebVegaView: React.FC<VegaViewProps> = ({ onClose, onLeave, callRequested,
     }
   };
 
+  const stageNotes = [voiceStages?.hearing?.note, voiceStages?.speech.note].filter(Boolean);
   const offerCall = isMobile || getClientPlatform() === 'ios';
   const sheetItem = approvedItem ?? (pending?.kind === 'permission' && !handledIds.has(pending.id) ? pending : null);
   const avatarLevel = voiceState === 'speaking' ? session.subscribeVoiceLevel : voiceState === 'listening' ? session.subscribeLevel : null;
@@ -294,7 +296,7 @@ const WebVegaView: React.FC<VegaViewProps> = ({ onClose, onLeave, callRequested,
           <>
             <header className="relative flex h-12 shrink-0 items-center gap-2 px-2 @md:gap-3 @md:px-3">
               <VegaStatusPill state={displayState} />
-              {connection === 'open' && voiceAvailable ? <VegaEngineBadge engine={voiceEngine} /> : null}
+              {connection === 'open' && voiceAvailable ? <VegaEngineBadge engine={voiceEngine} stages={voiceStages} /> : null}
               {autoApprove ? <VegaAutoApproveBadge until={autoApproveUntil} onRevoke={() => void revokeAutoApprove()} /> : null}
               <p className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">
                 {t('vega.header.host', { host: hostLabel })}
@@ -326,6 +328,7 @@ const WebVegaView: React.FC<VegaViewProps> = ({ onClose, onLeave, callRequested,
               <Banner tone="warning">{reason ? t('vega.banner.voiceOffReason', { reason }) : t('vega.banner.voiceOff')}</Banner>
             ) : null}
             {connection === 'open' && voiceAvailable && reason ? <Banner tone="info">{reason}</Banner> : null}
+            {connection === 'open' && voiceAvailable && stageNotes.length > 0 ? <Banner tone="info">{stageNotes.join(' · ')}</Banner> : null}
             {session.micStatus === 'denied' ? <Banner tone="warning">{t('vega.banner.micDenied')}</Banner> : null}
           </>
         )}

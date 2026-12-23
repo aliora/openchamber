@@ -13,6 +13,7 @@ import {
   type VegaServerMessage,
   type VegaTranscriptSource,
   type VegaVoiceEngine,
+  type VegaVoiceStages,
   type VegaVoiceState,
 } from '@/lib/vega/vega-client';
 
@@ -47,6 +48,8 @@ export type VegaSessionState = {
   voiceState: VegaVoiceState;
   voiceAvailable: boolean;
   voiceEngine: VegaVoiceEngine;
+  /** Which services hear and speak; null with an older server. */
+  voiceStages: VegaVoiceStages | null;
   reason: string | null;
   transcript: VegaTranscriptEntry[];
   jobs: VegaJob[];
@@ -83,6 +86,7 @@ export const INITIAL_VEGA_SESSION: VegaSessionState = {
   voiceState: 'asleep',
   voiceAvailable: true,
   voiceEngine: 'gemini',
+  voiceStages: null,
   reason: null,
   transcript: [],
   jobs: [],
@@ -163,6 +167,7 @@ const applyServerMessage = (state: VegaSessionState, message: VegaServerMessage)
         voiceState: message.state,
         voiceAvailable: message.voiceAvailable,
         voiceEngine: message.voiceEngine ?? state.voiceEngine,
+        voiceStages: message.voiceStages ?? null,
         reason: message.reason ?? null,
         conversationId: message.conversationId ?? null,
         grantAvailable: message.grantAvailable ?? false,

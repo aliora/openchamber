@@ -80,8 +80,8 @@ const lineAfterTool = (decision, response) => {
 };
 
 /**
- * The zero-cost voice engine: local speech recognition, the small model for the turn decision, and local
- * speech synthesis. It emits the same events as a Gemini Live session (`inputTranscript`, `outputTranscript`,
+ * The voice line Vega talks over: it finds the end of a sentence, has it recognised, passes the words on and plays
+ * the answer. The services that hear and speak are handed in (`voice.js`). It emits the same events as a Gemini Live session (`inputTranscript`, `outputTranscript`,
  * `audio`, `turnComplete`, `interrupted`, `toolCall`, `closed`), so the broker runs it unchanged.
  */
 class FallbackVoiceSession extends EventEmitter {

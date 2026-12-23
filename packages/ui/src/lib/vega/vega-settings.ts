@@ -58,6 +58,7 @@ export const VEGA_DEFAULTS = {
   brainModel: 'opus',
   sttPrimary: 'gemini-3.5-flash',
   sttFallback: 'whisper-base',
+  elevenVoice: 'EXAVITQu4vr4xnSDxMaL',
   fallbackVoice: 'Yelda',
 } as const;
 

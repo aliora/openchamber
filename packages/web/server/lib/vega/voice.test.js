@@ -216,6 +216,20 @@ describe('speaking through the stages', () => {
     });
   });
 
+  it('Google speaks in the Google voice from the settings', async () => {
+    const voices = [];
+    const env = await setup({
+      elevenKey: null,
+      settings: { voice: 'Kore' },
+      fetchImpl: (url, init) => {
+        voices.push(JSON.parse(init.body).generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName);
+        return googleSpeech([])(url, init);
+      },
+    });
+    await env.speak('Merhaba.');
+    expect(voices).toEqual(['Kore']);
+  });
+
   it('2→3 with a paid voice: the local voice speaks and the note says why; another voice is asked at once', async () => {
     const env = await setup({ googleKey: null, behaviour: { dialogue: { paid: true } } });
     expect(await env.speak('Bir.')).toEqual(LOCAL_SOUND);

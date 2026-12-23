@@ -5,7 +5,7 @@ import { useDurationTickerNow, useWaitingBlink } from '@/hooks/useDurationTicker
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
-import type { VegaVoiceEngine } from '@/lib/vega/vega-client';
+import type { VegaVoiceEngine, VegaVoiceStages } from '@/lib/vega/vega-client';
 
 import { VEGA_STATE_LABEL_KEY, type VegaDisplayState } from './vega-display';
 
@@ -24,11 +24,16 @@ export const VegaStatusDot: React.FC<{ state: VegaDisplayState; className?: stri
   return <span aria-hidden className={cn('inline-block size-1.5 shrink-0 rounded-full', DOT_CLASS[state], blink, className)} />;
 };
 
-export const VegaEngineBadge: React.FC<{ engine: VegaVoiceEngine }> = ({ engine }) => {
+// Service names are product names, so they stay untranslated.
+const SPEECH_SERVICES = new Map([['elevenlabs', 'ElevenLabs'], ['google', 'Google']]);
+
+/** The voice Vega speaks with now. */
+export const VegaEngineBadge: React.FC<{ engine: VegaVoiceEngine; stages: VegaVoiceStages | null }> = ({ engine, stages }) => {
   const { t } = useI18n();
+  const service = engine === 'fallback' ? SPEECH_SERVICES.get(stages?.speech.stage ?? '') : undefined;
   return (
     <span className="inline-flex h-5 shrink-0 items-center rounded border border-border/60 px-1.5 typography-micro text-muted-foreground">
-      {t(engine === 'fallback' ? 'vega.engine.fallback' : 'vega.engine.gemini')}
+      {service ?? t(engine === 'fallback' ? 'vega.engine.fallback' : 'vega.engine.gemini')}
     </span>
   );
 };

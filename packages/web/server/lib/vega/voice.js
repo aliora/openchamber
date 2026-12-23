@@ -104,7 +104,7 @@ export function createVegaVoice({ settings, elevenLabsKey, googleKey, names, dic
         firstSoundMs: GOOGLE_FIRST_SOUND_MS,
         async *speak(text, signal) {
           try {
-            yield* createGeminiTtsStream({ apiKey: googleKey(), endpoint: settings().geminiEndpoint, fetchImpl })(text, signal);
+            yield* createGeminiTtsStream({ apiKey: googleKey(), voiceName: settings().voice, endpoint: settings().geminiEndpoint, fetchImpl })(text, signal);
           } catch (error) {
             throw asGoogleError(error);
           }
