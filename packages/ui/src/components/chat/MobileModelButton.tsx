@@ -1,7 +1,7 @@
 import React from 'react';
 import { cn } from '@/lib/utils';
-import { useConfigStore } from '@/stores/useConfigStore';
-import { getModelDisplayName } from './mobileControlsUtils';
+import { selectKnownCatalogModel, useConfigStore } from '@/stores/useConfigStore';
+import { getModelDisplayName } from '@/lib/modelDisplay';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { useI18n } from '@/lib/i18n';
 import { isAutoModel } from '@/lib/routing/autoModel';
@@ -16,12 +16,11 @@ export const MobileModelButton: React.FC<MobileModelButtonProps> = ({ onOpenMode
     const { t } = useI18n();
     const currentModelId = useConfigStore((state) => model === undefined ? state.currentModelId : model?.modelId);
     const currentProviderId = useConfigStore((state) => model === undefined ? state.currentProviderId : model?.providerId);
-    const providers = useConfigStore((state) => state.providers);
-    const currentProvider = providers.find((provider) => provider.id === currentProviderId);
+    const knownModel = useConfigStore((state) => selectKnownCatalogModel(state, currentProviderId ?? '', currentModelId ?? ''));
     const isAuto = isAutoModel(currentProviderId, currentModelId);
     const modelLabel = isAuto
         ? t('chat.modelControls.autoModel')
-        : getModelDisplayName(currentProvider, currentModelId, t('chat.modelControls.selectModel'));
+        : getModelDisplayName(knownModel, currentModelId, { fallbackLabel: t('chat.modelControls.selectModel') });
 
     return (
         <button
@@ -48,7 +47,9 @@ export const MobileModelButton: React.FC<MobileModelButtonProps> = ({ onOpenMode
         >
             <span className="flex h-full w-full min-w-0 items-center gap-1">
                 {currentProviderId && !isAuto ? (
-                    <ProviderLogo providerId={currentProviderId} className="size-4 flex-shrink-0" />
+                    <span className="oc-working-mark flex flex-shrink-0">
+                        <ProviderLogo providerId={currentProviderId} className="model-controls__logo animate-status-logo size-4" />
+                    </span>
                 ) : null}
                 <span className="truncate">{modelLabel}</span>
             </span>

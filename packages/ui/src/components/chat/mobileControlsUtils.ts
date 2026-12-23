@@ -1,5 +1,4 @@
 import type { Agent } from '@/lib/opencode/model';
-import { getProviderModelDisplayName, type DisplayProvider } from '@/lib/modelDisplay';
 
 export type MobileControlsPanel = 'model' | 'variant' | null;
 
@@ -37,12 +36,4 @@ export const getCycledPrimaryAgentName = (
     const safeCurrentIndex = currentIndex >= 0 ? currentIndex : 0;
     const nextIndex = (safeCurrentIndex + direction + primaryAgents.length) % primaryAgents.length;
     return primaryAgents[nextIndex]?.name ?? null;
-};
-
-export const getModelDisplayName = (
-    provider: DisplayProvider,
-    modelId: string | undefined,
-    fallbackLabel = '',
-) => {
-    return getProviderModelDisplayName(provider, modelId, { fallbackLabel });
 };

@@ -49,6 +49,7 @@ import { useUnavailableProviders } from '@/stores/useEngineReadinessStore';
 import { engineDefaultEffortFor, useEngineControlsStore } from '@/stores/useEngineControlsStore';
 import { findHandoffProviders } from './engineHandoff';
 import { EffortControl } from './composer/ui/EffortControl';
+import { ComposerModelBadge } from './composer/ui/ComposerModelBadge';
 import { EngineAccountMenu } from './composer/ui/EngineAccountMenu';
 import { describeEffortLevel } from './composer/ui/controlOptionText';
 import {
@@ -234,6 +235,8 @@ type ModelControlsProps = {
     onMobilePanelChange?: (panel: MobileControlsPanel) => void;
     /** Offers "Run on several models" at the top of the desktop model picker. */
     onRunInParallel?: () => void;
+    /** The pickers double as the column's working status (ComposerModelBadge). */
+    statusBadge?: boolean;
 } & (
     | { selection?: never; sessionId?: never; agentSelectable?: never }
     | {
@@ -254,6 +257,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     mobilePanel,
     onMobilePanelChange,
     onRunInParallel,
+    statusBadge = false,
     selection,
     sessionId: controlledSessionId,
     agentSelectable = false,
@@ -2355,6 +2359,8 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             return (
                 <span className={cn(
                     'typography-micro whitespace-nowrap',
+                    // A narrow menu has room for the model name or for this, not both.
+                    !wasAdjusted && '@max-2xs:hidden',
                     isHighlighted
                         ? (wasAdjusted ? 'text-interactive-selection-foreground' : 'text-interactive-selection-foreground/70')
                         : (wasAdjusted ? 'text-foreground' : 'text-muted-foreground'),
@@ -2402,10 +2408,12 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                         <>
                                             {/* Provider logos read smaller than the sprite icons
                                                 beside them at the same box size, so they get a step up. */}
-                                            <ProviderLogo
-                                                providerId={currentProviderId}
-                                                className={cn(providerLogoSize, 'flex-shrink-0')}
-                                            />
+                                            <span className="oc-working-mark flex flex-shrink-0">
+                                                <ProviderLogo
+                                                    providerId={currentProviderId}
+                                                    className={cn(providerLogoSize, 'model-controls__logo animate-status-logo')}
+                                                />
+                                            </span>
                                             <Icon name="pencil-ai" className={cn(controlIconSize, 'text-primary/60 hidden')} />
                                         </>
                                     ) : (
@@ -2435,9 +2443,8 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                         </TooltipTrigger>
                         <DropdownMenuContent
                             side={modelMenuSide}
-                            className="w-[min(380px,calc(100vw-2rem))] p-0 flex flex-col overflow-hidden"
-                            align="end"
-                            alignOffset={-40}
+                            className="@container w-[min(380px,calc(100vw-2rem),var(--available-width))] p-0 flex flex-col overflow-hidden"
+                            align="start"
                             constrainToMain
                             collisionAvoidance={{ side: 'none', align: 'shift' }}
                             onKeyDownCapture={handleModelShortcutKeyDownCapture}
@@ -2620,39 +2627,39 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         );
     };
 
-    const inlineMobileSelection = isMobile && Boolean(selection);
     const inlineClassName = cn(
         '@container/model-controls flex items-center min-w-0',
-        // Only force full-width + truncation behaviors on true mobile layouts.
-        // VS Code also uses "compact" mode, but should keep its right-aligned inline sizing.
         isMobile && 'w-full',
         className,
+    );
+    const pickers = (
+        <>
+            {renderModelSelector()}
+            {renderVariantSelector()}
+            {isReady && !isMobile && !selection && currentProviderId ? (
+                <EngineAccountMenu
+                    providerId={currentProviderId}
+                    heightClass={buttonHeight}
+                    iconSizeClass={controlIconSize}
+                    textClass={controlTextSize}
+                    isMobile={isMobile}
+                />
+            ) : null}
+        </>
     );
 
     return (
         <>
             <div className={inlineClassName}>
-                <div
-                    className={cn(
-                        'flex items-center min-w-0 flex-1',
-                        inlineMobileSelection ? 'justify-start' : 'justify-end',
-                        inlineGapClass,
-                        isMobile && 'overflow-hidden'
-                    )}
-                >
-                    {isReady && !isMobile && !selection && currentProviderId ? (
-                        <EngineAccountMenu
-                            providerId={currentProviderId}
-                            heightClass={buttonHeight}
-                            iconSizeClass={controlIconSize}
-                            textClass={controlTextSize}
-                            isMobile={isMobile}
-                        />
-                    ) : null}
-                    {!inlineMobileSelection && renderVariantSelector()}
-                    {renderModelSelector()}
-                    {inlineMobileSelection && renderVariantSelector()}
-                </div>
+                {statusBadge ? (
+                    <ComposerModelBadge providerId={currentProviderId} modelId={currentModelId} gapClass={inlineGapClass}>
+                        {pickers}
+                    </ComposerModelBadge>
+                ) : (
+                    <div className={cn('flex items-center min-w-0 flex-1', inlineGapClass, isMobile && 'overflow-hidden')}>
+                        {pickers}
+                    </div>
+                )}
             </div>
 
             {renderMobileModelPanel()}

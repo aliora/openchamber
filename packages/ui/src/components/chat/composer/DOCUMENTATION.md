@@ -183,36 +183,62 @@ mounted so the recap hint hides instead of landing over the transcript.
 Unmounting clears the offset and the marker; resizing or collapsing the frame
 updates it.
 
+## Model badge
+
+The composer's upper-left corner holds the model, effort and engine account
+pickers (`ui/ComposerModelBadge`, around `../ModelControls` on desktop and VS
+Code and around the mobile buttons on a phone). At rest and while the user
+types they are bare controls. While the column's session works they become the
+working status: a tone rises behind them, the model's logo animates with its
+provider's persona, and the live status and the move-to-background button
+unroll after them. The status comes last, so no picker moves when a turn
+starts, ends or changes its text, and all of them keep working throughout.
+The status names the running model only when the user has already picked
+another one for the next message; otherwise the picker beside it does.
+
+While a badge is mounted it takes the status over from the chip that floats
+above the composer (`../StatusRow`): it reports itself through
+`state/composerStatusHost.ts`, and `ChatContainer` then drops the chip and the
+clearance it needed. The chip still serves composers without a badge: BTW,
+"Run in parallel", a mobile comment, and a column without a composer. Both read
+`../useWorkingStatusProps.ts`.
+
+Only the badge's surface animates its width; it is absolutely positioned and
+has no children, so nothing else is laid out again. The status text moves with
+opacity and transform. Reduced motion, a mount, and a switch to another session
+show the end state at once. In a narrow row the status gives way first, and
+disappears rather than leaving a letter or two.
+
 ## Footer controls
 
 The footer is the row of controls under the text. Each control, what it does
-and where it shows:
+and where it shows (Effort and Model sit in the row above the text):
 
 | Control | Does | Owner | Shows on |
 |---|---|---|---|
 | Add (`+`) | Menu to attach files, link a GitHub or GitLab issue or pull request, a Linear issue, or an extension's item; the mobile layout opens a sheet | `ui/ComposerAttachmentControls` | every runtime; VS Code and BTW attach local files only |
 | Permission | Menu of the session engine's permission modes, labeled with the mode in force; the mobile layout opens a sheet | `ui/EnginePermissionControl`, `state/useComposerPermission` | a server with engines, every runtime |
 | Shield | OpenChamber's own auto-accept: ask, safety net, accept all | `ui/PermissionAutoAcceptButton` | a server without engines only |
-| Effort | Menu of the model's effort levels (its variants) in plain words, each with one line on what it does | `ui/EffortControl` through `../ModelControls` | desktop and VS Code footer; on mobile a button above the text opens the effort sheet |
-| Model | Provider logo, model name and chevron; opens the model picker (search, favorites, greyed-out engines) | `../ModelControls` | desktop and VS Code footer; on mobile a button above the text |
+| Effort | Menu of the model's effort levels (its variants) in plain words, each with one line on what it does | `ui/EffortControl` through `../ModelControls` | above the text, every runtime; on mobile it opens the effort sheet |
+| Model | Provider logo, model name and chevron; opens the model picker (search, favorites, greyed-out engines) | `../ModelControls`, `../MobileModelButton` | above the text, every runtime |
 | Mic | Dictation | `components/dictation/ComposerDictation` | where dictation is on and supported, not VS Code |
 | Send / Stop / Queue | | `ui/ComposerActionButtons` | every runtime |
 
 **Layout.** Desktop: Add as an icon with a tooltip and
 accessible names, then the labeled Permission menu, on the start side; the
-labeled Effort and Model menus, the mic and send on the end side. The three
-menus are chrome-less triggers (icon, label, chevron) like the model trigger
+mic and send on the end side; the labeled Model and Effort menus above the
+text, in the model badge. The three menus are chrome-less triggers (icon, label, chevron) like the model trigger
 before them, so the row reads as plain controls and the icons that remain are
 the ones every chat app shares. Labels collapse to icon and chevron as the row
 narrows, through container queries in `index.css`: the Permission label below
-36rem of footer width (28rem in VS Code, `composer-footer`), the effort label
+26rem of footer width (22rem in VS Code, `composer-footer`), the effort label
 below 14rem and the model label below 10rem of the model controls' own width
 (`model-controls`, 9rem and 10rem in VS Code). The tooltip and the accessible
 name ("Permission mode: Auto", "Effort: Medium", "Model: Claude Sonnet") keep
-naming the value. The mobile footer keeps Add, the Permission icon, mic
+naming the value. The mobile footer keeps Add, mic
 and send within one thumb's reach; the model and effort buttons sit in the row
 above the text (`../MobileEffortButton`), the effort one only for a model with
-levels. On mobile the Permission, Effort and Model lists open as bottom sheets
+levels, with the Permission menu at that row's end. On mobile the Permission, Effort and Model lists open as bottom sheets
 (`MobileOverlayPanel`). A sheet mounts in the shared overlay root, and the
 mobile shell counts an open overlay as busy, so the expanded composer stays
 open under the sheet. A desktop menu portal does not count, so on mobile a menu
@@ -239,7 +265,7 @@ creates the session with it. A model without levels, and Auto, show the
 control disabled with the reason in its tooltip and accessible name. The model
 picker rows keep their Left/Right effort cycling, labeled "Effort: <level>"
 with the same names, because it picks a model and its effort in one go; the
-footer menu is the place to change the effort alone.
+Effort menu is the place to change the effort alone.
 
 **Permission.** `useComposerPermission` decides what the control shows:
 
@@ -315,9 +341,9 @@ text grow into the band without moving the transcript; growth past 88px
 (`FLOATING_COMPOSER_GROWTH_ALLOWANCE_PX`) pushes the transcript and keeps
 about 16px between the last row and the composer. While the session works,
 the composer gets no growth allowance and the spacer never drops below the
-current height plus the full gap: the floating status row and the live end
-fade sit in that gap, and a composer grown into it left the last line under
-the row. The rule and the resting
+current height plus the full gap: the live end fade and, for a composer
+without a badge, the floating status row sit in that gap, and a composer
+grown into it left the last line under them. The rule and the resting
 height per column live in `state/composerTailInset.ts`; the mobile morph uses
 the same rule to announce how far the transcript's end moves, which is less
 than the slot's height change whenever part of it is taken from the gap. While the slot is taller than at rest
@@ -930,7 +956,7 @@ guests), agent selection and file/agent mention autocomplete are
 unavailable. On a server without engines the shield's auto-accept mode is
 applied before the first send; on a server with engines the BTW footer offers
 no Permission menu, because the fork is not a session of its own yet.
-On mobile, model and effort controls sit in the input's upper-left row; the
+Model and effort controls sit in the composer's upper-left row; on mobile the
 footer only contains the shield (on a server without engines) and send/stop
 controls.
 
@@ -1032,8 +1058,9 @@ hardware.
 `state/mobileComposerMorph.ts` plays the pill ↔ composer swap as a FLIP morph
 in the native iOS shell only. The swap commits synchronously (`flushSync`); the box
 (`data-composer-box`) is then frozen at its old height and animated to the
-new one (WAAPI) with its rows anchored to the bottom edge, so the footer and
-model/agent rows stay where the pill's rows were; the prompt
+new one (WAAPI) with its rows anchored to the bottom edge, so the footer
+row stays where the pill's was; the model row (`data-composer-morph-head`)
+rides the box's top edge; the prompt
 (`data-composer-morph-prompt`: the pill's text line or the editor block)
 travels from its old position to its new one, gained editor lines unfurl
 beneath it, and footer controls that exist only expanded fade in over the

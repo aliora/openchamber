@@ -1150,15 +1150,15 @@ diffs-container {
 }
 
 /* Composer footer: the Permission menu shows its mode's name while the row has
-   room for it beside the effort and model labels, and only its icon and
-   chevron below that; the tooltip and accessible name still carry the mode. */
-@container composer-footer (max-width: 36rem) {
+   room for it beside the host name, and only its icon and chevron below
+   that; the tooltip and accessible name still carry the mode. */
+@container composer-footer (max-width: 26rem) {
   :root:not(.vscode-runtime) .composer-footer__control-label {
     display: none;
   }
 }
 
-@container composer-footer (max-width: 28rem) {
+@container composer-footer (max-width: 22rem) {
   :root.vscode-runtime .composer-footer__control-label {
     display: none;
   }
@@ -2453,6 +2453,11 @@ textarea[data-terminal-hidden-input="true"]::placeholder {
 
 .animate-status-logo {
   animation: oc-status-logo 4s steps(10, jump-none) infinite;
+}
+
+/* The model picker's logo rests until its badge reports a running turn. */
+.model-controls__logo:not(.oc-working *) {
+  animation: none;
 }
 
 .oc-working {

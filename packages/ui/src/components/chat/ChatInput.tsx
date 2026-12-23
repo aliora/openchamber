@@ -262,6 +262,7 @@ import { isDraftSendWaiting, subscribeDraftSendWaiting } from '@/lib/worktrees/p
 import { ComposerAutocompletePopups } from './composer/ui/ComposerAutocompletePopups';
 import { ComposerFooter } from './composer/ui/ComposerFooter';
 import { EnginePermissionControl } from './composer/ui/EnginePermissionControl';
+import { ComposerModelBadge } from './composer/ui/ComposerModelBadge';
 import { EngineAccountMenu } from './composer/ui/EngineAccountMenu';
 import { MobilePillComposer } from './composer/ui/MobilePillComposer';
 import { ComposerContextChips } from './composer/ui/ComposerContextChips';
@@ -4565,17 +4566,22 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     });
 
     const mobileModelAgentRow = isMobile && !isBtwActive ? (
-        // px-3.5 lines the model logo up with the attach
-        // and mic icons above them; the buttons drop their own padding so the
-        // row alone owns the inset.
-        <div className="flex items-center justify-start gap-x-2.5 px-3.5 pb-2 pt-0.5">
-            <MemoMobileModelButton onOpenModel={() => handleOpenMobilePanel('model')} className="min-w-0 flex-shrink-0 max-w-[40vw] px-0" />
-            <MemoMobileEffortButton onOpenEffort={() => handleOpenMobilePanel('variant')} className="px-0" />
-            {currentProviderId ? (
-                <EngineAccountMenu providerId={currentProviderId} heightClass="h-8" iconSizeClass={iconSizeClass} textClass="typography-ui-label" isMobile />
-            ) : null}
+        // px-2 and the badge's own inset line the model logo up with the
+        // attach icon below; the buttons drop their padding. min-h-11 keeps the
+        // row's height while the permission control has yet to load.
+        <div className="flex min-h-11 items-center justify-between gap-x-1.5 px-2 pt-2" data-composer-model-row="true" data-composer-morph-head="true">
+            <ComposerModelBadge providerId={currentProviderId} modelId={currentModelId} gapClass="gap-x-2.5">
+                <MemoMobileModelButton onOpenModel={() => handleOpenMobilePanel('model')} className="min-w-0 flex-shrink-0 max-w-[40vw] px-0" />
+                <MemoMobileEffortButton onOpenEffort={() => handleOpenMobilePanel('variant')} className="px-0" />
+                {currentProviderId ? (
+                    <EngineAccountMenu providerId={currentProviderId} heightClass="h-7" iconSizeClass={iconSizeClass} textClass="typography-ui-label" isMobile />
+                ) : null}
+            </ComposerModelBadge>
             {composerPermission.kind === 'engine' ? (
-                <EnginePermissionControl permission={composerPermission} isMobile heightClass="h-8" iconSizeClass={iconSizeClass} textClass="typography-ui-label" />
+                // Holds its width when the badge's status appears.
+                <div className="flex max-w-[35%] flex-shrink-0">
+                    <EnginePermissionControl permission={composerPermission} isMobile heightClass="h-8" iconSizeClass={iconSizeClass} textClass="typography-ui-label" />
+                </div>
             ) : null}
         </div>
     ) : null;
@@ -4624,8 +4630,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             onDragEnterCapture={claimAttachmentSlot}
             onKeyDownCapture={(event) => {
                 if (!isBtwActive || event.key !== 'Escape' || isIMECompositionEvent(event) || hasOpenDropdown()) return;
-                if (!(event.target instanceof Element) || !event.target.closest('[data-chat-input-footer]')) return;
-                // Footer tooltips must not consume the only exit key for a pending BTW.
+                if (!(event.target instanceof Element) || !event.target.closest('[data-chat-input-footer], [data-composer-model-row]')) return;
+                // Footer and model row tooltips must not consume the only exit key for a pending BTW.
                 event.preventDefault();
                 event.stopPropagation();
                 handleExitBtw();
@@ -4715,7 +4721,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                         iconSizeClass={iconSizeClass}
                         sendIconSizeClass={sendIconSizeClass}
                         stopIconSizeClass={stopIconSizeClass}
-                        topRow={composerTopRows}
+                        topRow={<>{composerTopRows}{mobileModelAgentRow}</>}
                         attachments={(
                             <div className="px-3 pt-1">
                                 <AttachedFilesList draftIdentity={chatDraftIdentity} onShowPopup={handleShowAttachmentPreview} className="pt-2" />
@@ -4723,7 +4729,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                                 {contextChips}
                             </div>
                         )}
-                        bottomRow={mobileModelAgentRow}
                         onExpand={mobileShell.expand}
                         onPrimaryAction={handlePrimaryAction}
                         onPickLocalFiles={handlePickLocalFiles}
@@ -4839,6 +4844,20 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                                 />
                             </div>
                         ) : null}
+                        {mobileModelAgentRow}
+                        {!isMobile && !parallel.isActive ? (
+                            // px-1.5 and the badge's own inset line the logo up
+                            // with the text below.
+                            <div className="relative z-10 px-1.5 pt-1.5" data-composer-model-row="true">
+                                {isBtwActive ? (
+                                    <ModelControls className="px-1.5" sessionId={btwComposerSessionId} selection={effectiveBtwSelection} />
+                                ) : pinnedComposerSelection ? (
+                                    <ModelControls sessionId={currentSessionId} selection={pinnedComposerSelection} agentSelectable statusBadge />
+                                ) : (
+                                    <MemoModelControls onRunInParallel={!columnPinned ? handleRunInParallel : undefined} statusBadge />
+                                )}
+                            </div>
+                        ) : null}
                         <div className="flex items-center gap-1 px-3 pt-1 flex-wrap relative z-10">
                             <AttachedFilesList draftIdentity={chatDraftIdentity} onShowPopup={handleShowAttachmentPreview} className="pt-2" />
                             {!isBtwActive ? linkedReferenceChips : null}
@@ -4908,8 +4927,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                                     isComposerExpanded
                                         ? cn('h-full min-h-0', isMobile ? 'py-2.5' : 'py-4')
                                         : isMobile
-                                            ? 'pt-4 pb-2.5'
-                                            : 'pt-4 pb-2',
+                                            ? cn(isBtwActive ? 'pt-4' : 'pt-2', 'pb-2.5')
+                                            : cn(parallel.isActive ? 'pt-4' : 'pt-2', 'pb-2'),
                                     inputMode === 'shell' ? 'font-mono' : 'typography-markdown md:typography-ui-label',
                                 )}
                             />
@@ -4954,14 +4973,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                         onDictationContentHeightChange={handleDictationContentHeightChange}
                         onDictationActiveChange={setDesktopDictating}
                         isBtw={isBtwActive}
-                        modelSessionId={btwComposerSessionId}
-                        btwSelection={effectiveBtwSelection}
-                        pinnedSelection={pinnedComposerSelection}
-                        onRunInParallel={!isMobile && !isBtwActive && !columnPinned ? handleRunInParallel : undefined}
                         parallelRun={parallelRun}
                         waitingForOpenCode={waitingForOpenCode}
                     />
-                    {mobileModelAgentRow}
                     </div>
 
                 </div>

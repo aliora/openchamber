@@ -796,8 +796,8 @@
 /* Pill ↔ full-composer morph (native iOS; see mobileComposerMorph.ts). While
    the box carries data-composer-morph its height is animated inline, so it
    clips instead of overflowing and its contents sit on the bottom edge: the
-   footer icon row and the model/agent row stay where the pill's rows were
-   and the editor block travels above them. flex-shrink: 0 keeps the children
+   footer icon row stays where the pill's was, and the model row and the
+   editor block travel above it. flex-shrink: 0 keeps the children
    at their natural size (a squeezed editor would distort instead of clip). */
 :root.oc-capacitor-app [data-composer-box][data-composer-morph] {
   overflow: clip !important;

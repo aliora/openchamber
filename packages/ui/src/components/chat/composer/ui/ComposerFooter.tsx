@@ -2,13 +2,11 @@
  * The composer's footer row.
  *
  * Desktop lays it out as attachments, the expand and goal toggles and the
- * Permission menu on the left, the Effort and Model menus, dictation and send
- * on the right. Mobile keeps everything on one line and swaps the model and
- * effort controls for the compact buttons above the text, because the footer
- * has to stay reachable with one thumb. The row is a size container
- * (`composer-footer`): below its width threshold the Permission label
- * collapses to its icon (index.css), the way the model controls collapse
- * theirs.
+ * Permission menu on the left, dictation and send on the right. Mobile keeps
+ * everything on one line. The model and effort controls sit above the text on
+ * both (ComposerModelBadge). The row is a size container (`composer-footer`):
+ * below its width threshold the Permission label collapses to its icon
+ * (index.css), the way the model controls collapse theirs.
  *
  * The dictation component is rendered here on desktop only: on mobile it lives
  * at the composer wrapper level so a recording started from the collapsed pill
@@ -26,17 +24,14 @@ import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isDictationCaptureSupported } from '@/lib/dictation/use-dictation-audio-source';
-import { ModelControls } from '../../ModelControls';
 import { ComposerActionButtons } from './ComposerActionButtons';
 import { ComposerAttachmentControls, type ComposerTrackerPicker } from './ComposerAttachmentControls';
 import { PermissionAutoAcceptButton } from './PermissionAutoAcceptButton';
 import { EnginePermissionControl } from './EnginePermissionControl';
 import type { ComposerPermission } from '../state/useComposerPermission';
 import type { PermissionMode } from '@/stores/utils/permissionAutoAccept';
-import type { BtwSelection } from '@/stores/useBtwStore';
 import { ComposerHostChip } from './ComposerHostChip';
 
-const MemoModelControls = React.memo(ModelControls);
 const MemoComposerDictation = React.memo(ComposerDictation);
 
 interface ComposerFooterProps {
@@ -84,12 +79,6 @@ interface ComposerFooterProps {
     /** Desktop only: the composer box hides its other contents while the overlay is up. */
     onDictationActiveChange?: (active: boolean) => void;
     isBtw?: boolean;
-    modelSessionId?: string | null;
-    btwSelection: BtwSelection;
-    /** A pinned column's own model, agent and effort (see pinnedComposerSelection.ts). */
-    pinnedSelection?: BtwSelection | null;
-    /** Offers "Run on several models" in the model picker (desktop). */
-    onRunInParallel?: () => void;
     /** Set while the composer is in "Run in parallel" mode: the primary action launches the run. */
     parallelRun?: { runCount: number; launching: boolean; onLaunch: () => void } | null;
     /** A sent message is held until OpenCode's first connection. */
@@ -151,10 +140,6 @@ function ComposerFooterView(props: ComposerFooterProps) {
         onDictationContentHeightChange,
         onDictationActiveChange,
         isBtw = false,
-        modelSessionId,
-        btwSelection,
-        pinnedSelection = null,
-        onRunInParallel,
         parallelRun = null,
         waitingForOpenCode,
     } = props;
@@ -290,7 +275,6 @@ function ComposerFooterView(props: ComposerFooterProps) {
                     </div>
                     <div className={cn('flex items-center flex-1 justify-end', footerGapClass, 'md:gap-x-3')} data-dictation-chain="true">
                         {waitingForOpenCode ? <OpenCodeStartupNote className="flex-shrink-0" /> : null}
-                        {parallelRun ? <div className="flex-1" /> : isBtw ? <ModelControls className="flex-1 min-w-0 justify-end" sessionId={modelSessionId ?? null} selection={btwSelection} /> : pinnedSelection ? <ModelControls className="flex-1 min-w-0 justify-end" sessionId={currentSessionId} selection={pinnedSelection} agentSelectable /> : <MemoModelControls className={cn('flex-1 min-w-0 justify-end')} onRunInParallel={onRunInParallel} />}
                         {!isBtw ? <MemoComposerDictation
                             radius={chatInputRadius}
                             isMobile={isMobile}
