@@ -519,6 +519,48 @@ describe('sentences the client heard itself', () => {
     expect(hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_t', 'p-9', 'reject');
   });
 
+  const askGuarded = async (env, id = 'g-1') => {
+    env.emit({
+      type: 'permission.asked',
+      data: { sessionID: 'ses_b', id, action: 'mcp__mail__send_message', metadata: { guard: 'send-outside', input: { to: 'a@example.com', subject: 'Merhaba' } } },
+    });
+    await vi.waitFor(() => expect(env.client.of('pending').at(-1).item?.id).toBe(id));
+    return env.client.of('pending').at(-1).item;
+  };
+
+  it('shows a guarded call of the brain as a card and passes on the answer', async () => {
+    const env = await setup();
+    const item = await askGuarded(env);
+    expect(item).toMatchObject({ jobId: 'vega', kind: 'permission', irreversible: true, title: 'Başkasına gönderilsin mi?' });
+    expect(item.detail).toContain('to: a@example.com');
+    expect(env.hosts.replyPermission).not.toHaveBeenCalled();
+    env.client.say({ type: 'approve', jobId: 'vega', itemId: 'g-1', decision: 'approve' });
+    await vi.waitFor(() => expect(env.hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_b', 'g-1', 'once'));
+    expect(env.client.of('pending').at(-1).item).toBeNull();
+    await askGuarded(env, 'g-2');
+    env.client.say({ type: 'approve', jobId: 'vega', itemId: 'g-2', decision: 'reject' });
+    await vi.waitFor(() => expect(env.hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_b', 'g-2', 'reject'));
+  });
+
+  it('never takes a spoken yes for a guarded call', async () => {
+    const env = await setup();
+    await askGuarded(env);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await env.hear('u1', 'evet', { startedAgoMs: 0 });
+    expect(env.hosts.replyPermission).not.toHaveBeenCalled();
+  });
+
+  it('drops the card once the engine stopped waiting, and refuses it when the talk ends', async () => {
+    const env = await setup();
+    await askGuarded(env);
+    env.emit({ type: 'permission.replied', data: { sessionID: 'ses_b', requestID: 'g-1' } });
+    expect(env.client.of('pending').at(-1).item).toBeNull();
+    expect(env.hosts.replyPermission).not.toHaveBeenCalled();
+    await askGuarded(env, 'g-2');
+    env.client.say({ type: 'sleep' });
+    await vi.waitFor(() => expect(env.hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_b', 'g-2', 'reject'));
+  });
+
   const askPermission = async ({ emit, voice }) => {
     emit({ type: 'session.created', data: { sessionID: 'ses_child', info: { id: 'ses_child', parentID: 'ses_b', title: 'Alt iş', directory: '/w' } } });
     emit({ type: 'permission.asked', data: { sessionID: 'ses_child', id: 'p-1', action: 'bash', metadata: { input: { command: 'ls' } }, message: 'bash: ls' } });

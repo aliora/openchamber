@@ -26,7 +26,7 @@ const readBody = (req) =>
 
 const servers = [];
 
-const startHost = async ({ patchFails = false, ignorePatch = false, engine = 'claude' } = {}) => {
+const startHost = async ({ patchFails = false, ignorePatch = false, dropsGuard = false, engine = 'claude' } = {}) => {
   const calls = [];
   const sseClients = new Set();
   const session = { id: 's-1', engine, permissionMode: 'auto' };
@@ -57,6 +57,7 @@ const startHost = async ({ patchFails = false, ignorePatch = false, engine = 'cl
     if (req.url === '/api/session/s-1' && req.method === 'PATCH') {
       if (patchFails) return json(400, { error: 'permission mode refused' });
       if (!ignorePatch) session.permissionMode = body.permissionMode;
+      if (body.guarded && !dropsGuard) session.guarded = true;
       res.writeHead(204).end();
       return;
     }
@@ -199,7 +200,7 @@ describe('createHostRegistry', () => {
 
     expect(result).toEqual({ sessionId: 's-1', directory: '/srv/vega', permissionMode: 'bypassPermissions' });
     expect(host.calls[0].body).toMatchObject({ title: 'Vega · 22:40', model: { providerID: 'anthropic', id: 'opus' }, accountId: 'acc-2', parentID: 'ses_home' });
-    expect(host.calls.find((call) => call.method === 'PATCH').body).toEqual({ permissionMode: 'bypassPermissions' });
+    expect(host.calls.find((call) => call.method === 'PATCH').body).toEqual({ permissionMode: 'bypassPermissions', guarded: true });
     expect(host.calls.some((call) => call.url === '/api/engines/controls')).toBe(false);
   });
 
@@ -207,6 +208,12 @@ describe('createHostRegistry', () => {
     const host = await startHost({ ignorePatch: true });
     const registry = makeRegistry({ hosts: [{ id: 'pi5', label: 'Pi5', url: host.url }] });
     await expect(registry.createBrainSession('pi5', { directory: '/x', title: 't', permissionMode: 'manual' })).rejects.toThrow('stayed auto');
+  });
+
+  it('fails when the host does not know the guard, so no brain runs without it', async () => {
+    const host = await startHost({ dropsGuard: true });
+    const registry = makeRegistry({ hosts: [{ id: 'pi5', label: 'Pi5', url: host.url }] });
+    await expect(registry.createBrainSession('pi5', { directory: '/x', title: 't', permissionMode: 'auto' })).rejects.toThrow('cannot ask before');
   });
 
   it('refuses an engine with no asking mode', async () => {
