@@ -90,6 +90,9 @@ final class VegaUITests: XCTestCase {
         call()
         shoot("dinliyor")
         app.buttons["Mikrofonu kapat"].tap()
+        // The room may still be making Vega talk.
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Vega seni duymuyor'")).firstMatch.waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Dinliyor'")).firstMatch.exists)
         shoot("mikrofon-kapali")
         try show("work")
         try show("thinking")
@@ -158,6 +161,23 @@ final class VegaUITests: XCTestCase {
         app.launch()
         pair(link)
         XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        try show("work")
+        app.scrollViews.firstMatch.swipeDown()
+        app.scrollViews.firstMatch.swipeUp()
+        sleep(1)
+        try show("sub")
+        sleep(2)
+        let lastStep = app.scrollViews.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Testleri çalıştırıyor'")).firstMatch
+        let notice = line("Türkçe dikte indiriliyor")
+        shoot("buyuk-son-adim")
+        XCTAssert(lastStep.exists)
+        XCTAssertLessThanOrEqual(lastStep.frame.maxY, (notice.exists ? notice : app.textFields["composer"]).frame.minY)
+        try show("waiting")
+        sleep(3)
+        shoot("buyuk-soru")
+        let answer = app.buttons["Yanıtla"]
+        XCTAssert(answer.exists)
+        XCTAssertLessThanOrEqual(answer.frame.maxY, (notice.exists ? notice : app.textFields["composer"]).frame.minY)
         for (scene, name) in [("sub", "buyuk-alt-oturum"), ("waiting", "buyuk-seni-bekliyor"), ("done", "buyuk-bitti")] {
             try show(scene)
             shoot(name)

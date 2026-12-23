@@ -58,6 +58,8 @@ private struct CallRow: View {
 
     private var level: Float { phase == .speaking ? conversation.voiceLevel : conversation.micLevel }
     private var isOnline: Bool { conversation.connection.status == .online }
+    private var isSilenced: Bool { conversation.isMuted && phase == .listening }
+    private var label: String { !isOnline ? "Yeniden bağlanıyor" : isSilenced ? "Mikrofon kapalı" : phase.label }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -67,7 +69,7 @@ private struct CallRow: View {
                         .frame(width: 48, height: 48)
                         .matchedGeometryEffect(id: "voice", in: shapes)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(isOnline ? phase.label : "Yeniden bağlanıyor")
+                        Text(label)
                             .font(.subheadline.weight(.semibold))
                             // The wave below comes and goes, which moves this line: a crossfade would show both words at once.
                             .contentTransition(.identity)
@@ -96,7 +98,9 @@ private struct CallRow: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if conversation.isMuted, phase != .speaking {
+        if isSilenced {
+            Text("Vega seni duymuyor").font(.caption).foregroundStyle(.orange)
+        } else if conversation.isMuted, phase != .speaking {
             Text("Mikrofon kapalı").font(.caption).foregroundStyle(.orange)
         } else if phase == .listening || phase == .speaking {
             Wave(level: level, tint: phase.tint)

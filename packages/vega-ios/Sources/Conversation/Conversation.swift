@@ -224,8 +224,11 @@ final class Conversation {
         guard Date().timeIntervalSince(lastAskedToRepeat) > Self.askToRepeatPause else { return }
         lastAskedToRepeat = Date()
         tell("Seni duyamadım, tekrar söyler misin?")
-        if let recording = Self.askToRepeatRecording { audio.player.enqueue(recording) }
+        if Self.asksAloud(during: chat.currentWork), let recording = Self.askToRepeatRecording { audio.player.enqueue(recording) }
     }
+
+    /// The user is not expected to speak while Vega works, so what was not understood was mostly the room.
+    nonisolated static func asksAloud(during work: WorkCard?) -> Bool { work?.status != .running }
 
     // MARK: - The host
 
