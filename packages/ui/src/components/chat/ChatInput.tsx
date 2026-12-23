@@ -263,6 +263,7 @@ import { ComposerAutocompletePopups } from './composer/ui/ComposerAutocompletePo
 import { ComposerFooter } from './composer/ui/ComposerFooter';
 import { EnginePermissionControl } from './composer/ui/EnginePermissionControl';
 import { ComposerModelBadge } from './composer/ui/ComposerModelBadge';
+import { useFollowUpBehavior } from './composer/state/useFollowUpBehavior';
 import { EngineAccountMenu } from './composer/ui/EngineAccountMenu';
 import { MobilePillComposer } from './composer/ui/MobilePillComposer';
 import { ComposerContextChips } from './composer/ui/ComposerContextChips';
@@ -1195,7 +1196,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const parentMessageQueueKey = parentMessageQueueTarget ? getMessageQueueKey(parentMessageQueueTarget) : null;
     const messageQueueTarget = !isBtwActive ? parentMessageQueueTarget : null;
     const messageQueueKey = !isBtwActive ? parentMessageQueueKey : null;
-    const followUpBehavior = useMessageQueueStore((state) => state.followUpBehavior);
+    const followUpBehavior = useFollowUpBehavior();
     const queuedMessages = useMessageQueueStore(
         React.useCallback(
             (state) => {

@@ -142,7 +142,10 @@ While a turn runs and the composer has content, a follow-up button sits above
 Stop (inside the pill on collapsed mobile). It takes the same path as plain
 Enter under the follow-up setting: with Queue it queues and shows the rotated
 icon labelled "Queue message"; with Steer it steers into the running turn and
-looks like the ordinary send button.
+looks like the ordinary send button. The default is Steer.
+`state/useFollowUpBehavior.ts` holds it to Queue for a Codex or Antigravity
+session, or while the picked model is theirs: their processes run a second
+prompt only after the turn, out of the queue's reach and dropped by Stop.
 
 `BackgroundShellsStrip` lists the commands that went to the background (not the ones
 a turn is waiting for, see `background` in `sync/background-shells.ts`) of

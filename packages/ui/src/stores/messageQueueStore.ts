@@ -16,7 +16,7 @@ import { getQueuedMessagePreview } from '@/lib/messages/queuedMessagePreview';
 
 export type FollowUpBehavior = 'steer' | 'queue';
 
-const DEFAULT_FOLLOW_UP_BEHAVIOR: FollowUpBehavior = 'queue';
+const DEFAULT_FOLLOW_UP_BEHAVIOR: FollowUpBehavior = 'steer';
 
 const isFollowUpBehavior = (value: unknown): value is FollowUpBehavior => (
     value === 'steer' || value === 'queue'
@@ -491,7 +491,12 @@ export const migrateMessageQueueState = (persistedState: unknown, version: numbe
             ...(state.quarantinedLegacyMessages ?? {}),
             ...legacyQueues,
         }),
-        followUpBehavior: normalizeFollowUpBehavior(state.followUpBehavior, state.queueModeEnabled ?? null),
+        // Before version 4 every client stored the old 'queue' default, chosen
+        // or not. A chosen value is also in the server settings, which
+        // reapply it.
+        followUpBehavior: version < 4
+            ? DEFAULT_FOLLOW_UP_BEHAVIOR
+            : normalizeFollowUpBehavior(state.followUpBehavior, state.queueModeEnabled ?? null),
     };
 };
 
@@ -990,7 +995,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
             },
             {
                 name: 'message-queue-store',
-                version: 3,
+                version: 4,
                 storage: createDeferredSafeJSONStorage(),
                 partialize: (state) => ({
                     queuedMessages: Object.fromEntries(

@@ -21,7 +21,7 @@ import { StopIcon } from '@/components/icons/StopIcon';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { useMessageQueueStore } from '@/stores/messageQueueStore';
+import { useFollowUpBehavior } from '../state/useFollowUpBehavior';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isDictationCaptureSupported } from '@/lib/dictation/use-dictation-audio-source';
 import { ComposerAttachmentControls, type ComposerTrackerPicker } from './ComposerAttachmentControls';
@@ -80,7 +80,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
     } = props;
     const canPrimaryAction = hasContent && Boolean(currentSessionId || newSessionDraftOpen);
     const showFollowUpAction = canPrimaryAction && canAbort;
-    const queuesFollowUp = useMessageQueueStore((state) => state.followUpBehavior) === 'queue';
+    const queuesFollowUp = useFollowUpBehavior() === 'queue';
     const followUpLabel = t(queuesFollowUp ? 'chat.chatInput.actions.queueMessageAria' : 'chat.chatInput.actions.sendMessageAria');
     const dictationEnabled = useConfigStore((state) => state.dictationEnabled);
     const [dictationSupported] = useState(() => !isVSCodeRuntime() && isDictationCaptureSupported());
