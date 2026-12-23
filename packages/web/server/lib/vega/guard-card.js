@@ -1,4 +1,4 @@
-import { RECIPIENT_KEY } from '../engine/guard.js';
+import { RECIPIENT_KEY, tokensOf } from '../engine/guard.js';
 
 const TITLES = {
   'send-outside': 'Başkasına gönderilsin mi?',
@@ -29,6 +29,36 @@ const LABELS = [
   ['Metin', /^(body|text|message|content|html_?body|description)$/i],
   ['Komut', /^command$/i],
 ];
+// Only exact names: a tool that does anything more or else keeps its own name, so the card never says less than what runs.
+const ACTIONS = new Map(Object.entries({
+  'send message': 'Mesaj gönderme',
+  'send email': 'E-posta gönderme',
+  'send mail': 'E-posta gönderme',
+  'send sms': 'SMS gönderme',
+  'send draft': 'Taslağı gönderme',
+  'reply to message': 'Mesajı yanıtlama',
+  'reply to email': 'E-postayı yanıtlama',
+  'forward message': 'Mesajı iletme',
+  'forward email': 'E-postayı iletme',
+  'create event': 'Etkinlik oluşturma',
+  'update event': 'Etkinliği değiştirme',
+  'delete event': 'Etkinliği silme',
+  'cancel event': 'Etkinliği iptal etme',
+  'respond to event': 'Etkinlik davetini yanıtlama',
+  'delete message': 'Mesajı silme',
+  'delete email': 'E-postayı silme',
+  'delete thread': 'Yazışmayı silme',
+  'delete draft': 'Taslağı silme',
+  'delete file': 'Dosyayı silme',
+  'share file': 'Dosyayı paylaşma',
+  'place order': 'Sipariş verme',
+  'create order': 'Sipariş oluşturma',
+  'cancel order': 'Siparişi iptal etme',
+  'create reservation': 'Rezervasyon yapma',
+  'cancel reservation': 'Rezervasyonu iptal etme',
+  'unlock door': 'Kapı kilidini açma',
+  'lock door': 'Kapıyı kilitleme',
+}));
 const MAX_VALUE_CHARS = 300;
 const MAX_FIELDS = 8;
 
@@ -46,7 +76,7 @@ const shown = (value) => {
 const toolNames = (tool) => {
   const [, server = '', name = ''] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];
   if (!name) return { connector: tool, action: '' };
-  return { connector: server.replace(/^claude_ai_/, '').replace(/_/g, ' '), action: name.replace(/_/g, ' ') };
+  return { connector: server.replace(/^claude_ai_/, '').replace(/_/g, ' '), action: ACTIONS.get(tokensOf(tool).join(' ')) ?? name.replace(/_/g, ' ') };
 };
 
 const rankOf = (key) => {
