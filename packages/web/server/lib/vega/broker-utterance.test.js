@@ -548,7 +548,7 @@ describe('sentences the client heard itself', () => {
     const env = await setup();
     const item = await askGuarded(env);
     expect(item).toMatchObject({ jobId: 'vega', kind: 'permission', irreversible: true, title: 'Başkasına gönderilsin mi?' });
-    expect(item.detail).toBe('Hesap: mail\nKime: a@example.com\nKonu: Merhaba\nİşlem: send message');
+    expect(item.detail).toBe('Hesap: mail\nKime: a@example.com\nKonu: Merhaba\nİşlem: Mesaj gönderme');
     expect(item.fields).toContainEqual({ label: 'Kime', value: 'a@example.com' });
     expect(item.approvalType).toBeUndefined();
     expect(env.hosts.replyPermission).not.toHaveBeenCalled();
