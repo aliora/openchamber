@@ -74,7 +74,7 @@ final class VegaUITests: XCTestCase {
         shoot("alt-oturum")
         app.buttons["1 iş seni bekliyor"].tap()
         XCTAssert(app.navigationBars["Oturumlar"].waitForExistence(timeout: 15))
-        app.navigationBars["Oturumlar"].swipeUp()
+        app.collectionViews.firstMatch.swipeUp()
         sleep(1)
         shoot("oturumlar")
         app.buttons["Kapat"].tap()
@@ -87,9 +87,7 @@ final class VegaUITests: XCTestCase {
         shoot("bitti-acik")
 
         try show("talk")
-        app.buttons["Vega ile konuş"].tap()
-        allow()
-        XCTAssert(app.buttons["Görüşmeyi bitir"].waitForExistence(timeout: 20))
+        call()
         shoot("dinliyor")
         app.buttons["Mikrofonu kapat"].tap()
         shoot("mikrofon-kapali")
@@ -104,17 +102,74 @@ final class VegaUITests: XCTestCase {
         sleep(1)
         shoot("ada-genis")
         XCUIDevice.shared.press(.home)
-        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.005))
-        top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.9)))
+        XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
+        sleep(2)
+        XCUIDevice.shared.press(.home)
+        let consent = springboard.buttons.matching(NSPredicate(format: "label IN {'İzin Ver', 'Allow'}")).firstMatch
+        if consent.waitForExistence(timeout: 5) { consent.tap() }
         sleep(2)
         shoot("kilit-ekrani")
+        try show("waiting")
+        sleep(4)
+        shoot("kilit-ekrani-bekliyor")
         XCUIDevice.shared.press(.home)
+        sleep(1)
         app.activate()
         XCTAssert(app.buttons["Görüşmeyi bitir"].waitForExistence(timeout: 10))
         try show("speaking")
         shoot("konusuyor")
         app.buttons["Görüşmeyi bitir"].tap()
         XCTAssert(app.textFields["composer"].waitForExistence(timeout: 15))
+    }
+
+    /// The whole way from a question to its spoken result; the test's screen recording shows the transitions.
+    func testStory() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        app.launch()
+        pair(link)
+        try show("empty")
+        call()
+        try show("story")
+        sleep(30)
+        shoot("sonuc")
+        app.buttons["Görüşmeyi bitir"].tap()
+    }
+
+    /// Run it on a simulator set to dark: `simctl ui <device> appearance dark`.
+    func testDark() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        for (scene, name) in [("sub", "koyu-alt-oturum"), ("waiting", "koyu-seni-bekliyor"), ("done", "koyu-bitti")] {
+            try show(scene)
+            shoot(name)
+        }
+        app.textFields["composer"].tap()
+        app.textFields["composer"].typeText("Yarın saat dokuzda hatırlat")
+        sleep(1)
+        shoot("koyu-yazi-alani")
+    }
+
+    func testLargeText() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        for (scene, name) in [("sub", "buyuk-alt-oturum"), ("waiting", "buyuk-seni-bekliyor"), ("done", "buyuk-bitti")] {
+            try show(scene)
+            shoot(name)
+        }
+    }
+
+    private func call() {
+        let download = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Türkçe dikte indiriliyor'")).firstMatch
+        XCTAssert(download.waitForNonExistence(timeout: 240))
+        app.buttons["Vega ile konuş"].tap()
+        let end = app.buttons["Görüşmeyi bitir"]
+        for _ in 0..<10 where !end.exists { allow() }
+        XCTAssert(end.waitForExistence(timeout: 20))
     }
 
     private func show(_ scene: String) throws {
