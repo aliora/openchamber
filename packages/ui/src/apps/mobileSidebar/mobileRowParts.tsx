@@ -144,20 +144,46 @@ export const MobileSwipeAction: React.FC<{
 );
 
 /**
- * Show more / Show fewer under a list, aligned with the text of its rows, a
- * step quieter than the muted titles above it, as on the desktop.
+ * Show more with the number of rows still hidden, under a list and aligned
+ * with the text of its rows, a step quieter than the muted titles above it, as
+ * on the desktop. Show fewer sits beside it in a thumb-sized target, or takes
+ * its place once nothing is hidden.
  */
-export const MobileShowControl: React.FC<{ more: boolean; indent: number; onClick: () => void }> = ({ more, indent, onClick }) => {
+export const MobileShowControl: React.FC<{
+  hiddenCount: number;
+  canShowFewer: boolean;
+  indent: number;
+  onShowMore: () => void;
+  onShowFewer: () => void;
+}> = ({ hiddenCount, canShowFewer, indent, onShowMore, onShowFewer }) => {
   const { t } = useI18n();
+  const hasMore = hiddenCount > 0;
+  const fewerLabel = t('sessions.sidebar.group.showFewer');
   return (
-    <button
-      type="button"
-      className="flex min-h-9 w-full items-center gap-2 py-1 pe-3 text-start text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      style={{ paddingInlineStart: indent, touchAction: 'manipulation' }}
-      onClick={onClick}
-    >
-      <Icon name={more ? 'arrow-down-s' : 'arrow-up-s'} className="size-4" />
-      <span className="typography-micro">{t(more ? 'sessions.sidebar.group.showMore' : 'sessions.sidebar.group.showFewer')}</span>
-    </button>
+    <div className="flex items-stretch text-muted-foreground">
+      <button
+        type="button"
+        className="flex min-h-9 min-w-0 flex-1 items-center gap-2 py-1 pe-3 text-start transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        style={{ paddingInlineStart: indent, touchAction: 'manipulation' }}
+        onClick={hasMore ? onShowMore : onShowFewer}
+      >
+        <Icon name={hasMore ? 'arrow-down-s' : 'arrow-up-s'} className="size-4 shrink-0" />
+        <span className="truncate typography-micro">{hasMore ? t('sessions.sidebar.group.showMore') : fewerLabel}</span>
+        {hasMore ? (
+          <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)] px-2 py-0.5 typography-micro tabular-nums">{hiddenCount}</span>
+        ) : null}
+      </button>
+      {hasMore && canShowFewer ? (
+        <button
+          type="button"
+          className="flex min-h-9 w-11 shrink-0 items-center justify-center transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          style={{ touchAction: 'manipulation' }}
+          aria-label={fewerLabel}
+          onClick={onShowFewer}
+        >
+          <Icon name="arrow-up-s" className="size-4" />
+        </button>
+      ) : null}
+    </div>
   );
 };

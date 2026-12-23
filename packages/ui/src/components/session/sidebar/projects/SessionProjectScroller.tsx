@@ -37,6 +37,7 @@ import { SortableHostItem, SortablePinnedItem, SortableProjectItem } from './sor
 import { WorktreeWorkRow } from '../works/WorktreeWorkRow';
 import { SessionDraftRow } from '../works/SessionDraftRow';
 import { isGroupWork } from '../works/sidebarWorks';
+import { SessionShowControl } from './SessionShowControl';
 import { SessionGroupSection, type SessionGroupSectionProps } from './SessionGroupSection';
 import type { ProjectSection } from './sessionProjectRender';
 import { CrossfadeZoneHeader, CrossfadeZoneHeaders } from './CrossfadeZoneHeaders';
@@ -476,14 +477,14 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
         toggleParent={model.groupProps.toggleParent}
       />;
     }
-    // Show more and the archive's empty line align with the text of the rows
-    // they close: 10px in under gutterless timeline-style rows; past the tree
-    // level's chevron slot on tree rows.
-    const rowTextInset = row.kind === 'show-control' && row.flat === true
-      ? FLAT_TEXT_INSET_PX
-      : sessionTreeTextInset(row.kind === 'show-control' || row.kind === 'empty' ? row.depth ?? 0 : 0);
     if (row.kind === 'show-control') {
-      return <div><button type="button" className="mt-0.5 flex items-center justify-start rounded-md pe-1.5 py-0.5 text-start text-xs text-muted-foreground leading-tight hover:text-foreground hover:underline" style={{ paddingInlineStart: rowTextInset }} onClick={() => applyShowControl(row, { model, actions })}>{t(row.control === 'more' ? 'sessions.sidebar.group.showMore' : 'sessions.sidebar.group.showFewer')}</button></div>;
+      return <SessionShowControl
+        hiddenCount={row.hiddenCount}
+        canShowFewer={row.canShowFewer}
+        level={row.flat ? 'flat' : row.depth ?? 0}
+        onShowMore={() => applyShowControl(row, 'more', { model, actions })}
+        onShowFewer={() => applyShowControl(row, 'fewer', { model, actions })}
+      />;
     }
     if (row.kind === 'status') return renderStatus(row);
     if (row.emptyKind === 'sidebar') return model.emptyState;
@@ -493,7 +494,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
         {t(row.emptyKind === 'attention-filter' ? 'sessions.sidebar.empty.attentionFilter' : 'sessions.sidebar.empty.runningFilter')}
       </div>;
     }
-    return <div className="py-1 text-start typography-micro text-muted-foreground" style={{ paddingInlineStart: rowTextInset }}>
+    return <div className="py-1 text-start typography-micro text-muted-foreground" style={{ paddingInlineStart: sessionTreeTextInset(row.depth ?? 0) }}>
       {t('sessions.sidebar.group.empty.noArchivedSessions')}
     </div>;
   }, [actions, deleteFolder, files, hostSession.actions, model, openProjectFolder, openProjectOnBoard, projectPickerOptions, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);

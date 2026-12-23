@@ -34,6 +34,7 @@ import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
 
 type FolderScope = { scopeKey: string; directory: string | null };
 import { useGroupRefs } from './useGroupRefs';
+import { SessionShowControl } from './SessionShowControl';
 import { useI18n } from '@/lib/i18n';
 import { useChildStoreManager } from '@/sync/sync-context';
 import { canRequestNativeDirectoryAccess, requestDirectoryAccess } from '@/lib/desktop';
@@ -901,23 +902,14 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
           {bootstrapFailureNotice}
         </div>
       ) : null}
-      {remainingCount > 0 ? (
-        <button
-          type="button"
-          onClick={() => showMoreGroupSessions(groupKey)}
-          className="mt-0.5 flex items-center justify-start rounded-md ps-[26px] pe-1.5 py-0.5 text-start text-xs text-muted-foreground leading-tight hover:text-foreground hover:underline"
-        >
-          {t('sessions.sidebar.group.showMore')}
-        </button>
-      ) : null}
-      {canShowLess ? (
-        <button
-          type="button"
-          onClick={() => resetGroupSessionLimit(groupKey)}
-          className="mt-0.5 flex items-center justify-start rounded-md ps-[26px] pe-1.5 py-0.5 text-start text-xs text-muted-foreground leading-tight hover:text-foreground hover:underline"
-        >
-          {t('sessions.sidebar.group.showFewer')}
-        </button>
+      {remainingCount > 0 || canShowLess ? (
+        <SessionShowControl
+          hiddenCount={remainingCount}
+          canShowFewer={canShowLess}
+          level={0}
+          onShowMore={() => showMoreGroupSessions(groupKey)}
+          onShowFewer={() => resetGroupSessionLimit(groupKey)}
+        />
       ) : null}
     </SessionFolderDndScope>
   );

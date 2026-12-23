@@ -15,7 +15,8 @@ const child = (key: string): SessionSidebarRow => ({
   kind: 'show-control',
   key,
   estimateSize: 20,
-  control: 'more',
+  hiddenCount: 1,
+  canShowFewer: false,
   containerKey: key,
 });
 

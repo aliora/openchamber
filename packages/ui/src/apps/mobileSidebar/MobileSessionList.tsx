@@ -135,9 +135,11 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
         return <MobileDraftRow row={row} geometry={geometry} />;
       case 'show-control':
         return <MobileShowControl
-          more={row.control === 'more'}
+          hiddenCount={row.hiddenCount}
+          canShowFewer={row.canShowFewer}
           indent={row.flat ? FLAT_TEXT_INSET_PX : geometry.textLeft(row.depth ?? 0)}
-          onClick={() => applyShowControl(row, { model, actions })}
+          onShowMore={() => applyShowControl(row, 'more', { model, actions })}
+          onShowFewer={() => applyShowControl(row, 'fewer', { model, actions })}
         />;
       case 'status':
         return <MobileStatusRow
