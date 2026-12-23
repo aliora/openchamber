@@ -50,8 +50,8 @@ const asked = (id: string, title: string, rows: [string, string][], today?: Item
 };
 const pending = new Map<string, Item>([
   ['izin', { id: 'p1', jobId: 'j1', kind: 'permission', title: 'Eski yedekleri sil', detail: 'rm -rf /srv/yedek/2025-eski-yedekler-ve-gecici-dosyalar', critical: true, irreversible: true, approvalType: { kind: 'tool', tool: 'bash', rule: 'delete' } }],
-  ['mail', asked('g1', 'Başkasına gönderilsin mi?', [['Hesap', 'Gmail deneme'], ['Kime', 'muhasebe@example.com'], ['Konu', 'Haftalık rapor'], ['Metin', 'Merhaba, haftalık rapor ekte. İki ödeme gecikti, ayrıntısı üçüncü sayfada. İyi çalışmalar.'], ['İşlem', 'send message']], { recipients: ['muhasebe@example.com'] })],
-  ['siparis', asked('g2', 'Ödeme veya sipariş yapılsın mı?', [['Hesap', 'Market deneme'], ['Yer', 'Köşe Market'], ['Tutar', '420 TL'], ['Ürün', 'süt, ekmek, yumurta'], ['İşlem', 'place order']])],
+  ['mail', asked('g1', 'Başkasına gönderilsin mi?', [['Hesap', 'Gmail deneme'], ['Kime', 'muhasebe@example.com'], ['Konu', 'Haftalık rapor'], ['Metin', 'Merhaba, haftalık rapor ekte. İki ödeme gecikti, ayrıntısı üçüncü sayfada. İyi çalışmalar.'], ['İşlem', 'Mesaj gönderme']], { recipients: ['muhasebe@example.com'] })],
+  ['siparis', asked('g2', 'Ödeme veya sipariş yapılsın mı?', [['Hesap', 'Market deneme'], ['Yer', 'Köşe Market'], ['Tutar', '420 TL'], ['Ürün', 'süt, ekmek, yumurta'], ['İşlem', 'Sipariş verme']])],
   ['soru', { id: 'q1', jobId: 'j1', kind: 'question', title: 'Hangi renk kullanılsın?', detail: 'Turuncu düğme beyaz zeminde daha okunaklı, mavi düğme öteki ekranlarla aynı.' }],
 ]);
 
