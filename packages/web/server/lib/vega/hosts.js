@@ -87,7 +87,7 @@ const parseSseBlock = (block) => {
  * API: the local host through loopback with the server's internal credential, remote hosts with their
  * bearer token. One code path means the local host is tested the same way a remote one is used.
  */
-export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalThis, onReconnect = () => {} }) {
+export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalThis, onReconnect = () => {}, onDisconnect = () => {} }) {
   const entries = new Map(hosts.map((host) => [host.id, { ...host, online: false, listeners: new Set(), stream: null }]));
 
   const hostOf = (hostId) => {
@@ -208,6 +208,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     const connect = async () => {
       if (stream.stopped) return;
       stream.controller = new AbortController();
+      let connected = false;
       try {
         const response = await fetchImpl(`${host.url}/api/global/event`, {
           headers: headersFor(host, { Accept: 'text/event-stream' }),
@@ -216,6 +217,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
         if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
         host.online = true;
         stream.attempt = 0;
+        connected = true;
         if (stream.connectedOnce) onReconnect(host.id);
         stream.connectedOnce = true;
         const decoder = new TextDecoder();
@@ -234,6 +236,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
         // Reconnect below; an abort from stop() ends the loop there.
       }
       host.online = false;
+      if (connected && !stream.stopped) onDisconnect(host.id);
       scheduleReconnect();
     };
 

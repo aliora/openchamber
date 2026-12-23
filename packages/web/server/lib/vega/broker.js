@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { activityKind, activityLabel, jobStep } from './activity.js';
+import { activityKind, activityLabel, jobStep, stepText } from './activity.js';
 import { createApprovalAudit, maskSecrets } from './approval-audit.js';
 import { approvalTypeOf, permissionType } from './always-approvals.js';
 import { classifyPermission } from './critical.js';
@@ -19,10 +19,12 @@ import { OPENCHAMBER_READ_TOOL_NAMES, OPENCHAMBER_WRITE_TOOL_NAMES, createOpenCh
 import { isRenderTool, maskPage, pageFromCall, pageProblem, takePage, withPages } from './pages.js';
 import { compareReading } from './read-drift.js';
 import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
+import { createSessionList } from './session-list.js';
 import { createSessionWatch } from './session-watch.js';
 import { buildSnapshot, namesToKnow } from './snapshot.js';
 import { ACK_LINES, sanitizeSpeech, splitReply } from './spoken-reply.js';
 import { EXPLAIN_SYSTEM, VEGA_TOOLS, buildSystemInstruction, explainPrompt } from './tools.js';
+import { createWorkCards } from './work-cards.js';
 import { spokenDecision } from './yes-or-no.js';
 
 // Longer than any end-of-speech pause the voice engines wait for, as 16 kHz PCM16.
@@ -48,9 +50,11 @@ const ACTION_DECLINED_LINE = 'Tamam, yapmıyorum.';
 const PERMISSION_APPROVED_LINE = 'Onayladım.';
 const PERMISSION_DENIED_LINE = 'Reddettim.';
 const PAGE_FAILED_LINE = 'Sayfa çizilemedi.';
+const PAGE_QUESTION_STEP = 'Cevabını bekliyor';
 const PAGE_QUESTION_LINE = 'Ekrana bir sayfa koydum, cevabını söyle ya da yaz.';
 // An action card is no job's question; the client lists it like any pending item without a job.
 const ACTION_CARD_JOB_ID = 'vega';
+const WORK_ENDINGS = { 'session.execution.succeeded': 'done', 'session.execution.failed': 'error', 'session.execution.interrupted': 'stopped' };
 const HONESTY_PATTERN = /(^|[\s,.!?])(buldum|sorun yok|hallettim|tamamdır)([\s,.!?]|$)/i;
 // 1007/1008 are setup rejections (unknown model or voice, unsupported field, key refused); retrying cannot fix them.
 const VOICE_UNAVAILABLE_PATTERN =
@@ -70,7 +74,7 @@ const HOLD_LIMIT_MS = 8000;
 const MAX_REMEMBERED_UTTERANCES = 100;
 
 // A double quote inside the line would end the quoted frame early and the model would read only its tail.
-const NO_LOG = { write() {}, start() {}, end() {}, readHistory: () => ({ lines: [], summary: null }), writePage: () => null, readPage: () => null, clear() {} };
+const NO_LOG = { write() {}, start() {}, end() {}, readHistory: () => ({ lines: [], summary: null, work: [] }), writePage: () => null, readPage: () => null, clear() {} };
 
 const normalizeSpoken = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 
@@ -79,6 +83,8 @@ const narratorLine = (text) =>
 
 const voiceFailureReason = (message) =>
   /credit|prepayment|billing/i.test(message) ? 'Ses kapalı: Gemini kredisi yok' : `Ses kapalı: ${message}`;
+
+const workKey = (hostId, sessionId) => `${hostId}:${sessionId}`;
 
 const formField = (form) => form.fields?.[0];
 
@@ -226,6 +232,9 @@ export function createBroker({
   const broadcast = (message) => {
     for (const ws of clients.keys()) send(ws, message);
   };
+  const broadcastWork = (message) => {
+    for (const [ws, { work }] of clients) if (work) send(ws, message);
+  };
 
   const stateFor = (ws) => {
     const message = {
@@ -286,8 +295,23 @@ export function createBroker({
     timers,
     publish: (jobId, step) => broadcast({ type: 'job.step', jobId, step }),
   });
+  const savedWork = () => {
+    try {
+      return conversationLog.readHistory().work;
+    } catch (error) {
+      logger.warn('[vega] earlier work was not read:', error.message);
+      return [];
+    }
+  };
+  const workCards = createWorkCards({
+    now,
+    saved: savedWork(),
+    publish: (card) => broadcastWork({ type: 'work.card', card }),
+    save: (card) => conversationLog.write('work', { card }),
+  });
   const jobsMessage = () => ({ type: 'jobs', jobs: jobs.list().map((job) => ({ ...job, step: jobSteps.get(job.id) ?? undefined })) });
   const publishJobs = () => {
+    workCards.syncJobs(jobs.list());
     broadcast(jobsMessage());
     broadcast({ type: 'pending', item: currentPending() });
   };
@@ -932,6 +956,7 @@ export function createBroker({
   async function goToSleep({ remember = true } = {}) {
     endConversation('sleep');
     endBrainRequest();
+    workCards.detach(brain?.sessionId ? workKey(brain.hostId, brain.sessionId) : null);
     brain?.close();
     earlierTalk = '';
     stopFastAnswer();
@@ -964,10 +989,12 @@ export function createBroker({
     if (state !== 'asleep') await goToSleep({ remember: false });
     conversation.splice(0);
     resumeHandle = undefined;
+    workCards.clear();
     conversationLog.clear();
     lastBrainResult = '';
     await talker?.forget().catch((error) => logger.warn('[vega] fast model was not reset:', error.message));
     broadcast({ type: 'history', lines: [] });
+    broadcastWork({ type: 'work', cards: [] });
   };
 
   const projectsByHost = async () => {
@@ -1202,6 +1229,7 @@ export function createBroker({
 
   const takeBackWork = (utterance) => {
     if (!brainRequestId || brainTurn !== utterance) return;
+    workCards.withdraw(utterance.workId);
     brainRequestId = null;
     brainTurn = null;
     brainQueue = brainQueue.then(async () => {
@@ -1226,10 +1254,13 @@ export function createBroker({
     const requestId = nextId('brain');
     brainRequestId = requestId;
     brainTurn = utterance;
+    const workId = workCards.open(sentence);
+    if (utterance) utterance.workId = workId;
     if (!utterance) narrator.requestStarted(requestId, { acknowledged: true });
     settleState();
     void (utterance ? sendToBrain(sentence, utterance) : brain.send(sentence, { history: earlierTalk })).catch(async (error) => {
       if (utterance?.joined) return;
+      workCards.workEnded('error', workId);
       narrator.cancel(requestId);
       if (brainRequestId === requestId) endBrainRequest();
       injectText(await failureLine(error.message, 'Beyin oturumuna ulaşamadım'), { role: 'vega', source: 'system' });
@@ -1539,6 +1570,16 @@ export function createBroker({
     timers,
     logger,
   });
+  const sessionsMessage = (list) => ({ type: 'sessions', hosts: list });
+  const sessionList = createSessionList({
+    hosts,
+    publish: (list) => broadcastWork(sessionsMessage(list)),
+    isHidden: (hostId, sessionId) => vegaHome.isHome(hostId, sessionId) || (hostId === LOCAL_HOST_ID && ownSessionIds().includes(sessionId)),
+    isWatched: () => [...clients.values()].some(({ work }) => work),
+    now,
+    timers,
+    logger,
+  });
   const accountTools = createAccountTools({ hosts, choice: accountChoice, vegaSessions: vegaSessionsOn, now });
   const openChamber = createOpenChamberTools({
     hosts,
@@ -1760,6 +1801,7 @@ export function createBroker({
     const fromBrain = brainChildren.delete(job.id);
     jobSteps.clear(job.id);
     jobs.setPending(job.id, null);
+    if (aborted) workCards.jobStopped(job.id);
     jobs.update(job.id, { status: failed ? 'error' : 'done' });
     if (lastRead?.jobId === job.id) lastRead = null;
     const requestId = requestByJob.get(job.id);
@@ -1787,9 +1829,60 @@ export function createBroker({
     if (output) void offerMediaIn(job, output);
   };
 
+  const stepTools = new Map();
+
+  /** What a tool call means in plain words; null for housekeeping. A page that asks something waits for the user. */
+  const plainStep = (toolKey, input) => {
+    const toolName = stepTools.get(toolKey);
+    stepTools.delete(toolKey);
+    const waits = isRenderTool(toolName) && Boolean(pageFromCall(input)?.waits);
+    return { waits, text: waits ? PAGE_QUESTION_STEP : stepText(toolName, input ?? {}, hosts.list()) };
+  };
+
+  /** Keeps the cards and the session list in step with one session; `key` names work other than the brain's own. */
+  const followWork = (hostId, sessionId, { type, data }) => {
+    const toolKey = `${workKey(hostId, sessionId)}:${data.id}`;
+    const isBrain = Boolean(brain?.isBrain(hostId, sessionId));
+    if (isBrain && brainTakenBack && type !== 'session.execution.started') return;
+    const job = isBrain ? null : jobs.findBySession(hostId, sessionId);
+    const key = job?.id ?? workKey(hostId, sessionId);
+    switch (type) {
+      case 'session.tool.input.started':
+        stepTools.set(toolKey, data.name);
+        return;
+      case 'session.tool.called': {
+        const { text, waits } = plainStep(toolKey, data.input);
+        sessionList.toolCalled(hostId, sessionId, text);
+        if (isBrain) workCards.toolStarted(toolKey, text, { waits });
+        else workCards.jobToolStarted(key, toolKey, text);
+        return;
+      }
+      case 'session.tool.success':
+      case 'session.tool.failed':
+        if (isBrain) workCards.toolFinished(toolKey);
+        else workCards.jobToolFinished(key, toolKey);
+        return;
+      case 'session.step.started':
+        if (isBrain) workCards.toolsFinished();
+        else workCards.jobToolsFinished(key);
+        return;
+      case 'session.execution.started':
+        if (isBrain) workCards.workStarted();
+        return;
+      default: {
+        const status = WORK_ENDINGS[type];
+        if (!status || job) return;
+        if (isBrain) workCards.workEnded(status);
+        else workCards.detachedEnded(key, status);
+      }
+    }
+  };
+
   const onHubEvent = (hostId, event) => {
     const data = event?.data ?? {};
     const sessionId = data.sessionID ?? data.form?.sessionID;
+    if (event?.type) sessionList.onEvent(hostId, event);
+    if (event?.type && sessionId) followWork(hostId, sessionId, { type: event.type, data });
     if (event?.type === 'session.created' && brain?.isBrain(hostId, data.info?.parentID ?? data.parentID)) {
       followBrainChild(hostId, data);
       return;
@@ -1901,6 +1994,7 @@ export function createBroker({
   };
 
   const refreshHostJobs = async (hostId) => {
+    sessionList.hostChanged(hostId);
     for (const job of jobs.list()) {
       if (job.hostId !== hostId || (job.status !== 'running' && job.status !== 'waiting')) continue;
       try {
@@ -1919,10 +2013,16 @@ export function createBroker({
           clientId: String(message.clientId ?? ''),
           platform: String(message.platform ?? 'web'),
           hears: Boolean(talker) && Array.isArray(message.capabilities) && message.capabilities.includes('utterance'),
+          work: Array.isArray(message.capabilities) && message.capabilities.includes('work'),
         });
         send(ws, stateFor(ws));
         send(ws, jobsMessage());
         send(ws, { type: 'pending', item: currentPending() });
+        if (clients.get(ws).work) {
+          send(ws, { type: 'work', cards: workCards.list() });
+          if (sessionList.current().length > 0) send(ws, sessionsMessage(sessionList.current()));
+          void sessionList.refresh();
+        }
         if (!clients.get(ws).hears) return;
         send(ws, namesMessage());
         warmTalker();
@@ -2195,6 +2295,7 @@ export function createBroker({
     unsubscribers.push(hosts.subscribe(host.id, (event) => onHubEvent(host.id, event)));
   }
   unsubscribers.push(jobs.onChange(publishJobs));
+  workCards.syncJobs(jobs.list());
   engine = pickEngine();
   for (const host of hosts.list()) void refreshHostJobs(host.id);
 
@@ -2232,6 +2333,7 @@ export function createBroker({
     handleToolCall,
     onHubEvent,
     refreshHostJobs,
+    hostChanged: (hostId) => sessionList.hostChanged(hostId),
     injectText,
     get state() {
       return state;
@@ -2240,6 +2342,7 @@ export function createBroker({
       for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
       narrator.dispose();
       jobSteps.dispose();
+      sessionList.dispose();
       sessionWatch.sleep();
       timers.clearTimeout(sleepTimer);
       letGoOfTurn();

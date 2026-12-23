@@ -109,6 +109,7 @@ export function createVegaRuntime({
       hosts: [{ id: LOCAL_HOST_ID, label: localHostLabel(), url: localUrl(), headers: internalAuthHeaders() }, ...remoteHosts],
       fetchImpl,
       onReconnect: (hostId) => void broker?.refreshHostJobs(hostId),
+      onDisconnect: (hostId) => broker?.hostChanged(hostId),
     });
     const accountChoice = createAccountChoice(path.join(vegaDir, 'accounts.json'));
     const vegaHome = createVegaHome({ hosts, file: path.join(vegaDir, 'homes.json') });

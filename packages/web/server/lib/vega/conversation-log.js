@@ -13,6 +13,7 @@ const PRUNE_EVERY_WRITES = 500;
 const LOG_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const PAGE_FILE = /^[0-9a-f-]{36}\.html$/;
 const HISTORY_LINES = 200;
+const HISTORY_WORK = 40;
 // A day file read for history is cut to its tail: history needs the newest lines, not a 50 MB parse per client.
 const HISTORY_TAIL_BYTES = 2 * 1024 * 1024;
 const SECRET_KEY = new RegExp(`^\\w*${SECRET_NAME}$|^(?:proxy-)?authorization$`, 'i');
@@ -149,22 +150,26 @@ export function createConversationLog({ dir, now = Date.now, logger = console, m
     },
     /**
      * The newest shown lines, oldest first, and the summary of the last finished conversation, both as written:
-     * masked. Lines are `line` events without a later `withdrawn` one, the summary the newest `summary` event.
+     * masked. Lines are `line` events without a later `withdrawn` one, the summary the newest `summary` event, and
+     * `work` the newest state of each work card.
      */
     readHistory({ maxLines = HISTORY_LINES } = {}) {
       const lines = [];
       const withdrawn = new Set();
+      const work = new Map();
       let summary = null;
       for (const file of logFiles().reverse()) {
         const events = readTail(path.join(dir, file.name)).split('\n').map(parseLine).filter(Boolean).reverse();
         for (const event of events) {
           if (event.type === 'summary' && !summary) summary = { text: event.text, at: event.at };
           if (event.type === 'withdrawn') withdrawn.add(event.id);
+          if (event.type === 'work' && !work.has(event.card.id)) work.set(event.card.id, event.card);
           if (event.type === 'line' && !withdrawn.has(event.id) && lines.length < maxLines) lines.push(event);
         }
         if (lines.length >= maxLines && summary) break;
       }
-      return { lines: lines.reverse(), summary };
+      const cards = [...work.values()].filter((card) => card.status !== 'withdrawn').slice(0, HISTORY_WORK).reverse();
+      return { lines: lines.reverse(), summary, work: cards };
     },
     /** Keeps a page Vega drew and returns the id its line names; null when it could not be written. */
     writePage(html) {
