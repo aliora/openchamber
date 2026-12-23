@@ -28,6 +28,7 @@ import {
   OPENCHAMBER_WORKFLOW_ANSWER_ACTIONS,
   WORKFLOW_ANSWER_TOOL,
 } from '../openchamber-control/actions.js';
+import { PHONE_ACTION_DEFINITIONS, PHONE_PARAMETER_PROPERTIES, PHONE_TOOL, PHONE_TOOL_DESCRIPTION } from '../vega/phone-actions.js';
 import { RENDER_GUIDE_MODULES } from '../openchamber-control/render-guide.js';
 import { MAX_AGENTS_PER_RUN, MAX_CONCURRENT_AGENTS } from '../workflows/runtime.js';
 import {
@@ -43,7 +44,7 @@ import { createMcpToolServer, MCP_ENDPOINT_PATH } from './mcp-server.js';
 
 const TOOL_SCHEMA_VERSION = 1;
 const PLUGIN_ID = 'openchamber-agent-tool';
-const TOOL_NAMES = ['openchamber', 'openchamber_schedule', 'openchamber_web', 'openchamber_memory', 'openchamber_knowledge', 'openchamber_notify', 'openchamber_render', 'openchamber_render_guide', 'openchamber_workflow', WORKFLOW_ANSWER_TOOL];
+const TOOL_NAMES = ['openchamber', 'openchamber_schedule', 'openchamber_web', 'openchamber_memory', 'openchamber_knowledge', 'openchamber_notify', 'openchamber_render', 'openchamber_render_guide', 'openchamber_workflow', WORKFLOW_ANSWER_TOOL, PHONE_TOOL];
 // Everything either managed tool may ask for; the agent allowlist stays
 // narrower than the full control surface.
 const ACTIONS = new Set([
@@ -70,6 +71,7 @@ const AGENT_TOOL_ACTION_TITLES = Object.fromEntries(
     ...OPENCHAMBER_RENDER_GUIDE_ACTION_DEFINITIONS,
     ...OPENCHAMBER_WORKFLOW_ACTION_DEFINITIONS,
     ...OPENCHAMBER_WORKFLOW_ANSWER_ACTION_DEFINITIONS,
+    ...PHONE_ACTION_DEFINITIONS,
   ].map(({ action, title }) => [action, title]),
 );
 
@@ -858,6 +860,8 @@ export const createAgentToolRuntime = (dependencies) => {
     readSettings = async () => null,
     isAgentMemoryAvailable = () => false,
     isWorkflowAvailable = () => false,
+    // Vega's way to the owner's phone (`../vega/phone-bridge.js`); only its own session is given the tool.
+    phone = { isAvailable: () => false },
   } = dependencies;
   // The plugin embeds this server's tool declarations, so it lives in this
   // server's own directory (see ../opencode/instance-dir.js).
@@ -1017,12 +1021,31 @@ export const createAgentToolRuntime = (dependencies) => {
     { memoryAvailable: isAgentMemoryAvailable(), workflowAvailable: isWorkflowAvailable() },
   );
 
-  const listEngineTools = async () => {
+  const phoneTool = {
+    name: PHONE_TOOL,
+    description: PHONE_TOOL_DESCRIPTION,
+    inputSchema: toolInputSchema({ definitions: PHONE_ACTION_DEFINITIONS, parameters: PHONE_PARAMETER_PROPERTIES }),
+    deferred: false,
+  };
+
+  const callPhone = async (input, { sessionId, callId, signal }) => {
+    const { action = input.action, error } = resolveAgentToolAction(input.action, PHONE_TOOL);
+    if (error) return createResult({ ok: false, action, error: { message: error, kind: 'usage' } });
+    // The turn this call belongs to may have outlived the talk it came from.
+    if (!phone.isAvailable(sessionId)) return createResult({ ok: false, action, error: { message: 'The conversation with the phone is over', kind: 'runtime' } });
+    try {
+      return createResult({ ok: true, action, data: await phone.execute(action, input, { callId, signal }) });
+    } catch (failure) {
+      return createResult({ ok: false, action, error: { message: failure.message, kind: failure.statusCode === 400 ? 'usage' : 'runtime' } });
+    }
+  };
+
+  const listEngineTools = async (sessionId) => {
     const selection = await readSelection();
     // The workflow answer tool is allowed per session through OpenCode's
     // permission rules, which an engine CLI does not read, so engines never
     // list it.
-    return enabledToolSpecs(selection).filter((spec) => spec.name !== WORKFLOW_ANSWER_TOOL).map((spec) => ({
+    const tools = enabledToolSpecs(selection).filter((spec) => spec.name !== WORKFLOW_ANSWER_TOOL).map((spec) => ({
       name: spec.name,
       description: spec.description,
       inputSchema: toolInputSchema(spec),
@@ -1030,6 +1053,7 @@ export const createAgentToolRuntime = (dependencies) => {
       // behind a search, agents concluded the tool did not exist.
       deferred: spec.codeMode ?? selection.codeMode,
     }));
+    return phone.isAvailable(sessionId) ? [...tools, phoneTool] : tools;
   };
 
   /**
@@ -1041,6 +1065,7 @@ export const createAgentToolRuntime = (dependencies) => {
    */
   const callEngineTool = async ({ tool, args, sessionId, directory, callId }, { signal, userMessage }) => {
     const input = flattenToolArguments(args);
+    if (tool === PHONE_TOOL) return callPhone(input, { sessionId, callId, signal });
     const waitsForAnswer = tool === 'openchamber_render' && input.awaitAnswer === true;
     const actionSignal = waitsForAnswer ? AbortSignal.any([signal, userMessage]) : signal;
     const result = await execute({ input, sessionID: sessionId, callID: callId, tool }, { signal: actionSignal, trustedDirectory: directory });

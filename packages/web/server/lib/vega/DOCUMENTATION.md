@@ -36,6 +36,10 @@ shows the conversation, the jobs and anything waiting for an answer.
   from.
 - `speech-out.js` picks the voice of a line and caches the acknowledgements.
   `gemini-tts.js` makes the speech, whole or as a stream of chunks.
+- `phone-actions.js` lists everything the brain can do on the owner's phone
+  with its approval rule, and is the only place a new ability is declared on the
+  server. `phone-bridge.js` carries the calls of the `phone` tool to the phone:
+  ids, time limits, choice of phone, cards, undo and the queue.
 - `narrator.js` and `narrator-phrases.js` turn agent events into short Turkish
   lines on fixed thresholds. No model is involved.
 - `manager.js`, `manager-prompt.js` and `memory.js` own the manager session,
@@ -89,7 +93,8 @@ Text frames are JSON, binary frames are audio: client to server PCM16 LE
 Client to server: `hello {clientId, platform, capabilities?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
 `text {text, files?: [id]}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
 `approve {jobId, itemId, decision, scope?: 'conversation' | 'today' | 'always', conversationId?, method?}`,
-`answer {jobId, itemId, answer}`, `grant {conversationId, method}`, `revoke`.
+`answer {jobId, itemId, answer}`, `grant {conversationId, method}`, `revoke`,
+`phone.result`, `phone.undo {id}`.
 
 Server to client: `state {state, voiceAvailable, voiceEngine, files, reason?,
 grantAvailable, autoApprove, conversationId?, autoApproveBy?,
@@ -180,6 +185,20 @@ carries only its `id` and is removed. `dropped` counts early steps left out. A
 host is `{id, label, online, sessions}` and a session `{id, title, status,
 parentID?, step?, updatedAt}`; an unreachable host is listed with
 `online: false`. A client without the capability gets none of these messages.
+A client that acts on its phone sends `capabilities: ['phone']` and its name in
+`hello.device`. After `hello` it gets `phone.cards {cards}`, then `phone.card
+{card}` at every change and `phone.call {call: {id, action, parameters,
+issuedAt, describe?, approved?}}` for work. It answers `phone.result {id, ok,
+done?, time?, data?, card?: {title, detail, fields, undo}, error?: {code,
+message}}`. `describe` asks for the words of the approval card and changes
+nothing; when the id already ran, the client answers with that result and
+`done: true`. `phone.cancel {id}` says nobody waits any more. The error codes
+`permission`, `unsupported`, `background`, `unknown`, `invalid` and `ask` have a
+meaning here (`phone-bridge.js`), any other is passed on in its own words;
+`ask` means the phone found a reason to ask the owner first, such as invited
+people. A card is `{id, action, at, title, detail?, state, undo}` with state
+`done`, `undone`, `queued`, `failed` or `permission`. An `undo` call has the
+card's id in `parameters.id`. A client without the capability gets none of these.
 `at` is the server's clock in milliseconds: when a line was first sent, or
 written for a history line. Clients place job cards between lines by it, so
 lines and jobs (`startedAt`) are ordered on one clock.
@@ -298,6 +317,23 @@ lines and jobs (`startedAt`) are ordered on one clock.
   half a day without an answer and a server restart refuse it. A phone that comes back may
   answer it unless another device is talking. Any other permission request of
   the brain is refused, as before.
+- The phone: the engine tool `phone` is listed only for the brain's session
+  (`agent-tool/runtime.js`). A read runs at once. A change runs without a
+  question only when the brain says the owner asked for it and the turn began
+  with the owner's own words; a turn that a sub-session's report started has no
+  such wish. Deletes, links that start work inside an app, records with invited
+  people and everything from the sixth change of a turn on always ask. The card
+  is the one of a guarded call, so a spoken yes needs the owner check.
+- A phone call keeps one id for its whole life, the agent's own call id. The
+  phone keeps the ids it ran and gives the first answer back, so a call sent
+  again after a lost line runs once. A change whose phone left before it answered
+  goes to the queue for that same phone only.
+- A change with no phone connected waits in `$DATA/vega/phone-queue.json` (0600)
+  for a day, at most 50, and is asked about when a phone connects. Timers,
+  contacts and the clipboard do not wait.
+- Contacts, location and places reach the server only as the answer to one
+  call. The log keeps their cards without `detail`, the audit log only the
+  action's name.
 - Do not ask again today: `approve` with `scope: 'today'` answers the card and
   saves its scope in `$DATA/vega/today-approvals.json` (0600) until midnight in
   Turkey. `today-approvals.js` computes the scope from the call, never from the

@@ -56,7 +56,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, todayFile, grantAllowed = true } = {}) => {
+const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, todayFile, grantAllowed = true, device } = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-utterance-'));
   const voice = new Voice();
   const turns = [];
@@ -101,6 +101,7 @@ const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, t
     getApiKey: () => null,
     honestyLogPath: path.join(dir, 'honesty.log'),
     auditLogPath: path.join(dir, 'audit.jsonl'),
+    phoneQueueFile: path.join(dir, 'phone-queue.json'),
     logger: { info() {}, warn() {} },
   });
   cleanups.push(async () => {
@@ -109,7 +110,7 @@ const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, t
   });
   const client = new Client();
   broker.attachClient(client);
-  client.say({ type: 'hello', clientId: 'phone', platform: 'ios', capabilities });
+  client.say({ type: 'hello', clientId: 'phone', platform: 'ios', capabilities, device });
   if (awake) {
     client.say({ type: 'wake' });
     await vi.waitFor(() => expect(client.of('state').at(-1).state).toBe('listening'));
@@ -545,6 +546,60 @@ describe('sentences the client heard itself', () => {
     await askGuarded(env, 'g-2');
     env.client.say({ type: 'approve', jobId: 'vega', itemId: 'g-2', decision: 'reject' });
     await vi.waitFor(() => expect(env.hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_b', 'g-2', 'reject'));
+  });
+
+  describe('the phone of the owner', () => {
+    const PHONE = { capabilities: ['utterance', 'confirm', 'phone'], device: 'iPhone 17' };
+    const REMINDER = { title: 'Süt', requested: true };
+    const callOf = async (env, count = 1) => {
+      await vi.waitFor(() => expect(env.client.of('phone.call')).toHaveLength(count));
+      return env.client.of('phone.call').at(-1).call;
+    };
+    const askBrain = async (env, id, text) => {
+      const turn = await env.hear(id, text);
+      turn.resolve({ status: 'done', text: '', handoff: text });
+      await vi.waitFor(() => expect(env.brain.sent.length).toBeGreaterThan(0));
+      env.emit({ type: 'session.execution.started', data: { sessionID: 'ses_b' } });
+    };
+
+    it('does at once what the owner just asked for, and draws the card', async () => {
+      const env = await setup(PHONE);
+      expect(env.client.of('phone.cards')).toEqual([{ type: 'phone.cards', cards: [] }]);
+      await askBrain(env, 'u1', 'Süt almayı hatırlat');
+      const work = env.broker.phone.execute('reminders.add', REMINDER, { callId: 'c1' });
+      const call = await callOf(env);
+      expect(call).toMatchObject({ id: 'c1', action: 'reminders.add', parameters: { title: 'Süt' } });
+      expect(call.describe).toBeUndefined();
+      env.client.say({ type: 'phone.result', id: 'c1', ok: true, card: { title: 'Anımsatıcı eklendi', detail: 'Süt', undo: true } });
+      expect((await work).status).toBe('done');
+      expect(env.client.of('phone.card').at(-1).card).toMatchObject({ id: 'c1', state: 'done', undo: true });
+
+      env.client.say({ type: 'phone.undo', id: 'c1' });
+      expect(await callOf(env, 2)).toMatchObject({ id: 'undo-c1', action: 'undo' });
+      env.client.say({ type: 'phone.result', id: 'undo-c1', ok: true });
+      await vi.waitFor(() => expect(env.client.of('phone.card').at(-1).card.state).toBe('undone'));
+    });
+
+    it('asks in a turn that something else than the owner started', async () => {
+      const env = await setup(PHONE);
+      await askBrain(env, 'u1', 'Rapora bak');
+      env.emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_b' } });
+      env.emit({ type: 'session.execution.started', data: { sessionID: 'ses_b' } });
+      const work = env.broker.phone.execute('reminders.add', REMINDER, { callId: 'c1' });
+      expect((await callOf(env)).describe).toBe(true);
+      env.client.say({ type: 'phone.result', id: 'c1', ok: true, card: { title: 'Anımsatıcı eklensin mi?', fields: [{ label: 'Ne', value: 'Süt' }] } });
+      await vi.waitFor(() => expect(env.client.of('pending').at(-1).item).toMatchObject({ id: 'phone-c1', jobId: 'vega', title: 'Anımsatıcı eklensin mi?', irreversible: true }));
+      env.client.say({ type: 'approve', jobId: 'vega', itemId: 'phone-c1', decision: 'approve' });
+      expect(await callOf(env, 2)).toMatchObject({ id: 'c1', approved: true });
+      env.client.say({ type: 'phone.result', id: 'c1', ok: true, card: { title: 'Anımsatıcı eklendi' } });
+      expect((await work).status).toBe('done');
+    });
+
+    it('gives a client without the capability none of it', async () => {
+      const env = await setup();
+      await expect(env.broker.phone.execute('reminders.list', {}, { callId: 'c1' })).rejects.toThrow('No phone');
+      expect(env.client.messages.filter(({ type }) => type.startsWith('phone'))).toEqual([]);
+    });
   });
 
   const replied = (env, id, decision) => vi.waitFor(() => expect(env.hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_b', id, decision));

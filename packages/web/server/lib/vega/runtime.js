@@ -241,6 +241,7 @@ export function createVegaRuntime({
       isConversationGrantAllowed: () => Boolean(uiAuthController?.enabled) || !isUnsafeUnauthenticatedLanAllowed(env),
       conversationLog,
       mediaDir,
+      phoneQueueFile: path.join(vegaDir, 'phone-queue.json'),
       platform,
       logger,
     });
@@ -352,6 +353,11 @@ export function createVegaRuntime({
     async media() {
       const running = broker ?? (await starting?.catch(() => null));
       return running?.media ?? null;
+    },
+    /** The brain's way to the owner's phone; only its own session has it, and only while Vega runs. */
+    phone: {
+      isAvailable: (sessionId) => Boolean(broker?.phone.isBrain(sessionId)),
+      execute: (...args) => broker.phone.execute(...args),
     },
     /** Rebuilds the broker so hosts and the memory folder saved in Settings apply; open calls end and reconnect. */
     async restart() {

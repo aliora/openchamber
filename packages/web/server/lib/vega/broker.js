@@ -26,6 +26,7 @@ import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
 import { createSessionList } from './session-list.js';
 import { createSessionWatch } from './session-watch.js';
 import { createOwnerAsks } from './owner-asks.js';
+import { createPhoneBridge } from './phone-bridge.js';
 import { buildSnapshot, namesToKnow } from './snapshot.js';
 import { ACK_LINES, sanitizeSpeech, splitReply } from './spoken-reply.js';
 import { EXPLAIN_SYSTEM, VEGA_TOOLS, buildSystemInstruction, explainPrompt } from './tools.js';
@@ -147,6 +148,7 @@ export function createBroker({
   mediaDir,
   platform = process.platform,
   now = Date.now,
+  phoneQueueFile,
   timers = globalThis,
   logger = console,
 }) {
@@ -332,11 +334,47 @@ export function createBroker({
       return [];
     }
   };
+  const savedPhoneCards = () => {
+    try {
+      return conversationLog.readHistory().phone;
+    } catch (error) {
+      logger.warn('[vega] earlier phone cards were not read:', error.message);
+      return [];
+    }
+  };
   const workCards = createWorkCards({
     now,
     saved: savedWork(),
     publish: (card) => broadcastWork({ type: 'work.card', card }),
     save: (card) => conversationLog.write('work', { card }),
+  });
+  /** Vega's own cards and lines about the phone reach the clients that can draw them. */
+  const broadcastPhone = (message) => {
+    for (const [ws, { phone }] of clients) if (phone) send(ws, message);
+  };
+  // What the brain does is the owner's wish only while it answers the owner's words; a sub-session's report also wakes it.
+  let ownerWords = 0;
+  let wordsAtTurnStart = 0;
+  let ownersTurn = false;
+  const phoneBridge = createPhoneBridge({
+    phones: () => [...clients].filter(([, client]) => client.phone && client.clientId).map(([ws, { clientId, phone, lastSeen }]) => ({ clientId, name: phone, lastSeen, current: ws === owner, send: (message) => send(ws, message) })),
+    openAsk: (card, settle) => {
+      ownerAsks.open(
+        { ...card, jobId: ACTION_CARD_JOB_ID, kind: 'permission', critical: true, irreversible: true },
+        { settle },
+      );
+      sayApproval(`${card.title} Ekrandan onaylaman gerekiyor.`);
+    },
+    forgetAsk: (id) => ownerAsks.forget(id),
+    publish: (card) => broadcastPhone({ type: 'phone.card', card }),
+    save: (card) => conversationLog.write('phone', { card }),
+    saved: savedPhoneCards(),
+    ownerIsAsking: () => ownersTurn,
+    audit,
+    queueFile: phoneQueueFile,
+    now,
+    timers,
+    logger,
   });
   const jobsMessage = () => ({ type: 'jobs', jobs: jobs.list().map((job) => ({ ...job, step: jobSteps.get(job.id) ?? undefined })) });
   const publishJobs = () => {
@@ -1092,12 +1130,14 @@ export function createBroker({
     conversation.splice(0);
     resumeHandle = undefined;
     workCards.clear();
+    phoneBridge.clearCards();
     conversationLog.clear();
     await media?.clear().catch((error) => logger.warn('[vega] shown files were not cleared:', error.message));
     lastBrainResult = '';
     await talker?.forget().catch((error) => logger.warn('[vega] fast model was not reset:', error.message));
     broadcast({ type: 'history', lines: [] });
     broadcastWork({ type: 'work', cards: [] });
+    broadcastPhone({ type: 'phone.cards', cards: [] });
   };
 
   const projectsByHost = async () => {
@@ -1349,6 +1389,8 @@ export function createBroker({
    */
   const forwardUserTurn = (sentence, { acknowledged = false, utterance, task = sentence } = {}) => {
     userTurnEndedAt = now();
+    ownerWords += 1;
+    ownersTurn = true;
     if (!acknowledged && !utterance) injectAck();
     if (brainRequestId) {
       narrator.cancel(brainRequestId);
@@ -1525,7 +1567,12 @@ export function createBroker({
   const onBrainEvent = (hostId, event) => {
     const data = event.data ?? {};
     const toolKey = `${hostId}:${data.sessionID}:${data.id}`;
-    if (event.type === 'session.execution.started') brainTakenBack = false;
+    if (event.type === 'session.execution.started') {
+      brainTakenBack = false;
+      wordsAtTurnStart = ownerWords;
+      phoneBridge.turnStarted();
+    }
+    if (WORK_ENDINGS[event.type]) ownersTurn = ownerWords > wordsAtTurnStart;
     if (brainTakenBack && !event.type.startsWith('permission.')) return;
     switch (event.type) {
       case 'session.execution.started':
@@ -2242,6 +2289,9 @@ export function createBroker({
           media: Array.isArray(message.capabilities) && message.capabilities.includes('media'),
           // Asks for Face ID when a spoken yes needs the owner's face.
           confirms: Array.isArray(message.capabilities) && message.capabilities.includes('confirm'),
+          // The name the brain tells phones apart by; null for a client that cannot act on a phone.
+          phone: Array.isArray(message.capabilities) && message.capabilities.includes('phone') ? String(message.device || 'iPhone').slice(0, 60) : null,
+          lastSeen: now(),
         });
         send(ws, stateFor(ws));
         send(ws, jobsMessage());
@@ -2250,6 +2300,10 @@ export function createBroker({
           send(ws, { type: 'work', cards: workCards.list() });
           if (sessionList.current().length > 0) send(ws, sessionsMessage(sessionList.current()));
           void sessionList.refresh();
+        }
+        if (clients.get(ws).phone) {
+          send(ws, { type: 'phone.cards', cards: phoneBridge.cards() });
+          void phoneBridge.connected(clients.get(ws).clientId);
         }
         if (!clients.get(ws).hears) return;
         send(ws, namesMessage());
@@ -2299,6 +2353,15 @@ export function createBroker({
         dropModelAudio = true;
         modelSpeaking = false;
         send(ws, { type: 'audio.flush' });
+        return;
+      case 'phone.result':
+        phoneBridge.result(clients.get(ws).clientId, message);
+        return;
+      case 'phone.undo':
+        void phoneBridge.undo(String(message.id ?? '')).catch((error) => {
+          logger.warn('[vega] phone undo failed:', error.message);
+          send(ws, { type: 'error', message: 'Geri alınamadı.' });
+        });
         return;
       case 'approve':
       case 'answer':
@@ -2636,6 +2699,10 @@ export function createBroker({
     },
     clearHistory,
     media,
+    phone: {
+      isBrain: (sessionId) => Boolean(brain?.isBrain(LOCAL_HOST_ID, sessionId)),
+      execute: phoneBridge.execute,
+    },
     handleToolCall,
     onHubEvent,
     refreshHostJobs,
@@ -2650,6 +2717,7 @@ export function createBroker({
       jobSteps.dispose();
       sessionList.dispose();
       sessionWatch.sleep();
+      phoneBridge.dispose();
       ownerAsks.dispose();
       timers.clearTimeout(sleepTimer);
       letGoOfTurn();

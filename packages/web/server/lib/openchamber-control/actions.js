@@ -1,3 +1,5 @@
+import { PHONE_ACTIONS, PHONE_TOOL } from '../vega/phone-actions.js';
+
 /**
  * Two capabilities, two tools.
  *
@@ -213,6 +215,7 @@ const ACTIONS_BY_TOOL = Object.freeze({
   openchamber_render_guide: OPENCHAMBER_RENDER_GUIDE_ACTIONS,
   openchamber_workflow: OPENCHAMBER_WORKFLOW_ACTIONS,
   [WORKFLOW_ANSWER_TOOL]: OPENCHAMBER_WORKFLOW_ANSWER_ACTIONS,
+  [PHONE_TOOL]: PHONE_ACTIONS,
 });
 
 const bareName = (action) => {
