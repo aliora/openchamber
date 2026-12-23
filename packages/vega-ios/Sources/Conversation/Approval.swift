@@ -50,9 +50,12 @@ final class Approval {
         case .unprotected where item.isIrreversible:
             phase = .passcodeRequired
         case .confirmed, .unprotected:
-            answer(always ? .approveAlways(item, faceID: identity == .confirmed) : .approve(item, approved: true))
+            answer(always && !item.isIrreversible ? .approveAlways(item, faceID: identity == .confirmed) : .approve(item, approved: true))
         }
     }
+
+    /// A standing approval would let the next one through without Face ID.
+    var offersAlways: Bool { item?.approvalType != nil && item?.isIrreversible == false }
 
     func deny() {
         guard let item, phase != .authenticating else { return }

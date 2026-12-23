@@ -72,7 +72,7 @@ struct PermissionCard: View {
                 .tint(tint)
                 .disabled(approval.phase == .passcodeRequired)
             }
-            if item.approvalType != nil {
+            if approval.offersAlways {
                 Button("Bu tür işleri hep onayla") { approve(always: true) }.font(.subheadline).padding(.vertical, 6)
             }
         }
@@ -84,7 +84,7 @@ struct PermissionCard: View {
         switch approval.phase {
         case .passcodeRequired: "Bu iş Face ID ya da parola ister. Telefonda ikisi de kapalı olduğu için yalnız reddedebilirsin."
         case .refused: "Onaylanmadı. Tekrar deneyebilirsin."
-        case .idle, .authenticating: item.approvalType.map { "Hep onayla şunu kapsar: \($0.label)." }
+        case .idle, .authenticating: approval.offersAlways ? item.approvalType.map { "Hep onayla şunu kapsar: \($0.label)." } : nil
         }
     }
 

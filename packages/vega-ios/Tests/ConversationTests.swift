@@ -136,6 +136,15 @@ struct ApprovalTests {
         #expect(sent == 0 && approval.item?.id == "i2" && approval.phase == .idle)
     }
 
+    @Test func anIrreversibleRequestIsNeverApprovedForGood() async {
+        var sent: [ClientMessage] = []
+        let approval = approval(.confirmed) { sent.append($0) }
+        approval.pendingChanged(permission(irreversible: true))
+        #expect(!approval.offersAlways)
+        await approval.approve(always: true)
+        guard case .approve(_, approved: true)? = sent.first else { Issue.record("sent \(sent)"); return }
+    }
+
     @Test func aFailedAnswerBringsTheCardBack() async {
         let approval = approval(.confirmed) { _ in }
         approval.pendingChanged(permission(irreversible: false))
