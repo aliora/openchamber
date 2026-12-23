@@ -20,10 +20,12 @@ const vegaSettingsSchema = z.object({
   vegaSilenceTimeoutSec: z.number().min(15).max(600).catch(60).default(60),
   vegaCriticalPatterns: stringList.default([]),
   vegaVoiceApprovable: stringList.default([]),
+  vegaKnownNames: z.array(z.string().max(60)).max(40).catch([]).default([]),
   vegaVaultDir: z.string().min(1).optional().catch(undefined),
   vegaVoiceEngine: z.enum(['auto', 'gemini', 'fallback']).catch('auto').default('auto'),
   vegaFallbackVoice: z.string().min(1).max(80).catch('Yelda').default('Yelda'),
   vegaBrainModel: z.enum(['opus', 'sonnet']).catch('opus').default('opus'),
+  vegaTalkerModel: z.enum(['sonnet', 'haiku']).catch('sonnet').default('sonnet'),
   vegaSttPrimary: z.enum(STT_PRIMARY_ENGINES).catch('gemini-3.5-flash').default('gemini-3.5-flash'),
   vegaSttFallback: z.enum(STT_FALLBACK_ENGINES).catch('whisper-base').default('whisper-base'),
   vegaSttHints: z.array(z.string().max(80)).max(20).catch(DEFAULT_STT_HINTS).default(DEFAULT_STT_HINTS),
@@ -47,8 +49,10 @@ export function readVegaSettings(settings) {
     voiceEngine: parsed.vegaVoiceEngine,
     fallbackVoice: parsed.vegaFallbackVoice,
     brainModel: parsed.vegaBrainModel,
+    talkerModel: parsed.vegaTalkerModel,
     sttPrimary: parsed.vegaSttPrimary,
     sttFallback: parsed.vegaSttFallback,
     sttHints: parsed.vegaSttHints,
+    knownNames: parsed.vegaKnownNames,
   };
 }

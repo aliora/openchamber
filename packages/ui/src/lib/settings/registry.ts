@@ -36,7 +36,7 @@ import { useMessageQueueStore } from '@/stores/messageQueueStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useUIStore, type FileEditorKeymap, type LargeTextPasteBehavior } from '@/stores/useUIStore';
 import { isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
-import { VEGA_BRAIN_MODELS, VEGA_STT_FALLBACK_ENGINES, VEGA_STT_PRIMARY_ENGINES, VEGA_GEMINI_ENDPOINTS, VEGA_SILENCE_TIMEOUT_MAX_SEC, VEGA_SILENCE_TIMEOUT_MIN_SEC, VEGA_VOICE_ENGINES, sanitizeVegaPatterns } from '@/lib/vega/vega-settings';
+import { VEGA_BRAIN_MODELS, VEGA_TALKER_MODELS, VEGA_STT_FALLBACK_ENGINES, VEGA_STT_PRIMARY_ENGINES, VEGA_GEMINI_ENDPOINTS, VEGA_SILENCE_TIMEOUT_MAX_SEC, VEGA_SILENCE_TIMEOUT_MIN_SEC, VEGA_VOICE_ENGINES, sanitizeVegaKnownNames, sanitizeVegaPatterns } from '@/lib/vega/vega-settings';
 import { z } from 'zod';
 import { limitFallbackSettingsSchema } from '@/lib/limitFallback';
 import { hostLabelsSchema, parseEngineAppearance, parseHostLogos } from '@/lib/engineAppearance';
@@ -198,6 +198,7 @@ const parseWorkStatusHiddenSections: SettingsParser<string[]> = mapParser(fromSc
 const parseLargeTextPasteBehavior: SettingsParser<LargeTextPasteBehavior> = parseOneOf(['ask', 'attach', 'inline', 'inline-double-paste']);
 const parseFileEditorKeymap: SettingsParser<FileEditorKeymap> = parseOneOf(['default', 'vim']);
 const parseVegaPatterns: SettingsParser<string[]> = mapParser(parseStringList, sanitizeVegaPatterns);
+const parseVegaKnownNames: SettingsParser<string[]> = mapParser(parseStringList, sanitizeVegaKnownNames);
 // The Vertex project and region become part of a hostname; empty means the server default.
 const parseVegaCloudId: SettingsParser<string> = fromSchema(z.string().trim().regex(/^[a-z0-9-]{0,63}$/));
 
@@ -381,9 +382,11 @@ export const SETTINGS_REGISTRY = {
   vegaVaultDir: field({ scope: 'instance', parse: parseTrimmedStringUpTo(1024) }),
   vegaVoiceEngine: field({ scope: 'instance', parse: fromSchema(z.enum(VEGA_VOICE_ENGINES)) }),
   vegaBrainModel: field({ scope: 'instance', parse: fromSchema(z.enum(VEGA_BRAIN_MODELS)) }),
+  vegaTalkerModel: field({ scope: 'instance', parse: fromSchema(z.enum(VEGA_TALKER_MODELS)) }),
   vegaSttPrimary: field({ scope: 'instance', parse: fromSchema(z.enum(VEGA_STT_PRIMARY_ENGINES)) }),
   vegaSttFallback: field({ scope: 'instance', parse: fromSchema(z.enum(VEGA_STT_FALLBACK_ENGINES)) }),
   vegaSttHints: field({ scope: 'instance', parse: parseVegaPatterns }),
+  vegaKnownNames: field({ scope: 'instance', parse: parseVegaKnownNames }),
   vegaFallbackVoice: field({ scope: 'instance', parse: parseTrimmedStringUpTo(128) }),
   vegaGeminiEndpoint: field({ scope: 'instance', parse: parseOneOf(VEGA_GEMINI_ENDPOINTS) }),
   vegaVertexProject: field({ scope: 'instance', parse: parseVegaCloudId }),

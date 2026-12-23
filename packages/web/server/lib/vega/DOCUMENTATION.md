@@ -29,6 +29,13 @@ shows the conversation, the jobs and anything waiting for an answer.
   synthesis to 24 kHz in the voice of the line's language. `runtime.js` wires
   them to the dictation service the server already runs
   (`dictationRuntime.service`).
+- `fast-talker.js` owns the "Vega Sohbet" session, a warm session without
+  tools that answers a sentence at once or hands it to the brain.
+  `reply-stream.js` cuts its text into sentences while it is written and takes
+  the `<devret>` block out. `snapshot.js` builds the `DURUM` block it answers
+  from.
+- `speech-out.js` picks the voice of a line and caches the acknowledgements.
+  `gemini-tts.js` makes the speech, whole or as a stream of chunks.
 - `narrator.js` and `narrator-phrases.js` turn agent events into short Turkish
   lines on fixed thresholds. No model is involved.
 - `manager.js`, `manager-prompt.js` and `memory.js` own the manager session,
@@ -74,8 +81,8 @@ shows the conversation, the jobs and anything waiting for an answer.
 Text frames are JSON, binary frames are audio: client to server PCM16 LE
 16 kHz mono, server to client PCM16 LE 24 kHz.
 
-Client to server: `hello {clientId, platform}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
-`text {text}`, `interrupt`,
+Client to server: `hello {clientId, platform, capabilities?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
+`text {text}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
 `approve {jobId, itemId, decision, scope?: 'conversation' | 'always', conversationId?, method?}`,
 `answer {jobId, itemId, answer}`, `grant {conversationId, method}`, `revoke`.
 
@@ -83,7 +90,7 @@ Server to client: `state {state, voiceAvailable, voiceEngine, reason?,
 grantAvailable, autoApprove, conversationId?, autoApproveBy?,
 autoApproveExpiresInMs?}`, `transcript {role, text, final, id, at, source?, flags?, page?: {html}}`,
 `history {lines}` (each line `{id, role, text, final, source?, flags, spoken, at?, page?}`),
-`jobs {jobs}`, `pending {item}`, `show {jobId, sessionId, hostId}`,
+`jobs {jobs}`, `names {names}`, `pending {item}`, `show {jobId, sessionId, hostId}`,
 `error {message}`, `audio.flush`,
 `activity {id, jobId, hostLabel, kind, label, at}` (kind: read, write,
 command, search, web, agent, other, approval; label at most 80 characters),
@@ -119,6 +126,15 @@ sentence again every 400 ms of speech, up to three requests at a time, and shows
 only the words two successive transcripts agree on, so the text grows without
 jumping back. Gemini Live sends its input transcription after the speech ends, so
 with that engine the user's line appears in one piece.
+A client that recognises speech itself sends `capabilities: ['utterance']` and
+`utterance` messages in place of audio. `final: false` carries the live words,
+and `startedAgoMs` how long ago the user began to speak. The server alone
+decides which earlier sentence it goes on with. A final utterance with an empty
+text was noise. Vega's lines then also carry
+`turn`, the id of the utterance they answer, and the sources `talker` for the
+fast answer and `ack` for the short line that covers a wait. A `vega` line can
+be withdrawn as a `user` line can, when the sentence it answers went on before
+the line was heard. Without the capability nothing in the protocol changes.
 `at` is the server's clock in milliseconds: when a line was first sent, or
 written for a history line. Clients place job cards between lines by it, so
 lines and jobs (`startedAt`) are ordered on one clock.
@@ -380,6 +396,39 @@ lines and jobs (`startedAt`) are ordered on one clock.
   page becomes one short line. The pages of one `history` message stay under
   600 KB, newest first; an older one keeps its title. Sleep closes the brain; a reply read after it is
   dropped. The older fallback brain below is removed in G23c.
+- The fast session answers only clients with the `utterance` capability while a
+  brain is set. It has no tools and answers from the `DURUM` block sent with
+  every sentence: machines, Vega's jobs, open sessions, what waits on the
+  screen, what the brain is working on and its last result. Everything else it
+  hands over in `<devret>`, which goes to the brain and is never shown or
+  spoken. A turn that fails or writes nothing for 5 s goes to the brain too; on
+  a cold process it may take 20 s. The process is started as soon as such a client
+  connects, and a sentence waits for that start.
+- For these clients a wait is silent and shown by the state `thinking`, which also
+  lasts while the brain works. If nothing at all was heard 4 s after the sentence
+  ended, one `ack` line is said, never a second one in the turn. The narrator's
+  progress lines are not said for work the fast session handed over.
+- Handed-over work starts once the answer is heard, or at once when nothing
+  announced it. Every sentence from the same client before that joins the one
+  before it: the old answer is dropped and all parts are answered as one, on
+  screen and in the history. Work that started unannounced is stopped, unless the brain has
+  already used a tool; from then on a sentence is a new turn. A yes or no begun after a
+  request was read answers that request and does not join.
+  A line counts as heard when its audio starts; an `ack` is not an
+  answer, so a sentence can still go on after it. A joined sentence keeps the
+  start time of its first part, so it can approve only a request that was read
+  before the user began to speak.
+- A live `utterance` keeps an unanswered turn open: the answer
+  is worked out, stays unsaid and its work waits. Clients send it as soon as the
+  user speaks again, with an empty text until there are words. A final sentence
+  joins the turn, an empty one says the answer that was kept back, and so do
+  8 s without a further live message.
+- The `Adlar` line of `DURUM` names the models, the names the user listed in
+  `vegaKnownNames`, the machines and the projects. Clients with the `utterance`
+  capability get the same list as `names` after `hello` and whenever the
+  projects are read, for their own recogniser. The
+  fast session matches misheard words to it. Only its own answer and the text
+  it hands over are corrected. Spoken approvals read the words as recognised.
 - A new brain session gets the earlier conversation (`history-context.js`:
   the last summary and the newest lines, masked) once, with the voice brief
   before its first sentence. It is read when the conversation starts, and
@@ -550,6 +599,48 @@ history would fill with small talk. `delegate` still goes to the manager.
 isolated server, a one-shot turn took a median of 2633 ms and a warm session
 turn 1088 ms. A warm session still spikes to 6 to 9 seconds about once in
 seven turns, which the 15 second timeout covers.
+
+### Why a separate warm session answers first
+
+The brain takes several seconds, because it reads files and runs tools before
+it speaks. Most sentences need only the state the broker already holds. A
+session without tools answers those while the brain keeps its long context, and
+the brain can go on working while the user talks. The answer is spoken sentence
+by sentence from the first one written, so the wait is the first sentence and
+the first chunk of its speech.
+
+### Why the fast session runs Sonnet by default
+
+It has to understand words the speech recogniser got wrong. Measured on
+2026-12-22 with 20 sentences a phone had recognised: given a list with all
+names in it, Sonnet recovered 14 of 15 names and Haiku 10. With the list a
+server really had, which missed some of the names, Sonnet recovered 12.
+`vegaTalkerModel` can select `haiku`. `vegaKnownNames` holds the missing names, up
+to 40 of at most 60 characters. It is empty by default and has no settings page.
+
+### Why an unheard answer finishes instead of being stopped
+
+Interrupting a session ends the process behind it, so the next turn starts
+cold. Measured on 2026-12-22 with sentences that went on after 300 to 1200 ms:
+the median from the second part to the first sound was 3.3 s when the running
+answer was interrupted and 1.8 s when it was left to finish unheard. A sentence
+without a break took 1.5 s. An answer still running after 3 s is
+interrupted. The next prompt says that the earlier answer was not heard and
+its work did not start, because the session remembers it.
+
+### Why the fast session has low effort and is told not to think
+
+A thinking block delays the first word by one to two seconds and cannot be
+switched off. Measured on 2026-12-23 with 36 questions a setting on Sonnet: at
+medium effort 13 turns thought first, at low effort 9, and with a rule
+and a note in every prompt 3. The 90th percentile of the first sentence fell from
+1.22 s to 1.03 s, and no setting handed over a question it should have answered.
+
+### Why handed-over work waits until something is heard
+
+A pause inside a sentence can end it for the recogniser. Work started at
+once would act on half a sentence, and stopping an agent does not undo what it
+did. The wait costs the time to the first sound of the answer.
 
 ### Why Whisper keeps its default tail padding
 

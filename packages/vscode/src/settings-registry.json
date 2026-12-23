@@ -295,6 +295,9 @@
     "vegaBrainModel": {
       "scope": "instance"
     },
+    "vegaTalkerModel": {
+      "scope": "instance"
+    },
     "vegaSttPrimary": {
       "scope": "instance"
     },
@@ -302,6 +305,9 @@
       "scope": "instance"
     },
     "vegaSttHints": {
+      "scope": "instance"
+    },
+    "vegaKnownNames": {
       "scope": "instance"
     },
     "vegaFallbackVoice": {

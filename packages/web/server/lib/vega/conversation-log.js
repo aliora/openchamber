@@ -149,16 +149,18 @@ export function createConversationLog({ dir, now = Date.now, logger = console, m
     },
     /**
      * The newest shown lines, oldest first, and the summary of the last finished conversation, both as written:
-     * masked. Lines are `line` events, the summary the newest `summary` event.
+     * masked. Lines are `line` events without a later `withdrawn` one, the summary the newest `summary` event.
      */
     readHistory({ maxLines = HISTORY_LINES } = {}) {
       const lines = [];
+      const withdrawn = new Set();
       let summary = null;
       for (const file of logFiles().reverse()) {
         const events = readTail(path.join(dir, file.name)).split('\n').map(parseLine).filter(Boolean).reverse();
         for (const event of events) {
           if (event.type === 'summary' && !summary) summary = { text: event.text, at: event.at };
-          if (event.type === 'line' && lines.length < maxLines) lines.push(event);
+          if (event.type === 'withdrawn') withdrawn.add(event.id);
+          if (event.type === 'line' && !withdrawn.has(event.id) && lines.length < maxLines) lines.push(event);
         }
         if (lines.length >= maxLines && summary) break;
       }

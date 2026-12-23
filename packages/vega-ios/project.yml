@@ -1,0 +1,77 @@
+name: Vega
+options:
+  bundleIdPrefix: com.agft
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "2"
+    DEVELOPMENT_LANGUAGE: tr
+targets:
+  Vega:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - Resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.agft.vega
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Vega
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [tr]
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [audio]
+        LSApplicationQueriesSchemes: [openchamber]
+        NSMicrophoneUsageDescription: "Vega ile konuşmak için mikrofon gerekir."
+        NSSpeechRecognitionUsageDescription: "Söylediklerin telefonda yazıya çevrilir."
+        NSCameraUsageDescription: "Bilgisayarındaki eşleştirme kodunu okumak için kamera gerekir."
+        NSFaceIDUsageDescription: "Geri alınamaz işleri onaylamak için Face ID gerekir."
+        NSLocalNetworkUsageDescription: "Vega aynı ağdaki bilgisayarına doğrudan bağlanır."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+  VegaTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: Tests
+    dependencies:
+      - target: Vega
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+  VegaUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: UITests
+    dependencies:
+      - target: Vega
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Vega:
+    build:
+      targets:
+        Vega: all
+    run:
+      config: Debug
+    test:
+      targets: [VegaTests]
+  VegaUITests:
+    build:
+      targets:
+        Vega: all
+    test:
+      targets: [VegaUITests]

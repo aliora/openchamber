@@ -163,6 +163,14 @@ describe('createConversationLog masking', () => {
     expect(log.readHistory().lines.map((line) => line.id)).toEqual(['last']);
   });
 
+  it('leaves out a line that was withdrawn later', () => {
+    const log = createConversationLog({ dir: tempDir(), now: () => NOON });
+    log.write('line', { id: 'a', role: 'user', text: 'Bana bir' });
+    log.write('withdrawn', { id: 'a' });
+    log.write('line', { id: 'b', role: 'user', text: 'Bana bir masal anlat' });
+    expect(log.readHistory().lines.map((line) => line.id)).toEqual(['b']);
+  });
+
   it('clears every day file and keeps logging afterwards', () => {
     const dir = tempDir();
     const log = createConversationLog({ dir, now: () => NOON });

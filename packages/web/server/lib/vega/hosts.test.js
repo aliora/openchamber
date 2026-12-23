@@ -162,9 +162,9 @@ describe('createHostRegistry', () => {
     const host = await startHost();
     const registry = makeRegistry({ hosts: [{ id: 'pi5', label: 'Pi5', url: host.url }] });
 
-    await registry.createRestrictedSession('pi5', { directory: '/srv/vega', title: 'Vega Yönetici', noTools: true });
+    await registry.createRestrictedSession('pi5', { directory: '/srv/vega', title: 'Vega Yönetici', noTools: true, effort: 'low' });
 
-    expect(host.calls.find((call) => call.method === 'PATCH').body).toEqual({ permissionMode: 'manual', lean: true, noTools: true });
+    expect(host.calls.find((call) => call.method === 'PATCH').body).toEqual({ permissionMode: 'manual', lean: true, noTools: true, effort: 'low' });
   });
 
   it('fails without sending anything else when the mode switch is refused or does not stick', async () => {

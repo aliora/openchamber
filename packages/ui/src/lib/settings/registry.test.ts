@@ -193,6 +193,7 @@ describe('settings registry', () => {
     expect(parseSettingsDocument({ vegaGeminiEndpoint: 'openai', vegaVertexRegion: 'evil.com/x' })).toEqual({});
     expect(parseSettingsDocument({ vegaEndOfSpeechMs: 300 })).toEqual({ vegaEndOfSpeechMs: 300 });
     expect(parseSettingsDocument({ vegaEndOfSpeechMs: 450 })).toEqual({});
+    expect(parseSettingsDocument({ vegaKnownNames: [' Mavi Fener ', 'Mavi Fener', ''] })).toEqual({ vegaKnownNames: ['Mavi Fener'] });
   });
 
   test('reads the removed Sorted chat mode as collapsed activity until the user picks a mode', () => {

@@ -26,22 +26,49 @@ const pcmOf = (bytes, mimeType) => {
   throw new Error('Gemini TTS returned a WAV without audio');
 };
 
+const speechRequest = (text, voiceName) => ({
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({
+    contents: [{ role: 'user', parts: [{ text }] }],
+    generationConfig: {
+      responseModalities: ['AUDIO'],
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } },
+    },
+  }),
+});
+
+/** The same voice as it is made: 24 kHz PCM16 pieces, the first after about 0.6 s where the whole line takes 1.8 s (measured 2026-12-22). */
+export function createGeminiTtsStream({ apiKey, model = DEFAULT_TTS_MODEL, voiceName = DEFAULT_TTS_VOICE, endpoint = 'vertex', fetchImpl = fetch, timeoutMs = TIMEOUT_MS }) {
+  const url = `${generateContentUrl(endpoint, model).replace(/:generateContent$/, ':streamGenerateContent')}?alt=sse&key=${encodeURIComponent(apiKey)}`;
+  return async function* speak(text) {
+    const response = await fetchImpl(url, { ...speechRequest(text, voiceName), signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok || !response.body) throw new Error(`Gemini TTS HTTP ${response.status}`);
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let heard = false;
+    for await (const bytes of response.body) {
+      buffer += decoder.decode(bytes, { stream: true }).replaceAll('\r\n', '\n');
+      for (let end = buffer.indexOf('\n\n'); end !== -1; end = buffer.indexOf('\n\n')) {
+        const event = JSON.parse(buffer.slice(0, end).replace(/^data: ?/, ''));
+        buffer = buffer.slice(end + 2);
+        for (const { inlineData } of event.candidates?.[0]?.content?.parts ?? []) {
+          if (!inlineData?.data) continue;
+          if (sampleRateOf(inlineData.mimeType) !== OUTPUT_RATE) throw new Error(`Gemini TTS streamed ${inlineData.mimeType}`);
+          heard = true;
+          yield Buffer.from(inlineData.data, 'base64');
+        }
+      }
+    }
+    if (!heard) throw new Error('Gemini TTS returned no audio');
+  };
+}
+
 /** Gemini text-to-speech as 24 kHz PCM16; the key goes in the URL and never into an error message. */
 export function createGeminiTts({ apiKey, model = DEFAULT_TTS_MODEL, voiceName = DEFAULT_TTS_VOICE, endpoint = 'vertex', fetchImpl = fetch, timeoutMs = TIMEOUT_MS }) {
   const url = `${generateContentUrl(endpoint, model)}?key=${encodeURIComponent(apiKey)}`;
   return async (text) => {
-    const response = await fetchImpl(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text }] }],
-        generationConfig: {
-          responseModalities: ['AUDIO'],
-          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } },
-        },
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const response = await fetchImpl(url, { ...speechRequest(text, voiceName), signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) throw new Error(`Gemini TTS HTTP ${response.status}`);
     const json = await response.json();
     const audio = (json.candidates?.[0]?.content?.parts ?? []).find((part) => part.inlineData?.data)?.inlineData;

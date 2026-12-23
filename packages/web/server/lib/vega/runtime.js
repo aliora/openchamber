@@ -18,11 +18,12 @@ import { createBroker } from './broker.js';
 import { resolveGeminiKey } from './config.js';
 import { createConversationLog } from './conversation-log.js';
 import { createFallbackBrain } from './fallback-brain.js';
+import { createFastTalker } from './fast-talker.js';
 import { openVegaTranscriber } from './stt.js';
 import { speakWithSay, synthesizeWithPiper } from './fallback-speech.js';
 import { createFallbackVoiceSession } from './fallback-voice.js';
 import { createGeminiLiveSession } from './gemini-live.js';
-import { createGeminiTts } from './gemini-tts.js';
+import { createGeminiTts, createGeminiTtsStream } from './gemini-tts.js';
 import { LOCAL_HOST_ID, createHostRegistry, readVegaHosts } from './hosts.js';
 import { createJobStore } from './jobs.js';
 import { createManager } from './manager.js';
@@ -159,6 +160,12 @@ export function createVegaRuntime({
       permissionModeFor: () => ({ permissionMode: 'auto' }),
       brainModel: () => settings.brainModel,
     });
+    const talker = createFastTalker({
+      hosts: vegaHosts,
+      directory: vegaDir,
+      stateFile: path.join(vegaDir, 'talker.json'),
+      model: () => settings.talkerModel,
+    });
     routeBrainSend = ({ callerSessionId, sessionId }) =>
       brain.isBrain(LOCAL_HOST_ID, callerSessionId)
         ? mainSessionFor({
@@ -171,13 +178,14 @@ export function createVegaRuntime({
     const speakLocally =
       platform === 'darwin' ? (text) => speakWithSay(text, { turkishVoice: settings.fallbackVoice }) : (text) => synthesizeWithPiper(text, dictationService);
     // The key is read for every line, so one saved while the server runs is used from the next line on.
-    const speakWithGemini = (text) => {
+    const geminiSpeech = (create) => (text) => {
       const apiKey = geminiKey();
       if (!apiKey) throw new Error('no Gemini key');
-      return createGeminiTts({ apiKey, endpoint: settings.geminiEndpoint, fetchImpl })(text);
+      return create({ apiKey, endpoint: settings.geminiEndpoint, fetchImpl })(text);
     };
     const speechOut = createSpeechOut({
-      primary: speakWithGemini,
+      primary: geminiSpeech(createGeminiTts),
+      primaryStream: geminiSpeech(createGeminiTtsStream),
       fallback: speakLocally,
       onFallback: (reason) => {
         logger.warn('[vega] Gemini text-to-speech unavailable, the local voice speaks:', reason);
@@ -190,7 +198,7 @@ export function createVegaRuntime({
           createFallbackVoiceSession({
             openTranscriber: async () =>
               openVegaTranscriber({ settings, apiKey: geminiKey(), endpoint: settings.geminiEndpoint, dictationService, fetchImpl, logger }),
-            synthesize: speechOut.synthesize,
+            synthesize: speechOut.speak,
             logger,
           })
       : undefined;
@@ -199,6 +207,7 @@ export function createVegaRuntime({
       createFallback,
       fallbackBrain,
       brain,
+      talker,
       speechOut,
       reader,
       jobs: createJobStore({ persistPath: path.join(vegaDir, 'jobs.json') }),
