@@ -28,6 +28,9 @@ TEST_RUNNER_VEGA_PAIRING_LINK="$(cat /tmp/vega-link)" xcodebuild -project Vega.x
 
 Without the link the test is skipped. Its screenshots are attachments in the result bundle.
 
+The scripted computer also shows one state at a time on a connected phone: `curl localhost:3104/scene/work`. The scenes
+are listed in the script; `story` plays a whole piece of work from the question to the spoken result.
+
 `scripts/build-page-templates.ts` rebuilds the light and dark documents that hold a page Vega draws.
 
 ## Source folders
@@ -41,6 +44,8 @@ Without the link the test is skipped. Its screenshots are attachments in the res
 | `Sources/Speaking` | Audio session, echo cancellation, and playback |
 | `Sources/Conversation` | Protocol messages, the transcript, approvals, and the conversation state |
 | `Sources/Screens` | SwiftUI views |
+| `Sources/Shared` | The live notification's data and buttons, compiled into the app and the extension |
+| `Live` | The widget extension (`com.agft.vega.live`) that draws the live notification |
 
 ## Behaviour
 
@@ -54,3 +59,10 @@ Without the link the test is skipped. Its screenshots are attachments in the res
 - Every irreversible request asks for Face ID or the passcode. It cannot be approved by voice or approved for good.
 - A drawn page runs in a sandboxed frame inside a web view with no stored data. It can report its height and open a
   tapped link.
+- The app sends the `work` capability. Cards then replace the job rows; with an older server it keeps the rows.
+- A card is open while its work goes on or after it failed, and closes to one line when the work is done.
+- Vega's new lines appear word by word, at the pace of the voice in a call. Lines from the history appear at once.
+- The live notification starts and ends with a call. The app updates it locally, without push. It turns stale 90 seconds
+  after the last update, so a killed app does not leave a call on the lock screen.
+- A step that names a file, a site or a command is not shown on the lock screen (`CallActivity.publicStep`), and
+  nothing can be approved there.

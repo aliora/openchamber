@@ -56,6 +56,86 @@ final class VegaUITests: XCTestCase {
         shoot("yeniden-baglandi")
     }
 
+    /// One screenshot of every state the live screen has, outside a call and in one.
+    func testLiveScreen() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        continueAfterFailure = false
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+
+        try show("empty")
+        XCTAssert(app.staticTexts["Ne yapalım?"].waitForExistence(timeout: 15))
+        shoot("bos")
+        try show("work")
+        XCTAssert(app.staticTexts["Boş alanı ölçüyor"].firstMatch.waitForExistence(timeout: 15))
+        shoot("tek-is")
+        try show("sub")
+        shoot("alt-oturum")
+        app.buttons["1 iş seni bekliyor"].tap()
+        XCTAssert(app.navigationBars["Oturumlar"].waitForExistence(timeout: 15))
+        app.navigationBars["Oturumlar"].swipeUp()
+        sleep(1)
+        shoot("oturumlar")
+        app.buttons["Kapat"].tap()
+        for (scene, name) in [("long", "uzun-baslik"), ("error", "hata"), ("waiting", "seni-bekliyor"), ("done", "bitti-kapali")] {
+            try show(scene)
+            shoot(name)
+        }
+        app.buttons.containing(NSPredicate(format: "label CONTAINS 'Pi5 yedeğini'")).firstMatch.tap()
+        XCTAssert(app.staticTexts["Pi5'e bağlanıyor"].waitForExistence(timeout: 15))
+        shoot("bitti-acik")
+
+        try show("talk")
+        app.buttons["Vega ile konuş"].tap()
+        allow()
+        XCTAssert(app.buttons["Görüşmeyi bitir"].waitForExistence(timeout: 20))
+        shoot("dinliyor")
+        app.buttons["Mikrofonu kapat"].tap()
+        shoot("mikrofon-kapali")
+        try show("work")
+        try show("thinking")
+        shoot("gorusme-calisiyor")
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        shoot("ada-kompakt")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.2)
+        sleep(1)
+        shoot("ada-genis")
+        XCUIDevice.shared.press(.home)
+        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.005))
+        top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.9)))
+        sleep(2)
+        shoot("kilit-ekrani")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssert(app.buttons["Görüşmeyi bitir"].waitForExistence(timeout: 10))
+        try show("speaking")
+        shoot("konusuyor")
+        app.buttons["Görüşmeyi bitir"].tap()
+        XCTAssert(app.textFields["composer"].waitForExistence(timeout: 15))
+    }
+
+    private func show(_ scene: String) throws {
+        let done = expectation(description: scene)
+        let port = ProcessInfo.processInfo.environment["VEGA_HOST_PORT"] ?? "3104"
+        URLSession.shared.dataTask(with: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/scene/\(scene)"))) { _, _, error in
+            XCTAssertNil(error)
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 15)
+        usleep(1_200_000)
+    }
+
+    private func allow() {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for _ in 0..<2 {
+            let button = springboard.alerts.buttons.matching(NSPredicate(format: "label IN {'İzin Ver', 'Allow', 'Tamam', 'OK'}")).firstMatch
+            if button.waitForExistence(timeout: 3) { button.tap() }
+        }
+    }
+
     private func pair(_ link: String) {
         let field = app.textFields["pairing-link"]
         if !field.waitForExistence(timeout: 5) { unpair() }
