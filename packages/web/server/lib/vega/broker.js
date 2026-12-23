@@ -364,7 +364,7 @@ export function createBroker({
         { ...card, jobId: ACTION_CARD_JOB_ID, kind: 'permission', critical: true, irreversible: true },
         { settle },
       );
-      sayApproval(`${card.title} Ekrandan onaylaman gerekiyor.`);
+      sayOnScreen(card.title);
     },
     forgetAsk: (id) => ownerAsks.forget(id),
     publish: (card) => broadcastPhone({ type: 'phone.card', card }),
@@ -1565,7 +1565,7 @@ export function createBroker({
       return;
     }
     ownerAsks.open(item, { scope, settle });
-    sayApproval(`${item.title} Ekrandan onaylaman gerekiyor.`);
+    sayOnScreen(item.title);
   };
 
   const onBrainEvent = (hostId, event) => {
@@ -2000,6 +2000,7 @@ export function createBroker({
   });
 
   const sayApproval = (text) => injectText(text, { role: 'narrator', wakes: false, kind: 'approval' });
+  const sayOnScreen = (title) => sayApproval(`${/[.?!]$/.test(title) ? title : `${title}.`} Ekrandan onaylaman gerekiyor.`);
 
   const openApprovalWindow = () => {
     approvalWindow = { counts: new Map(), timer: timers.setTimeout(closeApprovalWindow, APPROVAL_LINE_WINDOW_MS) };

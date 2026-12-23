@@ -37,8 +37,8 @@ struct PermissionCard: View {
     let approval: Approval
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    /// Work that is asked every time stands out from work the owner may stop being asked about.
-    private var isGrave: Bool { item.isIrreversible && item.today == nil }
+    /// Work that cannot be taken back stands out from work that can, or that the owner may stop being asked about.
+    private var isGrave: Bool { item.isIrreversible && item.today == nil && item.undoable != true }
     private var fields: [PendingItem.Field] { item.fields?.items ?? [] }
 
     var body: some View {

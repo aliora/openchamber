@@ -40,6 +40,7 @@ struct PhoneDeskTests {
         let result = await desk(counter).answer(try call("test.write", more: #","describe":true"#))
         #expect(counter.runs == 0 && title(result) == "Yap")
         #expect(((result["card"] as? [String: Any])?["fields"] as? [[String: String]]) == [["label": "Ad", "value": "iş"]])
+        #expect((result["card"] as? [String: Any])?["undo"] as? Bool == true)
     }
 
     @Test func whatReachesOthersWaitsForAYes() async throws {

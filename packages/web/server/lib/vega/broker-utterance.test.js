@@ -587,8 +587,8 @@ describe('sentences the client heard itself', () => {
       env.emit({ type: 'session.execution.started', data: { sessionID: 'ses_b' } });
       const work = env.broker.phone.execute('reminders.add', REMINDER, { callId: 'c1' });
       expect((await callOf(env)).describe).toBe(true);
-      env.client.say({ type: 'phone.result', id: 'c1', ok: true, card: { title: 'Anımsatıcı eklensin mi?', fields: [{ label: 'Ne', value: 'Süt' }] } });
-      await vi.waitFor(() => expect(env.client.of('pending').at(-1).item).toMatchObject({ id: 'phone-c1', jobId: 'vega', title: 'Anımsatıcı eklensin mi?', irreversible: true }));
+      env.client.say({ type: 'phone.result', id: 'c1', ok: true, card: { title: 'Anımsatıcı eklensin mi?', undo: true, fields: [{ label: 'Ne', value: 'Süt' }] } });
+      await vi.waitFor(() => expect(env.client.of('pending').at(-1).item).toMatchObject({ id: 'phone-c1', jobId: 'vega', title: 'Anımsatıcı eklensin mi?', irreversible: true, undoable: true }));
       env.client.say({ type: 'approve', jobId: 'vega', itemId: 'phone-c1', decision: 'approve' });
       expect(await callOf(env, 2)).toMatchObject({ id: 'c1', approved: true });
       env.client.say({ type: 'phone.result', id: 'c1', ok: true, card: { title: 'Anımsatıcı eklendi' } });

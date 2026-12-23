@@ -48,6 +48,7 @@ are listed in the script; `story` plays a whole piece of work from the question 
 | `Sources/Hearing` | Microphone chunks, sentence boundaries, and dictation |
 | `Sources/Speaking` | Audio session, echo cancellation, and playback |
 | `Sources/Conversation` | Protocol messages, the transcript, approvals, and the conversation state |
+| `Sources/Phone` | What Vega asks of the phone: calendar, reminders, alarms, contacts, places, windows and the device |
 | `Sources/Media` | Files from and to the computer: the cache, the streaming player, uploads, and what waits to be sent |
 | `Sources/Screens` | SwiftUI views |
 | `Sources/Shared` | The live notification's data and buttons, compiled into the app and the extension |
@@ -91,3 +92,19 @@ are listed in the script; `story` plays a whole piece of work from the question 
 - In a call the camera takes only photos, because recording a video would take the microphone.
 - The share extension reads the paired computer from the shared Keychain group and opens a line of its own. The server
   does not give it the call (`share: true`).
+- The app sends the `phone` capability and answers `phone.call`. `PhoneDesk` finds the handler of the action. A handler
+  checks the call and returns a `PhonePlan`: the words of the card that asks, and the work. The list of actions is in
+  `packages/web/server/lib/vega/phone-actions.js`, and `PhoneTests` fails when an action has no handler. A new ability is a
+  definition there and a handler here.
+- A change runs once per call id. `PhoneLog` writes the id before the work and the result after it, so a call repeated
+  after a drop or a restart gets the first answer.
+- A change leaves a card in the conversation, with Undo when it can be taken back. What Undo needs is stored on the phone.
+  A repeating event, an event with other people in it and a repeating reminder cannot be put back; the card that asks
+  says so.
+- Permission is asked when the work first needs it. After a refusal the card leads to Settings.
+- An event with other people in it is changed only after the owner said yes, because the phone may tell them. EventKit
+  does not say whether a calendar is shared, so an event added to a shared one is seen by the others.
+- Alarms and timers use AlarmKit and ring through silent mode. The app lists only its own; the Clock app's cannot be read.
+- A call, a message and a mail open the system's window, and the owner sends them there.
+- Work that opens a window or asks for a permission needs the app in front. Otherwise the server is told `background`.
+- Clipboard text, contacts and the location go to the computer only when asked for. The server does not log them.

@@ -162,12 +162,12 @@ describe('phone bridge', () => {
       expect(env.phones[0].ran).toHaveLength(7);
     });
 
-    it('lets the turn go on after two minutes and runs when the yes comes later', async () => {
+    it('answers before the agent gives up on the call, and runs when the yes comes later', async () => {
       const env = setup();
       const abort = new AbortController();
       const work = env.bridge.execute('calendar.delete', { id: 'e1' }, { callId: 'c1', signal: abort.signal });
       await vi.waitFor(() => expect(env.asks.size).toBe(1));
-      await vi.advanceTimersByTimeAsync(120_000);
+      await vi.advanceTimersByTimeAsync(50_000);
       expect((await work).status).toBe('waiting');
       abort.abort();
       expect(env.asks.size).toBe(1);
@@ -245,7 +245,8 @@ describe('phone bridge', () => {
       await vi.waitFor(() => expect(phone.ran).toHaveLength(1));
       env.phones = [];
       await vi.advanceTimersByTimeAsync(90_000);
-      expect((await work).status).toBe('queued');
+      expect((await work).status).toBe('waiting');
+      expect(env.cards.at(-1)).toMatchObject({ id: 'c1', state: 'queued' });
 
       env.phones = [createPhone('p2')];
       await env.bridge.connected('p2');
@@ -307,10 +308,15 @@ describe('phone bridge', () => {
     it('stops waiting for a phone that is there and silent', async () => {
       const env = setup();
       env.phones[0].silent = true;
-      const work = expect(env.bridge.execute('calendar.add', EVENT, { callId: 'c1' })).rejects.toThrow('did not answer in time');
-      await vi.advanceTimersByTimeAsync(90_000);
-      await work;
+      const change = env.bridge.execute('calendar.add', EVENT, { callId: 'c1' });
+      const read = expect(env.bridge.execute('calendar.list', { start: '2026-01-01', end: '2026-01-02' }, { callId: 'c2' })).rejects.toThrow('did not answer in time');
+      await vi.advanceTimersByTimeAsync(50_000);
+      await read;
+      expect((await change).status).toBe('waiting');
+      expect(env.phones[0].seen.at(-1)).toEqual({ type: 'phone.cancel', id: 'c2' });
+      await vi.advanceTimersByTimeAsync(40_000);
       expect(env.phones[0].seen.at(-1)).toEqual({ type: 'phone.cancel', id: 'c1' });
+      expect(env.cards.at(-1)).toMatchObject({ id: 'c1', state: 'failed', title: 'Telefon cevap vermedi' });
       expect(fs.existsSync(env.file)).toBe(false);
     });
   });

@@ -171,7 +171,7 @@ enum ReminderWork {
         try edit(reminder)
         let after = text(asks, reminder)
         reminder.reset()
-        return PhonePlan(ask: after, reachesOthers: false) {
+        return PhonePlan(ask: after, isFinal: repeats) {
             let reminder = try find(call.parameters.id)
             try edit(reminder)
             do { try store.save(reminder, commit: true) } catch {
@@ -189,7 +189,7 @@ enum ReminderWork {
         let before = ReminderRecord(reminder)
         let isPlain = !reminder.hasRecurrenceRules && reminder.alarms?.contains { $0.structuredLocation != nil } != true
         let shown = text("Anımsatıcıyı sil", reminder)
-        return PhonePlan(ask: shown) {
+        return PhonePlan(ask: shown, isFinal: !isPlain) {
             try store.remove(try find(call.parameters.id), commit: true)
             return .init(card: PhoneText("Anımsatıcı silindi", shown.detail), undo: isPlain ? .restoreReminder(before, id: nil) : nil)
         }

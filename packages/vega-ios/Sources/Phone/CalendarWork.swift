@@ -211,7 +211,8 @@ enum CalendarWork {
         if let calendar { event.calendar = calendar }
         let after = text("Takvimde değiştir", event)
         event.refresh()
-        return PhonePlan(ask: after, reachesOthers: hasPeople) {
+        let isFinal = isSeries || hasPeople || call.parameters.repeat != nil
+        return PhonePlan(ask: after, reachesOthers: hasPeople, isFinal: isFinal) {
             let event = try changeable(call.parameters.id)
             try fill(event, from: call.parameters)
             if let calendar { event.calendar = calendar }
@@ -221,7 +222,7 @@ enum CalendarWork {
                 event.reset()
                 throw error
             }
-            let undo = isSeries || event.hasRecurrenceRules || hasPeople ? nil : PhoneUndo.restoreEvent(before, id: id(of: event))
+            let undo = isFinal || event.hasRecurrenceRules ? nil : PhoneUndo.restoreEvent(before, id: id(of: event))
             return .init(card: text("Takvimde değişti", event), undo: undo, data: ["id": id(of: event)])
         }
     }
@@ -232,9 +233,10 @@ enum CalendarWork {
         let before = EventRecord(event)
         let isWholeSeries = event.hasRecurrenceRules && call.parameters.series == true
         let shown = text(isWholeSeries ? "Bu ve sonraki tekrarları takvimden sil" : "Takvimden sil", event)
-        return PhonePlan(ask: shown, reachesOthers: event.hasAttendees) {
+        let isFinal = event.hasRecurrenceRules || event.hasAttendees
+        return PhonePlan(ask: shown, reachesOthers: event.hasAttendees, isFinal: isFinal) {
             let event = try changeable(call.parameters.id)
-            let undo = event.hasRecurrenceRules || event.hasAttendees ? nil : PhoneUndo.restoreEvent(before, id: nil)
+            let undo = isFinal ? nil : PhoneUndo.restoreEvent(before, id: nil)
             try store.remove(event, span: isWholeSeries ? .futureEvents : .thisEvent, commit: true)
             return .init(card: PhoneText("Takvimden silindi", shown.detail), undo: undo)
         }

@@ -44,6 +44,8 @@ struct PhonePlan {
     /// It changes or opens something, so it must not run twice.
     var changes = true
     var reachesOthers = false
+    /// Vega cannot take it back afterwards; the card that asks says so.
+    var isFinal = false
     let run: @MainActor () async throws -> Done
 
     static func read(_ run: @escaping @MainActor () async throws -> Any) -> Self {

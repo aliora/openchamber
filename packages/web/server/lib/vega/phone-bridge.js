@@ -7,8 +7,9 @@ import { phoneAction, readPhoneInput } from './phone-actions.js';
 
 // Long enough for the owner to read a permission window the phone shows on first use.
 const ANSWER_MS = 90_000;
-// The brain's turn is not held longer than this for a yes; the card stays and the work runs when the yes comes.
-const HOLD_FOR_YES_MS = 120_000;
+// Claude Code drops a tool call after 60 seconds. The call is answered before that; the card stays and the work runs
+// when the yes comes.
+const HOLD_MS = 45_000;
 const QUEUE_MS = 24 * 60 * 60 * 1000;
 const MAX_QUEUED = 50;
 const MAX_CARDS = 40;
@@ -53,7 +54,7 @@ const FAILURES = {
 };
 
 /** Stops the call with words for the agent; `usage` marks what it can put right itself. */
-export class PhoneError extends Error {
+class PhoneError extends Error {
   constructor(message, { code = 'failed', usage = false } = {}) {
     super(message);
     this.code = code;
@@ -195,7 +196,7 @@ export function createPhoneBridge({ phones, openAsk, forgetAsk, publish, save, s
     }
     onScreen.add(call.id);
     signal?.addEventListener('abort', onAbort, { once: true });
-    openAsk({ id, title: card.title, detail: card.detail ?? '', fields: card.fields ?? [] }, settle);
+    openAsk({ id, title: card.title, detail: card.detail ?? '', fields: card.fields ?? [], ...(card.undo && { undoable: true }) }, settle);
   });
 
   const run = async (definition, call, clientId, { approved = false, signal } = {}) => {
@@ -224,16 +225,20 @@ export function createPhoneBridge({ phones, openAsk, forgetAsk, publish, save, s
     return { status: 'queued', note: 'No phone is connected. This is not done: it waits up to a day and the user is asked when they open Vega on the phone. Tell them that.' };
   };
 
-  /** A yes that takes long must not hold the brain's turn; the work goes on without it. */
-  const heldBriefly = (work, call, controller) => new Promise((resolve, reject) => {
+  /** What takes long must not hold the brain's turn: a card or a change goes on without it, a read has nobody left to read it. */
+  const heldBriefly = (work, definition, call, controller) => new Promise((resolve, reject) => {
     const timer = timers.setTimeout(() => {
-      if (!onScreen.has(call.id)) return;
+      if (!onScreen.has(call.id) && definition.kind !== 'write') {
+        reject(new PhoneError('The phone did not answer in time. It may be showing a permission window; ask the user to look at it.', { code: 'timeout' }));
+        controller.abort();
+        return;
+      }
       controller.detached = true;
-      resolve({ status: 'waiting', note: 'The user has not answered the card yet. It stays on their screen and runs by itself when they say yes; do not call again.' });
-    }, HOLD_FOR_YES_MS);
+      resolve({ status: 'waiting', note: 'This is not done yet: the phone has not answered or the user has not tapped the card. It goes on by itself and leaves a card on their screen. Do not call again.' });
+    }, HOLD_MS);
     work.finally(() => timers.clearTimeout(timer)).then(resolve, (error) => {
       // The agent has moved on, so only a card can still tell the owner.
-      if (controller.detached && !['declined', 'permission', 'gone'].includes(error.code)) showFailed(call, 'Yapılamadı');
+      if (controller.detached && !['declined', 'permission', 'gone'].includes(error.code)) showFailed(call, error.code === 'timeout' ? 'Telefon cevap vermedi' : 'Yapılamadı');
       reject(error);
     });
   });
@@ -315,7 +320,7 @@ export function createPhoneBridge({ phones, openAsk, forgetAsk, publish, save, s
         if (!controller.detached) controller.abort();
       };
       signal?.addEventListener('abort', onAbort, { once: true });
-      const answer = heldBriefly(start(definition, call, read, controller.signal), call, controller);
+      const answer = heldBriefly(start(definition, call, read, controller.signal), definition, call, controller);
       answers.set(id, answer);
       if (answers.size > MAX_ANSWERS) answers.delete(answers.keys().next().value);
       return answer;

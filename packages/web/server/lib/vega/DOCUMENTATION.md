@@ -199,6 +199,11 @@ meaning here (`phone-bridge.js`), any other is passed on in its own words;
 people. A card is `{id, action, at, title, detail?, state, undo}` with state
 `done`, `undone`, `queued`, `failed` or `permission`. An `undo` call has the
 card's id in `parameters.id`. A client without the capability gets none of these.
+
+Claude Code drops a tool call after 60 seconds (measured on 2026-12-23), so the
+bridge answers the brain within 45. A change or an open card goes on without it
+and leaves a card; a read fails.
+
 `at` is the server's clock in milliseconds: when a line was first sent, or
 written for a history line. Clients place job cards between lines by it, so
 lines and jobs (`startedAt`) are ordered on one clock.
@@ -309,7 +314,8 @@ lines and jobs (`startedAt`) are ordered on one clock.
   `permission.asked` with `metadata.guard`. `owner-asks.js` holds it and
   `guard-card.js` words it; the client gets an ordinary `pending` item with
   `jobId: 'vega'`, `critical` and `irreversible`, which every client since the
-  first iPhone build can show and answer. The conversation grant and "always
+  first iPhone build can show and answer. A phone action that Vega can take back
+  also carries `undoable`, so the card does not call it final. The conversation grant and "always
   approve" never answer it. A spoken no refuses it. A spoken yes asks a client
   with the `confirm` capability for the owner check, and sends any other client
   to the screen. The card outlives a locked phone, a lost line and another

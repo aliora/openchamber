@@ -61,7 +61,7 @@ final class PhoneDesk {
             guard call.action != "undo" else { return try await undo(call) }
             guard let handler = handlers[call.action] else { throw PhoneFailure(code: .unsupported, message: call.action) }
             let plan = try await handler(call)
-            if call.describe == true { return Self.result(call.id, card: plan.ask) }
+            if call.describe == true { return Self.result(call.id, card: plan.ask, undo: !plan.isFinal) }
             if plan.reachesOthers, call.approved != true { throw PhoneFailure(code: .ask, message: "Other people are in it.") }
             try Task.checkCancellation()
             guard plan.changes else { return Self.result(call.id, data: try await plan.run().data) }

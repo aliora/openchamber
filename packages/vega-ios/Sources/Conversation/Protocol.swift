@@ -39,6 +39,8 @@ struct PendingItem: Decodable, Equatable, Identifiable {
     var detail: String?
     var critical: Bool?
     var irreversible: Bool?
+    /// Vega can take it back afterwards, though it still asks every time.
+    var undoable: Bool?
     /// Absent when the server offers no always-approve rule for this item.
     var approvalType: ApprovalType?
 
