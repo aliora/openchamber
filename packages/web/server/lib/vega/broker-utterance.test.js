@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createBroker } from './broker.js';
+import { createConversationLog } from './conversation-log.js';
 import { createJobStore } from './jobs.js';
 import { ACK_LINES } from './spoken-reply.js';
 
@@ -46,13 +47,15 @@ class Voice extends EventEmitter {
   }
 }
 
+const FAKE = { toFake: ['setTimeout', 'clearTimeout', 'Date'] };
+
 const cleanups = [];
 afterEach(async () => {
   vi.useRealTimers();
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-const setup = async ({ capabilities = ['utterance'], knownNames } = {}) => {
+const setup = async ({ capabilities = ['utterance'], knownNames, awake = true } = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-utterance-'));
   const voice = new Voice();
   const turns = [];
@@ -64,7 +67,7 @@ const setup = async ({ capabilities = ['utterance'], knownNames } = {}) => {
     onEvent: vi.fn(),
     say: vi.fn((input, onSentence) => new Promise((resolve) => turns.push({ ...input, onSentence, resolve }))),
   };
-  const brain = { sent: [], sessionId: 'ses_b', send: async (text) => void brain.sent.push(text), close() {}, isBrain: (_host, id) => id === 'ses_b' };
+  const brain = { sent: [], hostId: 'local', sessionId: 'ses_b', send: async (text) => void brain.sent.push(text), close() {}, isBrain: (_host, id) => id === 'ses_b' };
   let hub;
   const hosts = {
     list: () => [{ id: 'local', label: 'Mac', online: true }],
@@ -72,12 +75,15 @@ const setup = async ({ capabilities = ['utterance'], knownNames } = {}) => {
     execute: vi.fn(async (_host, action) => (action === 'session.messages' ? { messages: [{ text: 'Diskte iki yüz gigabayt boş.' }] } : { projects: [{ label: 'Orman Feneri' }] })),
     getJson: vi.fn(async () => ({ sessions: [] })),
     replyPermission: vi.fn(async () => {}),
+    interruptSession: vi.fn(async () => {}),
     subscribe: (_host, listener) => {
       hub = listener;
       return () => {};
     },
   };
+  const conversationLog = createConversationLog({ dir: path.join(dir, 'log') });
   const broker = createBroker({
+    conversationLog,
     createGemini: () => {
       throw new Error('not used');
     },
@@ -101,15 +107,17 @@ const setup = async ({ capabilities = ['utterance'], knownNames } = {}) => {
   const client = new Client();
   broker.attachClient(client);
   client.say({ type: 'hello', clientId: 'phone', platform: 'ios', capabilities });
-  client.say({ type: 'wake' });
-  await vi.waitFor(() => expect(client.of('state').at(-1).state).toBe('listening'));
+  if (awake) {
+    client.say({ type: 'wake' });
+    await vi.waitFor(() => expect(client.of('state').at(-1).state).toBe('listening'));
+  }
   const hear = async (id, text, extra = {}) => {
     const before = turns.length;
     client.say({ type: 'utterance', id, text, final: true, startedAgoMs: 800, ...extra });
     await vi.waitFor(() => expect(turns.length).toBe(before + 1));
     return turns.at(-1);
   };
-  return { broker, client, voice, talker, hosts, brain, turns, hear, emit: (event) => hub(event) };
+  return { broker, client, voice, talker, hosts, brain, turns, hear, conversationLog, emit: (event) => hub(event) };
 };
 
 describe('sentences the client heard itself', () => {
@@ -196,18 +204,7 @@ describe('sentences the client heard itself', () => {
     expect([...shown.values()].filter(Boolean)).toEqual(['Lens testlerini tekrar çalıştır', 'Testleri çalıştırıyorum.']);
   });
 
-  it('joins a sentence after a mere acknowledgement', async () => {
-    const { hear, voice } = await setup();
-    await hear('u1', 'Lens testlerini');
-    await vi.waitFor(() => expect(voice.spoken).toHaveLength(1), { timeout: 2500 });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect((await hear('u2', 'tekrar çalıştır', { continues: 'u1' })).text).toBe('Lens testlerini tekrar çalıştır');
-  });
-
-  it.each([
-    ['a separate sentence', { text: 'Bir de saat kaç?' }],
-    ['noise without words', { text: '' }],
-  ])('still starts the work when its announcement was cut by %s', async (_what, next) => {
+  it('still starts the work when its announcement was cut by noise without words', async () => {
     const { hear, client, voice, brain } = await setup();
     silentVoice(voice);
     const first = await hear('u1', 'Loglara bak');
@@ -215,7 +212,7 @@ describe('sentences the client heard itself', () => {
     first.resolve({ status: 'done', text: '', handoff: 'Loglara bak' });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(brain.sent).toEqual([]);
-    client.say({ type: 'utterance', id: 'u2', final: true, ...next });
+    client.say({ type: 'utterance', id: 'u2', final: true, text: '' });
     await vi.waitFor(() => expect(brain.sent).toEqual(['Loglara bak']));
   });
 
@@ -259,7 +256,7 @@ describe('sentences the client heard itself', () => {
       expect(voice.spoken).toEqual([]);
       client.say({ type: 'utterance', id: 'u2', text: '', final: true });
       await vi.waitFor(() => expect(brain.sent).toEqual(['Loglara bak']));
-      expect(ACK_LINES).toContain(voice.spoken[0]);
+      expect(voice.spoken).toEqual([]);
     });
 
     it('answers when the rest never comes', async () => {
@@ -329,31 +326,165 @@ describe('sentences the client heard itself', () => {
     await vi.waitFor(() => expect(brain.sent).toEqual(['Loglara bak']));
   });
 
-  it('acknowledges once, and only an answer slower than a second and a half', async () => {
-    const { hear, voice } = await setup();
-    const turn = await hear('u1', 'Loglara bak');
-    expect(voice.spoken).toEqual([]);
-    await vi.waitFor(() => expect(voice.spoken).toHaveLength(1), { timeout: 2500 });
-    expect(ACK_LINES).toContain(voice.spoken[0]);
-    turn.resolve({ status: 'slow' });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(voice.spoken).toHaveLength(1);
+  describe('without filler', () => {
+    const done = { status: 'done', text: '', handoff: null };
+
+    it('is silent until four seconds have passed, then says one short line', async () => {
+      const { hear, voice } = await setup();
+      vi.useFakeTimers(FAKE);
+      const turn = await hear('u1', 'Loglara bak');
+      await vi.advanceTimersByTimeAsync(3800);
+      expect(voice.spoken).toEqual([]);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(voice.spoken).toHaveLength(1);
+      expect(ACK_LINES).toContain(voice.spoken[0]);
+      turn.resolve({ status: 'slow' });
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(voice.spoken).toHaveLength(1);
+    });
+
+    it('says no line once the answer is there, even while a cough holds it back', async () => {
+      const { hear, client, voice } = await setup();
+      vi.useFakeTimers(FAKE);
+      const turn = await hear('u1', 'Selam');
+      await vi.advanceTimersByTimeAsync(3900);
+      client.say({ type: 'utterance', id: 'u2', text: 'şey', final: false });
+      turn.onSentence('Selam.');
+      turn.resolve({ ...done, text: 'Selam.' });
+      await vi.advanceTimersByTimeAsync(300);
+      client.say({ type: 'utterance', id: 'u2', text: '', final: true });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(voice.spoken).toEqual(['Selam.']);
+    });
+
+    it.each([
+      ['the fast model announced', 'Loglara bakıyorum.'],
+      ['nobody announced', null],
+    ])('says nothing more while the brain does work %s, and stays awake for the result', async (_what, announcement) => {
+      const { broker, hear, voice, brain, client, emit } = await setup();
+      vi.useFakeTimers(FAKE);
+      const turn = await hear('u1', 'Loglara bak');
+      if (announcement) turn.onSentence(announcement);
+      turn.resolve({ ...done, handoff: 'Loglara bak' });
+      await vi.waitFor(() => expect(brain.sent).toEqual(['Loglara bak']));
+      emit({ type: 'session.execution.started', data: { sessionID: 'ses_b' } });
+      emit({ type: 'session.tool.input.started', data: { sessionID: 'ses_b', id: 't1', name: 'Bash' } });
+      emit({ type: 'session.tool.called', data: { sessionID: 'ses_b', id: 't1', input: { command: 'ls' } } });
+      await vi.advanceTimersByTimeAsync(200000);
+      expect(voice.spoken.filter((line) => !ACK_LINES.includes(line))).toEqual(announcement ? [announcement] : []);
+      expect(voice.spoken).toHaveLength(1);
+      expect(broker.state).toBe('thinking');
+      emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_b' } });
+      await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe('Diskte iki yüz gigabayt boş.'));
+      await vi.waitFor(() => expect(client.of('state').at(-1).state).toBe('listening'));
+    });
+
+    it('still says that the brain failed', async () => {
+      const { hear, voice, brain, emit } = await setup();
+      (await hear('u1', 'Loglara bak')).resolve({ ...done, handoff: 'Loglara bak' });
+      await vi.waitFor(() => expect(brain.sent).toHaveLength(1));
+      emit({ type: 'session.execution.failed', data: { sessionID: 'ses_b', error: { message: 'boom' } } });
+      await vi.waitFor(() => expect(voice.spoken[0]).toContain('Beyin oturumu hata verdi'));
+    });
+
+    it('shows that it is thinking until the answer sounds', async () => {
+      const { hear, client } = await setup();
+      const states = () => client.of('state').map(({ state }) => state);
+      const turn = await hear('u1', 'Selam');
+      expect(states().at(-1)).toBe('thinking');
+      turn.onSentence('Selam.');
+      turn.resolve({ ...done, text: 'Selam.' });
+      await vi.waitFor(() => expect(states().slice(-3)).toEqual(['thinking', 'speaking', 'listening']));
+    });
+
+    it('stops showing it when the user interrupts', async () => {
+      const { hear, client } = await setup();
+      await hear('u1', 'Selam');
+      client.say({ type: 'interrupt' });
+      expect(client.of('state').at(-1).state).toBe('listening');
+    });
   });
 
-  it('acknowledges a handoff the fast model said nothing about', async () => {
-    const { hear, voice } = await setup();
-    (await hear('u1', 'Loglara bak')).resolve({ status: 'done', text: '', handoff: 'Loglara bak' });
-    await vi.waitFor(() => expect(voice.spoken).toHaveLength(1));
-    expect(ACK_LINES).toContain(voice.spoken[0]);
+  describe('sentences said back to back', () => {
+    const shown = (client) => [...new Map(client.of('transcript').map((line) => [line.id, line.text])).values()].filter(Boolean);
+    const both = (client) => {
+      client.say({ type: 'utterance', id: 'u1', text: 'Bana bir masal', final: true });
+      client.say({ type: 'utterance', id: 'u2', text: 'anlatır mısın?', final: true });
+    };
+
+    it.each([
+      ['during the call', true],
+      ['at the start of the call', false],
+    ])('are one turn, one bubble and one line of history %s', async (_when, awake) => {
+      const { client, turns, conversationLog } = await setup({ awake });
+      both(client);
+      await vi.waitFor(() => expect(turns.at(-1)?.text).toBe('Bana bir masal anlatır mısın?'));
+      expect(shown(client)).toEqual(['Bana bir masal anlatır mısın?']);
+      expect(conversationLog.readHistory().lines.map(({ text }) => text)).toEqual(['Bana bir masal anlatır mısın?']);
+    });
+
+    it('are one turn when the client comes back with them', async () => {
+      const { broker, client, turns } = await setup();
+      client.emit('close');
+      const again = new Client();
+      broker.attachClient(again);
+      again.say({ type: 'hello', clientId: 'phone', platform: 'ios', capabilities: ['utterance'] });
+      both(again);
+      await vi.waitFor(() => expect(turns.at(-1)?.text).toBe('Bana bir masal anlatır mısın?'));
+      again.say({ type: 'utterance', id: 'u1', text: 'Bana bir masal', final: true });
+      expect(again.messages.at(-1)).toMatchObject({ type: 'transcript', id: 'said-u1', text: '', final: true });
+    });
+
+    it('are one turn after the filler line as well', async () => {
+      const { hear, voice } = await setup();
+      vi.useFakeTimers(FAKE);
+      await hear('u1', 'Lens testlerini');
+      await vi.advanceTimersByTimeAsync(4100);
+      expect(voice.spoken).toHaveLength(1);
+      expect((await hear('u2', 'tekrar çalıştır')).text).toBe('Lens testlerini tekrar çalıştır');
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(voice.spoken).toHaveLength(1);
+    });
+
+    it('take work back that nobody announced and the brain has not begun', async () => {
+      const { hear, brain, hosts, emit, voice } = await setup();
+      (await hear('u1', 'Loglara bak')).resolve({ status: 'done', text: '', handoff: 'Loglara bak' });
+      await vi.waitFor(() => expect(brain.sent).toEqual(['Loglara bak']));
+      const second = await hear('u2', 'ama yalnız hatalara');
+      expect(second.text).toBe('Loglara bak ama yalnız hatalara');
+      await vi.waitFor(() => expect(hosts.interruptSession).toHaveBeenCalledWith('local', 'ses_b'));
+      second.resolve({ status: 'done', text: '', handoff: 'Loglardaki hatalara bak' });
+      await vi.waitFor(() => expect(brain.sent).toEqual(['Loglara bak', 'Loglardaki hatalara bak']));
+      emit({ type: 'session.execution.interrupted', data: { sessionID: 'ses_b' } });
+      emit({ type: 'session.execution.started', data: { sessionID: 'ses_b' } });
+      emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_b' } });
+      await vi.waitFor(() => expect(voice.spoken).toEqual(['Diskte iki yüz gigabayt boş.']));
+    });
+
+    it('leave work alone that the brain has begun', async () => {
+      const { hear, brain, hosts, emit } = await setup();
+      (await hear('u1', 'Loglara bak')).resolve({ status: 'done', text: '', handoff: 'Loglara bak' });
+      await vi.waitFor(() => expect(brain.sent).toHaveLength(1));
+      emit({ type: 'session.execution.started', data: { sessionID: 'ses_b' } });
+      emit({ type: 'session.tool.called', data: { sessionID: 'ses_b', id: 't1', input: {} } });
+      expect((await hear('u2', 'Hava nasıl?')).text).toBe('Hava nasıl?');
+      expect(hosts.interruptSession).not.toHaveBeenCalled();
+    });
+  });
+
+  it('opens the fast model as soon as the app connects', async () => {
+    const { talker } = await setup({ awake: false });
+    expect(talker.warm).toHaveBeenCalledOnce();
   });
 
   it('says nothing about a sentence once Vega sleeps', async () => {
     const { broker, hear, voice, talker, client } = await setup();
+    vi.useFakeTimers(FAKE);
     await hear('u1', 'Loglara bak');
     client.say({ type: 'sleep' });
     await vi.waitFor(() => expect(broker.state).toBe('asleep'));
     expect(talker.cancel).toHaveBeenCalled();
-    await new Promise((resolve) => setTimeout(resolve, 1700));
+    await vi.advanceTimersByTimeAsync(5000);
     expect(voice.spoken).toEqual([]);
   });
 
