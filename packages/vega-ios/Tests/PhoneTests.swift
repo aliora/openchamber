@@ -150,7 +150,7 @@ struct PhoneInputTests {
         let card = PhoneCard(id: "a", action: "alarm.set", at: 5, title: "Alarm kuruldu", detail: nil, state: .done, undo: true)
         chat.receive(card)
         chat.receive(PhoneCard(id: "a", action: "alarm.set", at: 5, title: "Alarm kuruldu", detail: nil, state: .undone, undo: false))
-        #expect(chat.phoneCards.map(\.state) == [.undone])
+        #expect(chat.phoneCards?.map(\.state) == [.undone])
         #expect(chat.entries.map(\.id) == ["phone:a"])
     }
 }

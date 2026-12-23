@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Vega
 
 struct MediaMessageTests {
@@ -248,5 +249,65 @@ struct MarkdownTests {
         _ = try await upload.run { _ in }
         #expect(host.data == bytes)
         #expect(host.asked.filter { $0.hasPrefix("POST") }.count == 2)
+    }
+}
+
+@MainActor struct OutboxTests {
+    private let host = FakeInbox()
+
+    private func outbox() -> Outbox { Outbox { [host] in try host.answer($0) } }
+
+    @Test func handsOverWhatArrived() async throws {
+        let box = outbox()
+        box.add(.file) { try PickedFile.write(Data([1, 2, 3]), name: "a.bin") }
+        #expect(!box.isEmpty)
+        #expect(await box.arrived()?.map(\.id) == ["u1"])
+        #expect(host.data == Data([1, 2, 3]))
+    }
+
+    @Test func aFileThatCannotBeReadHoldsTheMessageBack() async {
+        let box = outbox()
+        box.add(.file) { throw URLError(.cannotOpenFile) }
+        #expect(await box.arrived() == nil)
+        #expect(box.attachments.first?.problem != nil)
+        #expect(host.asked.isEmpty)
+    }
+
+    @Test func goesOnWhenTheLineIsBack() async throws {
+        host.losesAnswer = true
+        let box = outbox()
+        box.add(.file) { try PickedFile.write(Data([1, 2, 3]), name: "a.bin") }
+        await box.attachments[0].finish()
+        #expect(box.attachments[0].problem == .offline)
+        box.cameOnline()
+        await box.attachments[0].finish()
+        #expect(box.attachments[0].item?.id == "u1")
+    }
+
+    @Test func takesNoMoreThanTheHostDoes() {
+        let box = outbox()
+        for _ in 0..<(Outbox.limit + 3) { box.add(.file) { throw URLError(.cannotOpenFile) } }
+        #expect(box.attachments.count == Outbox.limit)
+    }
+
+    @Test func thePhonesOwnPicturesBecomeJPEG() throws {
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 20)).image { $0.fill(CGRect(x: 0, y: 0, width: 20, height: 20)) }
+        let original = try PickedFile.write(try #require(picture.heicData()), name: "IMG_1.heic")
+        let copy = try PickedFile.copy(original)
+        #expect(copy.lastPathComponent == "IMG_1.jpg")
+        #expect(try Data(contentsOf: copy).prefix(2) == Data([0xFF, 0xD8]))
+    }
+
+    @Test func keepsTheFilesUsedLast() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for age in 1...3 {
+            let entry = folder.appending(path: "\(age)")
+            try FileManager.default.createDirectory(at: entry, withIntermediateDirectories: true)
+            try Data(count: 10).write(to: entry.appending(path: "file"))
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: Double(-age * 100))], ofItemAtPath: entry.path)
+        }
+        MediaLibrary.trim(folder, to: 25)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["1", "2"])
     }
 }

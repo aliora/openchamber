@@ -1151,11 +1151,13 @@ export function createBroker({
   }
 
   async function goToSleep({ remember = true } = {}) {
+    if (!chats && remember) leaveBrain();
+    else leftBrains.clear();
     endConversation('sleep');
     endBrainRequest();
     // A chat keeps its brain session, and what it still works on lands in the chat.
     if (!chats) {
-      leaveBrain();
+      closeBrain();
       earlierTalk = '';
     }
     stopFastAnswer();
@@ -1189,9 +1191,10 @@ export function createBroker({
   };
 
   /** The brain's session is not spoken to again; the work it still does is followed under the session's own key. */
-  const leaveBrain = () => {
+  const closeBrain = () => {
     desk.cards.detach(brain?.sessionId ? workKey(brain.hostId, brain.sessionId) : null);
     brain?.close();
+    brainRunning = false;
   };
 
   /** Ends the talk of the chat on the screen. What was not said yet stays there as text, what was asked goes to its brain. */
@@ -1262,7 +1265,7 @@ export function createBroker({
       changeChat(() => {
         // A summary still being written tells of the talk above the line.
         historyEpoch += 1;
-        leaveBrain();
+        closeBrain();
         chats.reset();
       }),
     archive: ({ id, archived }) => {
@@ -1318,6 +1321,7 @@ export function createBroker({
   /** Forgets the conversation history: the log on disk, the summary, Gemini's resumable session and the lines in memory. */
   const clearHistory = async () => {
     historyEpoch += 1;
+    leftBrains.clear();
     if (state !== 'asleep') await goToSleep({ remember: false });
     conversation.splice(0);
     resumeHandle = undefined;
@@ -1405,6 +1409,9 @@ export function createBroker({
   let brainQueue = Promise.resolve();
   const brainTexts = new Map();
   let brainTakenBack = false;
+  let brainRunning = false;
+  /** Brains still at work when the call ended, by session, with what each wrote since its last tool. */
+  const leftBrains = new Map();
   let ackIndex = 0;
   const brainChildren = new Set();
 
@@ -1701,26 +1708,29 @@ export function createBroker({
   };
 
   /** What the brain wrote after its last tool; the sentences before one only say what it is about to do. */
-  const lastWords = (sessionKey, whole = '') => {
-    const written = (brainTexts.get(sessionKey) ?? '').trim();
-    return written && whole.endsWith(written) ? written : whole;
-  };
+  const lastWords = (written, whole = '') => (written && whole.endsWith(written) ? written : whole);
 
-  const readBrainReply = async (hostId, sessionId) => {
-    if (brain.isBrain(hostId, sessionId)) endBrainRequest();
+  const readBrainReply = async (hostId, sessionId, left) => {
+    if (!left && brain.isBrain(hostId, sessionId)) endBrainRequest();
+    const epoch = historyEpoch;
     try {
       const messages = await hosts.execute(hostId, 'session.messages', { sessionId, lastAssistant: true });
-      // Sleep closes the brain; a reply read after it must not wake Vega.
-      if (!chats && !brain.isBrain(hostId, sessionId)) return;
+      if (epoch !== historyEpoch && !brainChat(hostId, sessionId)) return;
       const whole = messages.messages?.at(-1)?.text;
       const files = media ? takeFiles(whole).files : [];
-      const { html, text } = takePage(takeFiles(lastWords(workKey(hostId, sessionId), whole)).text);
+      const written = left?.text ?? brainTexts.get(workKey(hostId, sessionId)) ?? '';
+      const { html, text } = takePage(takeFiles(lastWords(written.trim(), whole)).text);
       if (html) void inOrder(() => showPage({ html, title: '' }));
       if (files.length > 0) void inOrder(() => showFiles(files));
       await showing;
       const { speech, screen } = splitReply(text);
-      if (brain.isBrain(hostId, sessionId)) lastBrainResult = speech;
       const spoken = sanitizeSpeech(speech);
+      // Sleep closes the brain; what it brings after that is only written, so that it does not wake Vega.
+      if (left || !brainChat(hostId, sessionId)) {
+        if (spoken.text || screen) transcript('vega', maskSecrets(spoken.text), true, undefined, { source: 'brain', flags: [], screen: screen || undefined });
+        return;
+      }
+      if (brain.isBrain(hostId, sessionId)) lastBrainResult = speech;
       if (spoken.removed.length) audit({ event: 'speech_sanitized', removed: spoken.removed, before: speech, after: spoken.text });
       // A question from the brain said after the permission takes the next yes or no.
       if (spoken.text && lastRead && desk.isShown()) lastRead.voiceAnswerOpen = false;
@@ -1773,6 +1783,63 @@ export function createBroker({
     sayOnScreen(item.title);
   };
 
+  const brainChildRuns = () => jobs.list().some((job) => brainChildren.has(job.id) && !job.endedAt);
+
+  /** The call ends while the brain still works: its pages, files and words go on reaching the conversation, unspoken. */
+  const leaveBrain = () => {
+    if (!brain?.sessionId || brainTakenBack || !(brainRequestId || brainRunning || brainChildRuns())) return;
+    leftBrains.set(workKey(brain.hostId, brain.sessionId), { text: brainTexts.get(workKey(brain.hostId, brain.sessionId)) ?? '' });
+  };
+
+  const onLeftBrainEvent = (left, hostId, { type, data }) => {
+    const toolKey = `${hostId}:${data.sessionID}:${data.id}`;
+    // A sub-session still at work brings the brain back for its result.
+    const finish = () => !brainChildRuns() && leftBrains.delete(workKey(hostId, data.sessionID));
+    switch (type) {
+      case 'session.execution.started':
+        left.text = '';
+        return;
+      case 'permission.asked':
+        void hosts.replyPermission(hostId, data.sessionID, data.id, 'reject').catch(() => {});
+        return;
+      case 'session.tool.input.started':
+        toolNames.set(toolKey, data.name);
+        return;
+      case 'session.text.delta':
+        left.text += data.delta ?? '';
+        return;
+      case 'session.tool.called': {
+        left.text = '';
+        const toolName = toolNames.get(toolKey);
+        toolNames.delete(toolKey);
+        if (isRenderTool(toolName)) pagesByTool.set(toolKey, pageFromCall(data.input));
+        const file = media && fileOpenedBy(toolName, data.input);
+        if (file) openedByTool.set(toolKey, file);
+        return;
+      }
+      case 'session.tool.success':
+      case 'session.tool.failed': {
+        const page = pagesByTool.get(toolKey);
+        pagesByTool.delete(toolKey);
+        if (page && type === 'session.tool.success' && data.metadata?.openchamber?.ok !== false) void inOrder(() => showPage(page));
+        onFileOpened(toolKey);
+        return;
+      }
+      case 'session.execution.interrupted':
+        finish();
+        return;
+      case 'session.execution.failed':
+        finish();
+        void failureLine(data.error?.message ?? '', 'Beyin oturumu hata verdi', hostId).then((line) => transcript('vega', line, true, undefined, { source: 'system', flags: [] }));
+        return;
+      case 'session.execution.succeeded':
+        finish();
+        void readBrainReply(hostId, data.sessionID, { ...left });
+        return;
+      default:
+    }
+  };
+
   /** Runs in the chat of that brain. Only the brain the user talks to now (`isLive`) moves the state of the call. */
   const onBrainEvent = (hostId, event) => {
     const data = event.data ?? {};
@@ -1785,6 +1852,7 @@ export function createBroker({
       turn.wordsAtStart = turn.words;
       phoneBridge.turnStarted();
     }
+    if (isLive && event.type.startsWith('session.execution.')) brainRunning = event.type === 'session.execution.started';
     if (WORK_ENDINGS[event.type]) ownerTurn().isOwners = ownerTurn().words > ownerTurn().wordsAtStart;
     if (isLive && brainTakenBack && !event.type.startsWith('permission.')) return;
     switch (event.type) {
@@ -2395,13 +2463,19 @@ export function createBroker({
     const sessionId = data.sessionID ?? data.form?.sessionID;
     if (event?.type) sessionList.onEvent(hostId, event);
     if (event?.type && sessionId) followWork(hostId, sessionId, { type: event.type, data });
-    if (event?.type === 'session.created' && brainChat(hostId, data.info?.parentID ?? data.parentID)) {
+    const parentId = event?.type === 'session.created' ? (data.info?.parentID ?? data.parentID) : undefined;
+    if (parentId && (brainChat(hostId, parentId) || leftBrains.has(workKey(hostId, parentId)))) {
       followBrainChild(hostId, data);
       return;
     }
     if (!sessionId) return;
     if (brainChat(hostId, sessionId)) {
       onBrainEvent(hostId, event);
+      return;
+    }
+    const left = leftBrains.get(workKey(hostId, sessionId));
+    if (left) {
+      onLeftBrainEvent(left, hostId, { type: event.type, data });
       return;
     }
     const ownSession =
