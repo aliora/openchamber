@@ -396,8 +396,8 @@ export function createBroker({
   const shownThisTurn = new Set();
 
   /**
-   * Puts files into the conversation: pictures, clips and documents as one line, an HTML or SVG file as a page. Files
-   * with their own captions get lines of their own. `quiet` leaves out why a file could not be shown.
+   * Puts files into the conversation: pictures, clips and documents as one line, an HTML or SVG file as a page. Pictures
+   * stand side by side; other files with captions of their own get lines of their own. `quiet` leaves out why a file could not be shown.
    */
   const showFiles = async (files, { quiet = false, title = '' } = {}) => {
     const lines = [];
@@ -418,13 +418,16 @@ export function createBroker({
         continue;
       }
       const line = lines.at(-1);
-      if (line && (!caption || line.caption === caption)) line.items.push(item);
-      else lines.push({ caption: caption || title, items: [item] });
+      const isPictures = item.kind === 'image' && line?.items.every(({ kind }) => kind === 'image');
+      if (line && (!caption || line.captions.includes(caption) || isPictures)) {
+        line.items.push(item);
+        if (caption && !line.captions.includes(caption)) line.captions.push(caption);
+      } else lines.push({ captions: [caption || title].filter(Boolean), items: [item] });
       if (hostId === LOCAL_HOST_ID && mediaKindOf(shownPath)) {
         broadcastOverlay({ type: 'media', id: nextId('media'), jobId: null, kind: item.kind === 'image' ? 'image' : 'video', url: mediaUrl({ path: shownPath, directory: path.dirname(shownPath) }), caption: caption || item.name });
       }
     }
-    for (const { caption, items } of lines) writeMediaLine('vega', items, caption, { source: 'brain' });
+    for (const { captions, items } of lines) writeMediaLine('vega', items, captions.join(' · '), { source: 'brain' });
     if (quiet) return;
     for (const [name, error] of problems) transcript('vega', `${name} gösterilemedi: ${error}.`, true, undefined, { source: 'system', flags: [] });
   };
@@ -2189,10 +2192,10 @@ export function createBroker({
         return;
       case 'text':
         if (Array.isArray(message.files) && message.files.length > 0) {
-          void handleFiles(ws, String(message.text ?? '').trim(), message.files.slice(0, MAX_SHOWN_FILES)).catch((error) => logger.warn('[vega] sent files were not taken:', error.message));
+          void handleFiles(ws, String(message.text ?? '').trim(), message.files.slice(0, MAX_SHOWN_FILES), { share: message.share === true }).catch((error) => logger.warn('[vega] sent files were not taken:', error.message));
           return;
         }
-        void handleText(ws, String(message.text ?? '').trim());
+        void handleText(ws, String(message.text ?? '').trim(), { share: message.share === true });
         return;
       case 'utterance':
         void handleUtterance(ws, message);
@@ -2221,7 +2224,9 @@ export function createBroker({
   const speakingElsewhere = (ws) =>
     Boolean(owner) && owner !== ws && clients.get(owner)?.clientId !== clients.get(ws)?.clientId;
 
-  const claimOwner = (ws) => {
+  /** Words and files from a phone's share menu come over a line of their own, which must not take the call from the app. */
+  const claimOwner = (ws, { share = false } = {}) => {
+    if (share && owner) return;
     if (owner === ws) return;
     owner = ws;
     micMuted = false;
@@ -2307,14 +2312,14 @@ export function createBroker({
   };
 
   /** Files the user sent, with or without words. The brain gets the paths; the line keeps only ids. */
-  const handleFiles = async (ws, text, ids) => {
+  const handleFiles = async (ws, text, ids, from) => {
     const files = media ? await media.received(ids) : [];
     if (files.length === 0) {
       send(ws, { type: 'error', message: 'Dosya sunucuya ulaşmadı, yeniden gönder.' });
-      if (text) await handleText(ws, text);
+      if (text) await handleText(ws, text, from);
       return;
     }
-    claimOwner(ws);
+    claimOwner(ws, from);
     const live = await wake();
     const names = files.map(({ item }) => item.name).join(', ');
     conversationLog.write('user', { text: text || names, typed: true });
@@ -2331,9 +2336,9 @@ export function createBroker({
     } else await handleToolCall({ name: 'delegate', args: { request: task } });
   };
 
-  const handleText = async (ws, text) => {
+  const handleText = async (ws, text, from) => {
     if (!text) return;
-    claimOwner(ws);
+    claimOwner(ws, from);
     const live = await wake();
     conversationLog.write('user', { text, typed: true });
     if (brain) {

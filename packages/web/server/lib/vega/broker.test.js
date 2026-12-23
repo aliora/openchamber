@@ -2657,6 +2657,28 @@ describe('brain forwarding', () => {
     expect(JSON.stringify(env.ws.messages)).not.toContain(env.dir);
   });
 
+  it('puts pictures with their own captions side by side, and another kind of file on its own line', async () => {
+    const env = await withOutput({ 'a.png': PIXEL, 'b.png': PIXEL, 'c.csv': 'x,y' });
+    await hear(env.voice, 'ikisini göster');
+    env.hosts.messagesReply = { messages: [{ text: `<dosya ad="Önce">${env.out}/a.png</dosya><dosya ad="Sonra">${env.out}/b.png</dosya><dosya ad="Tablo">${env.out}/c.csv</dosya>` }] };
+    await succeed(env);
+    await waitFor(() => mediaOf(env.ws).length === 2);
+    expect(mediaOf(env.ws).map(({ text, media }) => [text, media.map(({ name }) => name)])).toEqual([['Önce · Sonra', ['a.png', 'b.png']], ['Tablo', ['c.csv']]]);
+  });
+
+  it('takes files from the share menu without taking the call from the app', async () => {
+    const env = await withOutput({});
+    env.ws.say({ type: 'text', text: 'merhaba' });
+    await waitFor(() => env.brain.sent.length === 1);
+    const sheet = env.connect();
+    const { id } = await env.broker.media.begin({ name: 'a.png', size: PIXEL.length });
+    await env.broker.media.append(id, 0, Readable.from([PIXEL]));
+    sheet.say({ type: 'text', text: 'buna bak', files: [id], share: true });
+    await waitFor(() => mediaOf(env.ws).length === 1);
+    expect(env.ws.lastState().reason).not.toBe('başka cihazda');
+    expect(sheet.lastState().reason).toBe('başka cihazda');
+  });
+
   it('asks for a file again when it did not arrive, and still passes the words on', async () => {
     const env = await withOutput({});
     env.ws.say({ type: 'text', text: 'bu ne', files: ['yok'] });

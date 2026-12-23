@@ -134,7 +134,8 @@ Files travel over HTTP, by id (`media-routes.js`, behind the sign-in of `/api`):
   `PUT /api/vega/media/:id?offset=` with the bytes from there, in as many parts as
   the client likes, answers `{id, offset}` and after the last one `item` too. A part
   that starts elsewhere gets 409 `{code: 'offset', offset}`: go on from there. The
-  finished ids go in `text.files`. At most 200 MB a file.
+  finished ids go in `text.files`. At most 200 MB a file. `text.share: true` marks what
+  came from a phone's share menu: it does not take the call from the client that has it.
 - An error is `{error, code}`: 410 `gone`, 403 `refused` (a key in the text),
   502 `unreachable` (the other machine), 413 `too-large`, 503 `stopped`. A 404 means
   a server older than the route.
