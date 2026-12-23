@@ -185,6 +185,8 @@ describe('chats', () => {
 
     await move('chat.new');
     expect(client.screen()).toEqual([]);
+    const told = client.messages.slice(0, client.messages.indexOf(client.last('history')));
+    expect(told.findLast(({ type }) => type === 'chats').activeId).toBe(chats.activeId);
     const asked = await ask('Kedimin adı ne?');
     expect(asked.sessionId).toBe('ses_2');
     expect(asked.prompt).not.toContain('Pamuk');

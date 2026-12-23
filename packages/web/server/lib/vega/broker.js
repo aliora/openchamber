@@ -1227,6 +1227,7 @@ export function createBroker({
     else startConversation();
     if (brain && desk.cards.isSessionBusy) brainRequestId = nextId('brain');
     phoneBridge.loadCards(savedPhoneCards());
+    desk.publish();
     broadcast(historyMessage() ?? { type: 'history', lines: [] });
     broadcastWork({ type: 'work', cards: desk.cards.list() });
     broadcastPhone({ type: 'phone.cards', cards: phoneBridge.cards() });

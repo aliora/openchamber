@@ -75,6 +75,7 @@ export function createChatDesk({ chats, now, savedWork, publishCard, saveCard, p
     /** Something happened in a chat that is not on the screen. */
     notice(kind, text) {
       const chat = chats.get(chats.here);
+      publish();
       publishNotice({ type: 'chat.notice', chatId: chat.id, name: chat.name, kind, text: String(text).replace(/\s+/g, ' ').trim().slice(0, MAX_NOTICE_CHARS) });
     },
     /** One chat's jobs move that chat's cards. */
