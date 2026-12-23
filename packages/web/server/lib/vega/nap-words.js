@@ -5,16 +5,16 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
 /** How speech recognition writes the name when it mishears it. */
-const NAMES = new Set(['vega', 'vegaa', 'vegas', 'veka', 'weka', 'wega', 'vego', 'vegan', 'bega', 'beka', 'vegam', 'vegacim']);
-const FILLERS = new Set(['hey', 'hadi', 'haydi', 'tamam', 'peki', 'ok', 'lutfen', 'artik', 'simdi', 'sen', 'biraz', 'bakalim', 'canim', 'ya', 'hemen', 've']);
+const NAMES = new Set(['vega', 'vegaa', 'vegas', 'veka', 'weka', 'wega', 'vego', 'vegan', 'bega', 'beka', 'vegam', 'vegacim', 'mega']);
+const FILLERS = new Set(['hey', 'hadi', 'haydi', 'tamam', 'peki', 'ok', 'okay', 'lutfen', 'artik', 'simdi', 'sen', 'biraz', 'bakalim', 'canim', 'ya', 'hemen', 've']);
 
 const SLEEP_PHRASES = new Set([
-  'uyu', 'uyuu', 'uyuuu', 'u yu', 'uyuy', 'git uyu', 'uyu uyu', 'uyusana', 'uyuyabilirsin', 'uyuyabilir misin', 'uyumaya basla', 'uyumaya gec', 'uyku modu',
+  'uyu', 'uyuu', 'uyuuu', 'u yu', 'uyuy', 'git uyu', 'uyu uyu', 'uyusana', 'uyuyabilirsin', 'uyuya bilirsin', 'uyuyabilir misin', 'uyumaya basla', 'uyumaya gec', 'uyku modu',
   'uyku moduna gec', 'uyku moduna gir', 'uyku modunu ac', 'uyku moduna gecebilirsin', 'uykuya gec', 'uykuya dal', 'uykuya gir', 'uykuya yat',
 ]);
-const WAKE_PHRASES = new Set(['uyan', 'uyann', 'u yan', 'uyan uyan', 'uyansana', 'uyanabilirsin', 'uyanir misin', 'uyanabilir misin', 'uykudan uyan', 'uyku modundan cik', 'uyku modunu kapat']);
+const WAKE_PHRASES = new Set(['uyan', 'uyann', 'u yan', 'uyan uyan', 'uyansana', 'uyanabilirsin', 'uyan bilirsin', 'uyanir misin', 'uyanabilir misin', 'uykudan uyan', 'uyku modundan cik', 'uyku modunu kapat']);
 /** Real words of their own that the order is misheard as; they count only together with the name. */
-const SLEEP_MISHEARD = new Set(['oyu', 'uyo', 'uyur', 'uyum', 'huyu', 'suyu']);
+const SLEEP_MISHEARD = new Set(['oyu', 'uyo', 'uy', 'uyur', 'uyum', 'huyu', 'suyu']);
 const WAKE_MISHEARD = new Set(['uyar', 'oyan', 'uyen', 'ayan', 'uya', 'duyan']);
 
 const UNITS = { bir: 1, iki: 2, uc: 3, dort: 4, bes: 5, alti: 6, yedi: 7, sekiz: 8, dokuz: 9 };

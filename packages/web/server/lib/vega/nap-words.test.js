@@ -11,12 +11,12 @@ describe('order to sleep', () => {
     'Uyu', 'uyu.', 'UYU!', 'Vega uyu', 'Vega, uyu.', 'Uyu Vega.', 'Hey Vega, uyu artık.', 'Tamam, uyu.', 'Hadi sen uyu', 'Uyu uyu',
     'Uyku modu', 'Uyku moduna geç.', 'Vega uyku moduna gir', 'Uyku modunu aç', 'Uykuya geç', 'Vega git uyu', 'Uyuyabilirsin.', 'Artık uyuyabilirsin Vega', 'Lütfen uyu', 'Uyusana',
     // As speech recognition writes it.
-    'Veka uyu', 'Vegas uyu', 'Bega, uyu', 'U yu', 'Uyuu', 'Vega oyu.', 'Vega uyo', 'Vega uyur', 'Vega huyu',
+    'Veka uyu', 'Vegas uyu', 'Bega, uyu', 'U yu', 'Uyuu', 'Vega oyu.', 'Vega uyo', 'Vega uyur', 'Vega huyu', 'Mega uyu', 'Vega uy artık', 'Okay Vega uyuya bilirsin',
   ])('is heard in "%s"', (sentence) => expect(sleepOrder(sentence, FROM)).toEqual({}));
 
   it.each([
     'Çocuklar uyudu mu?', 'Bugün az uyudum.', 'Uyudun mu?', 'Uyuyor musun?', 'Uyuma.', 'Uyuma Vega', 'Vega uyuma sakın', 'Uyku', 'Uykum geldi.', 'Ben uyuyorum artık.',
-    'Bebeği uyut.', 'Uygulama uyku modunda pil yiyor mu?', 'Uyku modu nasıl çalışıyor?', 'Mac uyku moduna geçti mi?', 'Uyku modunu kapat', 'Uyku modu için bir test yaz', 'Bana uyu deme.', 'Uyu dedim ona', 'Uyumlu mu?', 'Buna uy.',
+    'Bebeği uyut.', 'Uygulama uyku modunda pil yiyor mu?', 'Uyku modu nasıl çalışıyor?', 'Mac uyku moduna geçti mi?', 'Uyku modunu kapat', 'Uyku modu için bir test yaz', 'Bana uyu deme.', 'Uyu dedim ona', 'Uyumlu mu?', 'Buna uy.', 'Uy', 'Mega',
     'Bu kurala uyuyor mu?', 'Bir saat uyudum.', 'Yediye kadar uyudum', 'Yediye kadar bitir', 'Saat yediye kadar uyuyacağım', 'Kaç saat uyumalıyım?', 'Oyu', 'Oyu kime verdin?', 'Suyu', 'Suyu kapat', 'Uyur', 'Uyan', 'Vega', 'Tamam.', '', '...',
     'Mavi saat uyu', 'Yüz saat uyu', 'Otuz beşe kadar uyu',
   ])('is not heard in "%s"', (sentence) => expect(sleepOrder(sentence, FROM)).toBeNull());
@@ -53,7 +53,7 @@ describe('order to wake', () => {
   it.each([
     'Uyan', 'uyan.', 'UYAN!', 'Vega uyan', 'Vega, uyan.', 'Uyan Vega', 'Hey Vega uyan', 'Hadi uyan', 'Hadi uyan artık Vega', 'Uyan uyan',
     'Uyanabilirsin', 'Vega uyanabilirsin artık', 'Uyansana', 'Uyanır mısın?', 'Uykudan uyan', 'Uyku modundan çık', 'Uyku modunu kapat',
-    'Veka uyan', 'Vegas uyan', 'U yan', 'Vega uyar', 'Vega oyan', 'Wega, uyan',
+    'Veka uyan', 'Vegas uyan', 'U yan', 'Vega uyar', 'Vega oyan', 'Wega, uyan', 'Mega uyan', 'Okay Vega uyan bilirsin',
   ])('is heard in "%s"', (sentence) => expect(isWakeOrder(sentence)).toBe(true));
 
   it.each([

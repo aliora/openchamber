@@ -19,9 +19,9 @@ struct NapEar {
 
 /// The order to wake Vega. The words are those of `isWakeOrder` in `packages/web/server/lib/vega/nap-words.js`.
 enum WakeWord {
-    private static let names: Set = ["vega", "vegaa", "vegas", "veka", "weka", "wega", "vego", "vegan", "bega", "beka", "vegam", "vegacim"]
-    private static let fillers: Set = ["hey", "hadi", "haydi", "tamam", "peki", "ok", "lutfen", "artik", "simdi", "sen", "biraz", "bakalim", "canim", "ya", "hemen", "ve"]
-    private static let phrases: Set = ["uyan", "uyann", "u yan", "uyan uyan", "uyansana", "uyanabilirsin", "uyanir misin", "uyanabilir misin",
+    private static let names: Set = ["vega", "vegaa", "vegas", "veka", "weka", "wega", "vego", "vegan", "bega", "beka", "vegam", "vegacim", "mega"]
+    private static let fillers: Set = ["hey", "hadi", "haydi", "tamam", "peki", "ok", "okay", "lutfen", "artik", "simdi", "sen", "biraz", "bakalim", "canim", "ya", "hemen", "ve"]
+    private static let phrases: Set = ["uyan", "uyann", "u yan", "uyan uyan", "uyansana", "uyanabilirsin", "uyan bilirsin", "uyanir misin", "uyanabilir misin",
                                        "uykudan uyan", "uyku modundan cik", "uyku modunu kapat"]
     /// Real words of their own that dictation mishears the order as; they count only together with the name.
     private static let misheard: Set = ["uyar", "oyan", "uyen", "ayan", "uya", "duyan"]

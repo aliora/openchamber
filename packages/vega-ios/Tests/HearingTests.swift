@@ -39,7 +39,7 @@ struct NapEarTests {
     @Test(arguments: [
         "Uyan", "uyan.", "UYAN!", "Vega uyan", "Vega, uyan.", "Uyan Vega", "Hey Vega uyan", "Hadi uyan", "Hadi uyan artık Vega", "Uyan uyan",
         "Uyanabilirsin", "Vega uyanabilirsin artık", "Uyansana", "Uyanır mısın?", "Uykudan uyan", "Uyku modundan çık", "Uyku modunu kapat",
-        "Veka uyan", "Vegas uyan", "U yan", "Vega uyar", "Vega oyan", "Wega, uyan",
+        "Veka uyan", "Vegas uyan", "U yan", "Vega uyar", "Vega oyan", "Wega, uyan", "Mega uyan", "Okay Vega uyan bilirsin",
     ])
     func hearsTheOrder(_ sentence: String) { #expect(WakeWord.isHeard(in: sentence)) }
 
