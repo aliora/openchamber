@@ -337,6 +337,20 @@ describe('fallback voice without its own model', () => {
     expect(env.synthesize).toHaveBeenCalledTimes(2);
   });
 
+  it('goes on with the next part when one has no sound', async () => {
+    const env = setup({
+      withThink: false,
+      synthesize: async (text) => {
+        if (text === 'Bir.') throw new Error('no voice');
+        return Buffer.alloc(50 * 48);
+      },
+    });
+    await env.session.connect();
+    env.session.speak('Bir. İki. Üç.');
+    await waitFor(() => env.events.some((event) => event.name === 'turnComplete'));
+    expect(env.said()).toEqual([' İki. Üç.']);
+  });
+
   it('synthesizes the first sentence and the rest at once and plays them in order', async () => {
     const pending = [];
     const env = setup({

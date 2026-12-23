@@ -41,22 +41,30 @@ export function createSpeechOut({ primary, primaryStream, fallback, onFallback =
   let primaryRetryAt = 0;
   let fellBack = false;
 
-  const useFallback = (reason, text) => {
+  /** The local voice may still be downloading; a pause for Gemini must not leave the line without any voice. */
+  const useFallback = async (reason, text) => {
+    let pcm;
+    try {
+      pcm = await fallback(text);
+    } catch (error) {
+      if (!primary) throw error;
+      return { pcm: await primary(text), primary: true };
+    }
     if (!fellBack) {
       fellBack = true;
       onFallback(reason);
     }
-    return fallback(text);
+    return { pcm, primary: false };
   };
 
   const fresh = async (text) => {
-    if (!primary) return { pcm: await useFallback('no Gemini text-to-speech', text), primary: false };
-    if (now() < primaryRetryAt) return { pcm: await fallback(text), primary: false };
+    if (!primary) return useFallback('no Gemini text-to-speech', text);
+    if (now() < primaryRetryAt) return useFallback('Gemini text-to-speech is paused', text);
     try {
       return { pcm: await primary(text), primary: true };
     } catch (error) {
       primaryRetryAt = now() + PRIMARY_RETRY_AFTER_MS;
-      return { pcm: await useFallback(error.message, text), primary: false };
+      return useFallback(error.message, text);
     }
   };
 
@@ -74,7 +82,7 @@ export function createSpeechOut({ primary, primaryStream, fallback, onFallback =
     } catch (error) {
       primaryRetryAt = now() + PRIMARY_RETRY_AFTER_MS;
       // Half a sentence is already out; saying it again in another voice is worse than leaving the rest to the screen.
-      if (!started) yield await useFallback(error.message, text);
+      if (!started) yield (await useFallback(error.message, text)).pcm;
     }
   };
 

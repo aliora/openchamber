@@ -37,6 +37,32 @@ describe('createSpeechOut', () => {
     expect(onFallback).toHaveBeenCalledTimes(1);
   });
 
+  it('asks Gemini again during the pause when the local voice cannot speak', async () => {
+    const primary = vi.fn(async (text) => pcmOf('gemini', text));
+    primary.mockRejectedValueOnce(new Error('Gemini TTS HTTP 500'));
+    const fallback = vi.fn(async () => {
+      throw new Error('TTS model is downloading');
+    });
+    const onFallback = vi.fn();
+    const speechOut = createSpeechOut({ primary, fallback, onFallback });
+    expect(await speechOut.synthesize('Bir.')).toEqual(pcmOf('gemini', 'Bir.'));
+    expect(await speechOut.synthesize('İki.')).toEqual(pcmOf('gemini', 'İki.'));
+    expect(onFallback).not.toHaveBeenCalled();
+  });
+
+  it('reads the whole sentence when the stream fails before its first sound and the local voice cannot speak', async () => {
+    const primaryStream = vi.fn(() => {
+      throw new Error('Gemini TTS HTTP 500');
+    });
+    const fallback = vi.fn(async () => {
+      throw new Error('TTS model is downloading');
+    });
+    const speechOut = createSpeechOut({ primary: async (text) => pcmOf('gemini', text), primaryStream, fallback });
+    const pieces = [];
+    for await (const piece of speechOut.speak('Bir.')) pieces.push(piece);
+    expect(pieces).toEqual([pcmOf('gemini', 'Bir.')]);
+  });
+
   it('speaks everything locally without Gemini and does not warm', async () => {
     const fallback = vi.fn(async (text) => pcmOf('local', text));
     const onFallback = vi.fn();
