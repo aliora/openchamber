@@ -5,6 +5,8 @@ struct VegaApp: App {
     @State private var conversation = PairedHostStore.load().map { Conversation(host: $0) }
     @Environment(\.scenePhase) private var scenePhase
 
+    init() { DeviceWork.showBannersInApp() }
+
     var body: some Scene {
         WindowGroup {
             Group {

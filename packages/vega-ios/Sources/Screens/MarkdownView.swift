@@ -130,9 +130,9 @@ private struct MarkdownTable: View {
                 }
             }
             .font(.subheadline)
+            .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 14))
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 14))
         .clipShape(.rect(cornerRadius: 14))
     }
 

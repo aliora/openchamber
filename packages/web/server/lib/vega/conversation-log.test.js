@@ -28,6 +28,12 @@ describe('createConversationLog', () => {
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
   });
 
+  it('gives back each phone card as it last was', () => {
+    const log = createConversationLog({ dir: tempDir(), now: () => NOON });
+    for (const [id, state] of [['a', 'done'], ['b', 'done'], ['a', 'undone']]) log.write('phone', { card: { id, state } });
+    expect(log.readHistory().phone).toEqual([{ id: 'b', state: 'done' }, { id: 'a', state: 'undone' }]);
+  });
+
   it('gives back each work card as it last was, without the ones taken back', () => {
     const log = createConversationLog({ dir: tempDir(), now: () => NOON });
     const save = (id, status) => log.write('work', { card: { id, status, title: id, steps: [] } });
@@ -159,7 +165,7 @@ describe('createConversationLog masking', () => {
 
   it('reads an empty history when nothing was logged and skips a torn line', () => {
     const dir = tempDir();
-    expect(createConversationLog({ dir }).readHistory()).toEqual({ lines: [], summary: null, work: [] });
+    expect(createConversationLog({ dir }).readHistory()).toEqual({ lines: [], summary: null, work: [], phone: [] });
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, '2026-12-20.jsonl'), '{"type":"line","id":"x","role":"user","text":"tam"}\n{"type":"li');
     expect(createConversationLog({ dir, now: () => NOON }).readHistory().lines.map((line) => line.id)).toEqual(['x']);
@@ -193,7 +199,7 @@ describe('createConversationLog masking', () => {
     log.clear();
 
     expect(fs.readdirSync(dir)).toEqual(['notes.txt']);
-    expect(log.readHistory()).toEqual({ lines: [], summary: null, work: [] });
+    expect(log.readHistory()).toEqual({ lines: [], summary: null, work: [], phone: [] });
     log.write('line', { id: 'b', role: 'user', text: 'yeni' });
     expect(log.readHistory().lines.map((line) => line.id)).toEqual(['b']);
     expect(fs.statSync(path.join(dir, '2026-12-20.jsonl')).mode & 0o777).toBe(0o600);

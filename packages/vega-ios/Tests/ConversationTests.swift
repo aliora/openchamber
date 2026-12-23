@@ -78,35 +78,69 @@ struct ChatTests {
 
 @MainActor
 struct ApprovalTests {
-    private func permission(_ id: String = "i1", irreversible: Bool) -> PendingItem {
-        PendingItem(id: id, jobId: "j", kind: "permission", title: "Sil", irreversible: irreversible)
+    private static let mail = PendingItem.Today(recipients: ["a@example.com"])
+
+    private func permission(_ id: String = "i1", irreversible: Bool = true, today: PendingItem.Today? = nil) -> PendingItem {
+        PendingItem(id: id, jobId: "j", kind: "permission", title: "Sil", irreversible: irreversible, today: today)
     }
 
-    private func approval(_ identity: Identity, sent: @escaping (ClientMessage) -> Void) -> Approval {
-        let approval = Approval { _ in identity }
-        approval.send = { sent($0); return true }
+    private func approval(_ identity: Identity, isOnScreen: Bool = true, sent: @escaping (String) -> Void) -> Approval {
+        let approval = Approval(identify: { _ in identity }, isOnScreen: { isOnScreen })
+        approval.send = { sent($0.json); return true }
         return approval
     }
 
     @Test(arguments: [Identity.refused, .unprotected])
-    func irreversibleNeedsFaceID(_ identity: Identity) async {
-        var sent = 0
-        let approval = approval(identity) { _ in sent += 1 }
-        approval.pendingChanged(permission(irreversible: true))
-        await approval.approve(always: false)
-        await approval.approve(always: true)
-        #expect(sent == 0 && approval.item != nil)
+    func nothingIsSentWithoutFaceID(_ identity: Identity) async {
+        var sent: [String] = []
+        let approval = approval(identity) { sent.append($0) }
+        approval.pendingChanged(permission(today: Self.mail))
+        await approval.approve()
+        await approval.approve(.today)
+        await approval.approveAloud("i1")
+        #expect(sent.isEmpty && approval.item != nil)
         approval.deny()
-        #expect(sent == 1 && approval.item == nil)
+        #expect(sent.count == 1 && sent[0].contains(#""decision":"deny""#) && approval.item == nil)
+    }
+
+    @Test func todayIsSentAfterFaceIDOnlyWhereTheHostOffersIt() async {
+        var sent: [String] = []
+        let approval = approval(.confirmed) { sent.append($0) }
+        approval.pendingChanged(permission())
+        await approval.approve(.today)
+        await approval.approve(.always)
+        #expect(sent.isEmpty && approval.widerScope == nil)
+        approval.pendingChanged(permission("i2", today: Self.mail))
+        await approval.approve(.today)
+        #expect(sent == [#"{"decision":"approve","itemId":"i2","jobId":"j","method":"faceid","scope":"today","type":"approve"}"#])
+    }
+
+    @Test func aSpokenYesAsksForFaceIDAndOnlyForTheCardOnScreen() async {
+        var sent: [String] = []
+        let approval = approval(.confirmed) { sent.append($0) }
+        approval.pendingChanged(permission())
+        await approval.approveAloud("another")
+        #expect(sent.isEmpty)
+        await approval.approveAloud("i1")
+        #expect(sent.count == 1 && !sent[0].contains("scope"))
+    }
+
+    @Test func aLockedPhoneLeavesTheCardWaiting() async {
+        var sent = 0
+        let approval = approval(.confirmed, isOnScreen: false) { _ in sent += 1 }
+        approval.pendingChanged(permission())
+        await approval.approveAloud("i1")
+        await approval.approve()
+        #expect(sent == 0 && approval.item != nil && approval.phase == .idle)
     }
 
     @Test func everyRequestAsksAgain() async {
         var asked = 0
-        let approval = Approval { _ in asked += 1; return .confirmed }
+        let approval = Approval(identify: { _ in asked += 1; return .confirmed }, isOnScreen: { true })
         approval.send = { _ in true }
         for id in ["i1", "i2"] {
-            approval.pendingChanged(permission(id, irreversible: true))
-            await approval.approve(always: false)
+            approval.pendingChanged(permission(id))
+            await approval.approve()
         }
         #expect(asked == 2)
     }
@@ -114,27 +148,18 @@ struct ApprovalTests {
     @Test func oneGlanceNeverApprovesTheNextRequest() async {
         var sent = 0
         var swap: () -> Void = {}
-        let approval = Approval { _ in swap(); return .confirmed }
+        let approval = Approval(identify: { _ in swap(); return .confirmed }, isOnScreen: { true })
         approval.send = { _ in sent += 1; return true }
-        swap = { approval.pendingChanged(self.permission("i2", irreversible: true)) }
-        approval.pendingChanged(permission("i1", irreversible: true))
-        await approval.approve(always: false)
+        swap = { approval.pendingChanged(self.permission("i2")) }
+        approval.pendingChanged(permission("i1"))
+        await approval.approve()
         #expect(sent == 0 && approval.item?.id == "i2" && approval.phase == .idle)
-    }
-
-    @Test func anIrreversibleRequestIsNeverApprovedForGood() async {
-        var sent: [ClientMessage] = []
-        let approval = approval(.confirmed) { sent.append($0) }
-        approval.pendingChanged(permission(irreversible: true))
-        #expect(!approval.offersAlways)
-        await approval.approve(always: true)
-        guard case .approve(_, approved: true)? = sent.first else { Issue.record("sent \(sent)"); return }
     }
 
     @Test func aFailedAnswerBringsTheCardBack() async {
         let approval = approval(.confirmed) { _ in }
         approval.pendingChanged(permission(irreversible: false))
-        await approval.approve(always: false)
+        await approval.approve()
         #expect(approval.item == nil)
         approval.answerFailed("i1")
         #expect(approval.item?.id == "i1" && approval.phase == .refused)

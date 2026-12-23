@@ -90,6 +90,10 @@ things the user can want independently:
   and only the session of such an agent allows it, so no other session carries
   its declaration. Direct, never behind Code Mode: the agent's prompt names it,
   and the sessions that see it are the ones that need it.
+- `phone` — the owner's iPhone, for Vega's brain only
+  (`../vega/phone-actions.js`). The MCP endpoint lists it when
+  `phone.isAvailable(sessionId)` says so; the OpenCode plugin never does. Calls
+  go to Vega's phone bridge and not to the control service.
 
 Which tools are on is one answer, `agentToolSelection(settings)` in
 `runtime.js`; the plugin and the MCP endpoint both read it, so a tool switched

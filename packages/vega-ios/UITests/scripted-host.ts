@@ -9,6 +9,7 @@ type Media = { id: string; kind: string; name: string; mime: string; size: numbe
 type Item = {
   id: string; jobId: string; kind: string; title: string; detail: string;
   critical?: boolean; irreversible?: boolean; approvalType?: { kind: string; tool: string; rule: string };
+  fields?: { label: string; value: string }[]; today?: { recipients: string[] };
 };
 type Step = { id: string; text: string; status: string; steps?: Step[] };
 type Card = { id: string; title: string; status: string; startedAt: number; endedAt?: number; steps: Step[] };
@@ -21,10 +22,11 @@ type Outgoing =
   | { type: 'history'; lines: Line[] }
   | { type: 'jobs'; jobs: typeof jobs }
   | { type: 'pending'; item: Item | null }
+  | { type: 'approve.request'; itemId: string }
   | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; nap: Nap | null }
   | ({ type: 'transcript' } & Line);
 type Nap = { since: number; until?: number };
-type Incoming = { type: string; text: string; decision: string; answer: string; files?: string[]; on?: boolean };
+type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; files?: string[]; on?: boolean };
 
 const port = Number(process.argv[2] ?? 3104);
 const LABEL = 'Deneme bilgisayarı';
@@ -40,19 +42,26 @@ const history = [
 ];
 const page = '<h1>Haftalık özet</h1><p>Bu hafta 12 iş bitti.</p><table><tr><th>Proje</th><th>İş</th></tr><tr><td>Ödeme</td><td>7</td></tr><tr><td>Rapor</td><td>5</td></tr></table>'
   + '<p>Ödeme ekranındaki uzun açıklama küçük telefonlarda iki satıra sığmıyordu, metin kısaldı.</p>'.repeat(8);
+const asked = (id: string, title: string, rows: [string, string][], today?: Item['today']): Item => {
+  const fields = rows.map(([label, value]) => ({ label, value }));
+  return { id, jobId: 'vega', kind: 'permission', title, fields, detail: rows.map((row) => row.join(': ')).join('\n'), critical: true, irreversible: true, today };
+};
 const pending = new Map<string, Item>([
   ['izin', { id: 'p1', jobId: 'j1', kind: 'permission', title: 'Eski yedekleri sil', detail: 'rm -rf /srv/yedek/2025-eski-yedekler-ve-gecici-dosyalar', critical: true, irreversible: true, approvalType: { kind: 'tool', tool: 'bash', rule: 'delete' } }],
+  ['mail', asked('g1', 'Başkasına gönderilsin mi?', [['Hesap', 'Gmail deneme'], ['Kime', 'muhasebe@example.com'], ['Konu', 'Haftalık rapor'], ['Metin', 'Merhaba, haftalık rapor ekte. İki ödeme gecikti, ayrıntısı üçüncü sayfada. İyi çalışmalar.'], ['İşlem', 'send message']], { recipients: ['muhasebe@example.com'] })],
+  ['siparis', asked('g2', 'Ödeme veya sipariş yapılsın mı?', [['Hesap', 'Market deneme'], ['Yer', 'Köşe Market'], ['Tutar', '420 TL'], ['Ürün', 'süt, ekmek, yumurta'], ['İşlem', 'place order']])],
   ['soru', { id: 'q1', jobId: 'j1', kind: 'question', title: 'Hangi renk kullanılsın?', detail: 'Turuncu düğme beyaz zeminde daha okunaklı, mavi düğme öteki ekranlarla aynı.' }],
 ]);
 
 // The files of the folder by name; a name like `photo.1200x900.jpg` or `clip.720x1280.6s.mp4` carries the measures.
-const KINDS: Record<string, [kind: string, mime: string]> = {
+type Kind = [kind: string, mime: string];
+const KINDS = new Map<string, Kind>(Object.entries({
   '.png': ['image', 'image/png'], '.jpg': ['image', 'image/jpeg'], '.gif': ['image', 'image/gif'], '.mp4': ['video', 'video/mp4'],
   '.mp3': ['audio', 'audio/mpeg'], '.pdf': ['file', 'application/pdf'], '.csv': ['file', 'text/csv'], '.txt': ['file', 'text/plain'],
-};
+} satisfies { [extension: string]: Kind }));
 const folder = process.argv[3];
-const files = new Map((folder ? readdirSync(folder) : []).filter((name) => KINDS[extname(name)]).sort().map((name) => {
-  const [kind, mime] = KINDS[extname(name)];
+const files = new Map((folder ? readdirSync(folder) : []).filter((name) => KINDS.has(extname(name))).sort().map((name) => {
+  const [kind, mime] = KINDS.get(extname(name))!;
   const [, width, height] = name.match(/\.(\d+)x(\d+)\./) ?? [];
   const duration = name.match(/\.(\d+)s\./)?.[1];
   const item: Media = { id: `f-${name}`, kind, name, mime, size: Bun.file(join(folder, name)).size, ...(width && { width: Number(width), height: Number(height) }), ...(duration && { duration: Number(duration) }) };
@@ -69,8 +78,9 @@ const RICH = [
 
 const serveMedia = async (request: Request, id: string) => {
   if (request.method === 'POST') {
+    // SAFETY: only the UI tests' own app posts here, and it always sends a name and a size.
     const { name, size } = await request.json() as { name: string; size: number };
-    const [kind, mime] = KINDS[extname(name).toLowerCase()] ?? ['file', 'application/octet-stream'];
+    const [kind, mime] = KINDS.get(extname(name).toLowerCase()) ?? ['file', 'application/octet-stream'];
     const item: Media = { id: `u${uploads.size + 1}`, kind, name, mime, size };
     uploads.set(item.id, { item, body: Buffer.alloc(0) });
     return Response.json({ id: item.id, offset: 0 });
@@ -146,7 +156,18 @@ const reset = () => {
   show({ type: 'sessions', hosts: [] });
   show({ type: 'history', lines: talk });
 };
-const scenes: Record<string, () => void | Promise<void>> = {
+/** Shows the owner's face, or a stranger's, to the simulator whose id is in `VEGA_SIMULATOR`. */
+const face = async (result: 'match' | 'nomatch') => {
+  const device = process.env.VEGA_SIMULATOR;
+  if (!device) return;
+  const notify = (...args: string[]) => Bun.$`xcrun simctl spawn ${device} notifyutil ${args}`.quiet();
+  await notify('-s', 'com.apple.BiometricKit.enrollmentChanged', '1');
+  await notify('-p', 'com.apple.BiometricKit.enrollmentChanged');
+  await notify('-p', `com.apple.BiometricKit_Sim.pearl.${result}`);
+};
+// An answered request never comes back, so every showing is a new one.
+let mailId = '';
+const scenes = {
   empty: () => { show({ type: 'jobs', jobs: [] }); show({ type: 'work', cards: [] }); show({ type: 'sessions', hosts: [] }); show({ type: 'history', lines: [] }); },
   talk: () => { reset(); show({ type: 'work', cards: [] }); },
   work: () => { reset(); show({ type: 'work', cards: [card()] }); show({ type: 'sessions', hosts: sessionHosts().slice(1) }); },
@@ -154,6 +175,11 @@ const scenes: Record<string, () => void | Promise<void>> = {
   long: () => { reset(); show({ type: 'work', cards: [card({ title: 'Küçük telefonlarda iki satıra sığmayan ödeme açıklamasını kısalt, satır aralığını aç ve öteki ekranlara da uygula', steps: [...steps, running('s4', 'Bütün ekranların küçük telefon ölçüsündeki görüntülerini tek tek karşılaştırıyor')] })] }); },
   error: () => { reset(); show({ type: 'work', cards: [card({ status: 'error', endedAt: Date.now(), steps: [...steps.slice(0, 2), { id: 's3', text: 'Makineye ulaşılamadı', status: 'error' }] })] }); },
   waiting: () => { reset(); show({ type: 'work', cards: [card({ status: 'waiting', steps: [...steps, { id: 's4', text: 'Onayını bekliyor', status: 'waiting' }] })] }); show({ type: 'pending', item: pending.get('soru')! }); },
+  mail: () => { reset(); show({ type: 'work', cards: [] }); mailId = `g${Date.now()}`; show({ type: 'pending', item: { ...pending.get('mail')!, id: mailId } }); },
+  order: () => { reset(); show({ type: 'work', cards: [] }); show({ type: 'pending', item: pending.get('siparis')! }); },
+  spokenYes: () => show({ type: 'approve.request', itemId: mailId }),
+  'face-match': () => face('match'),
+  'face-nomatch': () => face('nomatch'),
   done: () => { reset(); show({ type: 'work', cards: [finished()] }); show({ type: 'history', lines: [...talk, { id: 'k3', role: 'vega', source: 'manager', text: RESULT, final: true, at: Date.now() }] }); },
   sessions: () => show({ type: 'sessions', hosts: sessionHosts() }),
   listening: () => setState('listening'),
@@ -163,6 +189,15 @@ const scenes: Record<string, () => void | Promise<void>> = {
   timedNap: () => setNap({ since: Date.now(), until: new Date().setHours(23, 30, 0, 0) }),
   awake: () => setNap(null),
   hangup: () => setState('asleep'),
+  // As long as a conversation gets, with rows of very different heights.
+  long: () => {
+    const [images, videos, sounds, documents] = ['image', 'video', 'audio', 'file'].map(mediaOf);
+    const kinds: Array<Partial<Line>> = [{ media: images.slice(0, 1) }, {}, { media: images }, { media: videos }, {}, { media: sounds }, { page: { html: page } }, { media: documents }, {}, { media: images.slice(1, 2) }];
+    show({ type: 'history', lines: Array.from({ length: 200 }, (_, index) => ({
+      id: `long${index}`, role: index % 5 === 1 ? 'user' : 'vega', source: 'manager', final: true, at: Date.now() - (200 - index) * 60_000,
+      text: `Satır ${index + 1}. ${'Uzun bir cevap. '.repeat(index % 7)}`.trim(), ...(index === 199 ? {} : kinds[index % 10]),
+    })) });
+  },
   image: () => showMedia('Ekranın son hali.', mediaOf('image').slice(0, 1)),
   images: () => showMedia('Dört ekran yan yana.', mediaOf('image')),
   video: () => showMedia('Ekran kaydı.', mediaOf('video')),
@@ -221,7 +256,7 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
       return state('asleep');
     case 'approve':
       ask(null);
-      return say('narrator', message.decision === 'approve' ? 'Onayın geldi, iş sürüyor.' : 'Reddettin, iş durdu.');
+      return say('narrator', message.decision === 'approve' ? `Onayın geldi, iş sürüyor. ${message.scope ?? 'once'} ${message.method}` : 'Reddettin, iş durdu.');
     case 'answer':
       ask(null);
       return say('narrator', `Yanıtın iletildi: ${message.answer}`);
@@ -243,7 +278,7 @@ Bun.serve({
   hostname: '127.0.0.1',
   fetch(request, server) {
     const { pathname } = new URL(request.url);
-    const scene = pathname.startsWith('/scene/') && scenes[pathname.slice('/scene/'.length)];
+    const scene = pathname.startsWith('/scene/') && new Map<string, () => void | Promise<void>>(Object.entries(scenes)).get(pathname.slice('/scene/'.length));
     if (scene) {
       void scene();
       return new Response('ok\n');

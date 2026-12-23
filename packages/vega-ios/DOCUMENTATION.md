@@ -28,6 +28,9 @@ TEST_RUNNER_VEGA_PAIRING_LINK="$(cat /tmp/vega-link)" xcodebuild -project Vega.x
 
 The folder holds the sample files of the media scenes; without it they show files that are gone.
 
+`testApprovalCard` also answers Face ID when the scripted computer runs with `VEGA_SIMULATOR=<device id>` and the test with
+`TEST_RUNNER_VEGA_FACE_ID=1`. `TEST_RUNNER_VEGA_SHOT_PREFIX` with `koyu` or `buyuk` in it draws the card dark or large.
+
 Without the link the test is skipped. Its screenshots are attachments in the result bundle.
 
 The scripted computer also shows one state at a time on a connected phone: `curl localhost:3104/scene/work`. The scenes
@@ -45,6 +48,7 @@ are listed in the script; `story` plays a whole piece of work from the question 
 | `Sources/Hearing` | Microphone chunks, sentence boundaries, dictation, and what a nap keeps on the phone |
 | `Sources/Speaking` | Audio session, echo cancellation, and playback |
 | `Sources/Conversation` | Protocol messages, the transcript, approvals, and the conversation state |
+| `Sources/Phone` | What Vega asks of the phone: calendar, reminders, alarms, contacts, places, windows and the device |
 | `Sources/Media` | Files from and to the computer: the cache, the streaming player, uploads, and what waits to be sent |
 | `Sources/Screens` | SwiftUI views |
 | `Sources/Shared` | The live notification's data and buttons, compiled into the app and the extension |
@@ -60,7 +64,15 @@ are listed in the script; `story` plays a whole piece of work from the question 
 - Names in the server's `names` message are given to dictation as context.
 - The app tries local addresses first and the relay second.
 - A sentence that was not sent before a drop is sent once after reconnecting. The server ignores a repeated id.
-- Every irreversible request asks for Face ID or the passcode. It cannot be approved by voice or approved for good.
+- An approval leaves the phone only after Face ID or the passcode, whichever button or spoken yes asked for it. A
+  cancelled or failed check sends nothing and leaves the card open. A refusal needs neither.
+- Face ID is asked for without checking first whether it is available, because that check can briefly say no. Only a phone
+  without a passcode goes on unidentified, and there an irreversible request can only be refused.
+- The computer cannot verify Face ID. It gets the word of the paired app in `method`.
+- The app sends the `confirm` capability. A spoken yes then comes back as `approve.request` and asks for Face ID. While the
+  app is not on screen nothing is asked and the card waits.
+- The card offers "do not ask again today" only when the server sent `today`, and names the people it covers. Work that is
+  asked every time has no such button. The server enforces both.
 - A drawn page runs in a sandboxed frame inside a web view with no stored data. It can report its height and open a
   tapped link.
 - The app sends the `work` capability. Cards then replace the job rows; with an older server it keeps the rows.
@@ -75,6 +87,8 @@ are listed in the script; `story` plays a whole piece of work from the question 
 - A video or a sound plays while it is still being fetched. In a call it plays beside the microphone, and nothing is
   dictated while it is audible.
 - A picture keeps its place from the first moment: the line carries its size.
+- The conversation is a plain `VStack`, not a lazy one: with rows of such different heights the lazy one kept revising its
+  estimate and froze the app. Pictures, posters and pages are held only within one screen of what is visible (`nearScreen`).
 - A picked file is copied, turned into JPEG when it is HEIC or RAW, and sent in 256 KB parts at once. Sending waits for
   all of them. A dropped upload goes on from what the computer has. With an older server the button is not shown.
 - In a call the camera takes only photos, because recording a video would take the microphone.
@@ -89,3 +103,19 @@ are listed in the script; `story` plays a whole piece of work from the question 
   12 times a second instead of 30. A nap outside a call uses no microphone.
 - The share extension reads the paired computer from the shared Keychain group and opens a line of its own. The server
   does not give it the call (`share: true`).
+- The app sends the `phone` capability and answers `phone.call`. `PhoneDesk` finds the handler of the action. A handler
+  checks the call and returns a `PhonePlan`: the words of the card that asks, and the work. The list of actions is in
+  `packages/web/server/lib/vega/phone-actions.js`, and `PhoneTests` fails when an action has no handler. A new ability is a
+  definition there and a handler here.
+- A change runs once per call id. `PhoneLog` writes the id before the work and the result after it, so a call repeated
+  after a drop or a restart gets the first answer.
+- A change leaves a card in the conversation, with Undo when it can be taken back. What Undo needs is stored on the phone.
+  A repeating event, an event with other people in it and a repeating reminder cannot be put back; the card that asks
+  says so.
+- Permission is asked when the work first needs it. After a refusal the card leads to Settings.
+- An event with other people in it is changed only after the owner said yes, because the phone may tell them. EventKit
+  does not say whether a calendar is shared, so an event added to a shared one is seen by the others.
+- Alarms and timers use AlarmKit and ring through silent mode. The app lists only its own; the Clock app's cannot be read.
+- A call, a message and a mail open the system's window, and the owner sends them there.
+- Work that opens a window or asks for a permission needs the app in front. Otherwise the server is told `background`.
+- Clipboard text, contacts and the location go to the computer only when asked for. The server does not log them.

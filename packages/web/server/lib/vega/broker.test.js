@@ -2192,7 +2192,7 @@ describe('conversation history', () => {
     finishSummary({ summary: 'Silinmiş konuşma.' });
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(env.conversationLog.readHistory()).toEqual({ lines: [], summary: null, work: [] });
+    expect(env.conversationLog.readHistory()).toEqual({ lines: [], summary: null, work: [], phone: [] });
   });
 });
 
@@ -2599,6 +2599,34 @@ describe('brain forwarding', () => {
     await succeed(env);
     await waitFor(() => mediaOf(drawing).length === 1 && env.ws.of('media').length === 1);
     expect(drawing.of('media')).toEqual([]);
+  });
+
+  it('still writes down what the brain finishes after the call ended, without waking or speaking', async () => {
+    const env = await withOutput({ 'a.png': PIXEL });
+    await hear(env.voice, 'sayfa çiz, resmi göster');
+    const send = (type, data = {}) => env.hub.emit('local', { type, data: { sessionID: 'ses_b1', id: 'r1', ...data } });
+    env.brain.close = () => {
+      env.brain.isBrain = () => false;
+    };
+    env.ws.say({ type: 'sleep' });
+    await waitFor(() => env.ws.lastState().state === 'asleep');
+    const before = env.voice.spoken.length;
+    send('session.tool.input.started', { name: 'mcp__openchamber__openchamber_render' });
+    send('session.tool.called', { input: { action: 'render.page', parameters: { title: 'Boş disk', widget_code: '<p>12 GB</p>' } } });
+    send('session.tool.success');
+    env.hosts.messagesReply = { messages: [{ text: `Sayfa hazır.<dosya>${env.out}/a.png</dosya>` }] };
+    send('session.execution.succeeded');
+    await waitFor(() => env.ws.of('transcript').some((line) => line.text === 'Sayfa hazır.'));
+    expect(pagesOf(env.ws)).toHaveLength(1);
+    expect(mediaOf(env.ws)).toHaveLength(1);
+    expect(env.ws.lastState().state).toBe('asleep');
+    expect(env.voice.spoken).toHaveLength(before);
+
+    // The session is the user's from here on; what they ask it elsewhere stays out of the conversation.
+    send('session.execution.started');
+    send('session.execution.succeeded');
+    await flush();
+    expect(env.ws.of('transcript').filter((line) => line.text === 'Sayfa hazır.')).toHaveLength(1);
   });
 
   it('says in one sentence which file could not be shown and shows the rest', async () => {
