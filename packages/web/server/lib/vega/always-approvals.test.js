@@ -121,6 +121,14 @@ describe('createAlwaysApprovals', () => {
     expect(bash(command)).toBeNull();
   });
 
+  it('never keeps a yes to a payment, a lock or a bulk change, but keeps one to a mail tool', () => {
+    const typeOf = (tool, input = {}) => permissionType('permission', tool, classifyPermission({ tool, input }, {}));
+    expect(typeOf('mcp__shop__place_order')).toBeNull();
+    expect(typeOf('mcp__home__unlock_door')).toBeNull();
+    expect(typeOf('mcp__mail__batch_label')).toBeNull();
+    expect(typeOf('mcp__mail__send_message')).toMatchObject({ tool: 'mcp__mail__send_message', rule: 'send-outside', irreversible: true });
+  });
+
   it('opens only the programs of an ordinary command, not every ordinary command', () => {
     const store = open();
     store.add(bash('cd app && ls -la'), BY);

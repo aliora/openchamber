@@ -290,6 +290,19 @@ capability ends the nap, because its call button is the only one it has.
   type is never covered). An action that would switch a session to bypass must
   not offer "always approve". The clients no longer send `scope:
   'conversation'`; the grant stays for older ones.
+- The brain asks before it acts for the owner towards others. Its session is
+  guarded (`../engine/DOCUMENTATION.md`, *Guarded sessions*), so a mail, an
+  invitation, a delete, a payment, a lock or a bulk change arrives here as
+  `permission.asked` with `metadata.guard`. `owner-asks.js` holds it and
+  `guard-card.js` words it; the client gets an ordinary `pending` item with
+  `jobId: 'vega'`, `critical` and `irreversible`, which every client since the
+  first iPhone build can show and answer. A spoken yes and the conversation grant
+  never answer it. Sleep and the end of the conversation deny it. "Always
+  approve" covers the same tool under the same rule; payments, locks, bulk
+  changes and tools whose effect the name hides ask every time. Any other
+  permission request of the brain is refused, as before.
+- A brain never opens unguarded: when the host does not confirm the flag,
+  because its OpenChamber is older, `createBrainSession` fails.
 - Activity rows (G4) are screen-only: one per `session.tool.called` of a
   followed job and one per automatic approval. They never reach `injectText`.
 - A job's card names its current step (`job-steps.js`), worded by the client in

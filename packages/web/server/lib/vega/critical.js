@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { guardRule } from '../engine/guard.js';
+
 const READ_ONLY_TOOLS = new Set(['read', 'grep', 'glob', 'list']);
 const SHELL_SYNTAX = /[\n\r|;&<>`]|\$\(|\$\{/;
 const SINGLE_COMMANDS = new Set(['ls', 'cat', 'head', 'tail', 'grep', 'wc', 'df', 'du', 'uptime', 'ps', 'journalctl']);
@@ -621,6 +623,8 @@ const patchText = (input) => patchSchema.safeParse(input?.patchText ?? input?.pa
 
 const classifyIrreversible = (tool, input) => {
   const toolName = tool.toLowerCase();
+  const guarded = guardRule(tool, input);
+  if (guarded) return irreversible(guarded);
   if (toolName === 'bash') return classifyCommand(String(input?.command ?? ''));
   if (toolName === 'write') return String(input?.content ?? '').trim() === '' ? irreversible('delete-empty-write') : null;
   if (toolName === 'apply_patch') {

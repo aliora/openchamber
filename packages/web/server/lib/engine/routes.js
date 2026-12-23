@@ -837,6 +837,9 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
     return undefined;
   };
 
+  // What a guarded session starts is guarded too, or it could hand the call to a child that does not ask.
+  const startsGuarded = async (body) => body.guarded === true || (body.parentID ? (await store.getSession(body.parentID))?.guarded === true : false);
+
   const createSession = async (body, cwd) => {
     if (Object.hasOwn(body, 'accountLabel')) return { error: 'accountLabel is derived from accountId. Remove it and retry.', field: 'accountLabel' };
     if (Object.hasOwn(body, 'accountId') && !accountIdSchema.safeParse(body.accountId).success) return { error: 'accountId must be an account id', field: 'accountId' };
@@ -867,6 +870,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
       model,
       effort: settings.values.effort || adapter.defaultEffort,
       permissionMode,
+      guarded: await startsGuarded(body),
     });
     // The agent and model let other clients show the session's engine
     // before they read the full record.
@@ -1007,6 +1011,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
       permissionMode,
       lean,
       noTools,
+      guarded,
       ...patch
     } = body || {};
     const settings = readSessionSettings(
@@ -1025,6 +1030,8 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
     }
     if (lean !== undefined) values.lean = lean === true;
     if (noTools !== undefined) values.noTools = noTools === true;
+    // Turned on, never off: the session itself can reach this route.
+    if (guarded === true) values.guarded = true;
     return { patch: values };
   };
 
@@ -1109,6 +1116,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
         model: parent.model,
         effort: parent.effort,
         permissionMode: parent.permissionMode,
+        guarded: parent.guarded,
         title: parent.title,
         accountId: parent.accountId ?? 'default',
       }, parent.cwd);
@@ -1429,7 +1437,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
   const allowRestOfChat = (sessionId, requestId) => {
     const isPending = controlBridge.getPendingRequests(sessionId).some((item) => item.requestId === requestId);
     if (!isPending) return false;
-    controlBridge.allowSession(sessionId);
+    controlBridge.allowSession(sessionId, requestId);
     return true;
   };
 

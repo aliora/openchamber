@@ -11,6 +11,7 @@ import { classifyPermission } from './critical.js';
 import { createAccountTools } from './accounts.js';
 import { KEY_REJECTED_PATTERN, describeFailure, failureDetail } from './errors.js';
 import { GROUNDED_TOOLS, correctionText, systemQuestionLevel } from './grounding.js';
+import { guardCard } from './guard-card.js';
 import { buildHistoryContext } from './history-context.js';
 import { LOCAL_HOST_ID } from './hosts.js';
 import { createJobSteps } from './job-steps.js';
@@ -26,6 +27,7 @@ import { compareReading } from './read-drift.js';
 import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
 import { createSessionList } from './session-list.js';
 import { createSessionWatch, formatWatchNews } from './session-watch.js';
+import { createOwnerAsks } from './owner-asks.js';
 import { buildSnapshot, namesToKnow } from './snapshot.js';
 import { ACK_LINES, sanitizeSpeech, splitReply } from './spoken-reply.js';
 import { EXPLAIN_SYSTEM, VEGA_TOOLS, buildSystemInstruction, explainPrompt } from './tools.js';
@@ -305,6 +307,8 @@ export function createBroker({
   // On an open network anyone could drive Vega, so saved rules wait there as the conversation grant does.
   const alwaysHolds = (type) => Boolean(type) && isConversationGrantAllowed() && alwaysApprovals.covers(type);
 
+  const ownerAsks = createOwnerAsks({ publish: () => publishJobs() });
+
   const actionCardItem = () =>
     actionCard && {
       id: actionCard.id,
@@ -316,7 +320,7 @@ export function createBroker({
       irreversible: Boolean(actionCard.action.irreversible),
       approvalType: actionType(actionCard.action) ?? undefined,
     };
-  const currentPending = () => actionCardItem() ?? jobs.list().find((job) => job.pending)?.pending ?? null;
+  const currentPending = () => actionCardItem() ?? ownerAsks.current() ?? jobs.list().find((job) => job.pending)?.pending ?? null;
   const jobSteps = createJobSteps({
     now,
     timers,
@@ -507,6 +511,7 @@ export function createBroker({
     dropGrant(reason);
     conversationId = null;
     conversationOwner = null;
+    ownerAsks.closeAll(reason);
     if (actionCard) {
       actionCard = null;
       publishJobs();
@@ -1550,11 +1555,48 @@ export function createBroker({
     settleState();
   };
 
+  /** A call the brain may not make alone (engine/guard.js). Only the screen answers it; a spoken yes never does. */
+  const askOwner = (hostId, data) => {
+    if (handledPermissions.has(data.id)) return;
+    rememberPermission(data.id);
+    const input = data.metadata.input;
+    const { rule } = classifyPermission({ tool: data.action, input }, settings());
+    const card = guardCard({ rule, tool: data.action, input });
+    const item = {
+      id: data.id,
+      jobId: ACTION_CARD_JOB_ID,
+      kind: 'permission',
+      title: card.title,
+      detail: maskSecrets(card.detail),
+      critical: true,
+      irreversible: true,
+      approvalType: permissionType('permission', data.action, { tier: 'irreversible', rule }) ?? undefined,
+    };
+    const settle = async ({ approved, reason, via = 'screen' }) => {
+      const fields = { ...permissionAuditFields({ hostId, sessionId: data.sessionID, id: ACTION_CARD_JOB_ID }, data), rule, via, decision: approved ? 'once' : 'reject', reason };
+      try {
+        await hosts.replyPermission(hostId, data.sessionID, data.id, fields.decision);
+        audit({ event: 'brain_guard', ...fields, outcome: 'ok' });
+        logApproval({ hostId, id: ACTION_CARD_JOB_ID }, item, via, approved ? 'approve' : 'reject');
+      } catch (error) {
+        logger.warn('[vega] guarded reply failed:', error.message);
+        audit({ event: 'brain_guard', ...fields, outcome: 'reply_failed' });
+        if (approved) injectText('Onay iletilemedi, iş yapılmadı.', { role: 'vega', source: 'system' });
+      }
+    };
+    if (alwaysHolds(item.approvalType)) {
+      void settle({ approved: true, reason: 'always', via: 'always' });
+      return;
+    }
+    ownerAsks.open(item, { subject: hostId, settle });
+    sayApproval(`${item.title} Ekrandan onaylaman gerekiyor.`);
+  };
+
   const onBrainEvent = (hostId, event) => {
     const data = event.data ?? {};
     const toolKey = `${hostId}:${data.sessionID}:${data.id}`;
     if (event.type === 'session.execution.started') brainTakenBack = false;
-    if (brainTakenBack && event.type !== 'permission.asked') return;
+    if (brainTakenBack && !event.type.startsWith('permission.')) return;
     switch (event.type) {
       case 'session.execution.started':
         brainText = '';
@@ -1563,8 +1605,15 @@ export function createBroker({
         settleState();
         return;
       case 'permission.asked':
+        if (data.metadata?.guard) {
+          askOwner(hostId, data);
+          return;
+        }
         logger.warn(`[vega] brain asked for permission (${data.action}); refused`);
         void hosts.replyPermission(hostId, data.sessionID, data.id, 'reject').catch(() => {});
+        return;
+      case 'permission.replied':
+        ownerAsks.forget(data.requestID);
         return;
       case 'session.tool.input.started':
         toolNames.set(toolKey, data.name);
@@ -2515,6 +2564,10 @@ export function createBroker({
       await handleActionCardReply(ws, message);
       return;
     }
+    if (ownerAsks.get(message.itemId)) {
+      await handleOwnerAskReply(ws, message);
+      return;
+    }
     const job = jobs.get(message.jobId);
     const pending = job?.pending;
     if (!pending || pending.id !== message.itemId) {
@@ -2539,8 +2592,19 @@ export function createBroker({
     if (always) await releaseCovered();
   };
 
+  const handleOwnerAskReply = async (ws, message) => {
+    const { item, subject } = ownerAsks.get(message.itemId);
+    if (message.type !== 'approve') return;
+    const approved = message.decision === 'approve';
+    const always = approved && message.scope === 'always';
+    if (always && !addAlwaysApproval(ws, message, { type: item.approvalType, title: item.title, detail: item.detail, host: subject })) return;
+    ownerAsks.answer(item.id, approved);
+    if (always) await releaseCovered();
+  };
+
   /** Requests of the newly always-approved type that were already waiting must not ask again either. */
   const releaseCovered = async () => {
+    for (const { item } of ownerAsks.list()) if (alwaysHolds(item.approvalType)) ownerAsks.answer(item.id, true);
     for (const job of jobs.list()) {
       const { pending } = job;
       if (!pending?.approvalType || !alwaysHolds(pending.approvalType)) continue;
