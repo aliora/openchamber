@@ -132,6 +132,12 @@ struct LiveCallTests {
 }
 
 struct CallPhaseTests {
+    @Test func theRoomDoesNotMakeVegaAskAloudWhileSheWorks() {
+        #expect(!Conversation.asksAloud(during: card("w")))
+        #expect(Conversation.asksAloud(during: card("w", .waiting)))
+        #expect(Conversation.asksAloud(during: nil))
+    }
+
     @Test func listeningIsNotWaitingForTheUser() {
         #expect(CallPhase(.listening, isWaiting: false, hasWork: false) == .listening)
         #expect(CallPhase(.listening, isWaiting: false, hasWork: true) == .listening)
