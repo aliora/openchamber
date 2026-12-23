@@ -7,6 +7,7 @@ import { isString } from '../shared/guards.js';
 import { activityKind, activityLabel, jobStep, stepText } from './activity.js';
 import { createApprovalAudit, maskSecrets } from './approval-audit.js';
 import { approvalTypeOf, permissionType } from './always-approvals.js';
+import { OWN_WORDS } from './brain.js';
 import { classifyPermission } from './critical.js';
 import { createAccountTools } from './accounts.js';
 import { KEY_REJECTED_PATTERN, describeFailure, failureDetail } from './errors.js';
@@ -1255,8 +1256,11 @@ export function createBroker({
     const { utterance, task } = heldTask;
     heldTask = null;
     handedOver = task;
-    forwardUserTurn(task, { utterance });
+    forwardUserTurn(task, { utterance, task: withOwnWords(task, utterance.text) });
   };
+
+  /** The fast model rewrites the request and may add a machine or a detail; the brain also gets what the user said. */
+  const withOwnWords = (task, said) => (normalizeSpoken(task) === normalizeSpoken(said) ? task : `${task}\n${OWN_WORDS} "${said}"`);
 
   /**
    * The user hears something from here on, so the work may start. A sentence said after the answer began is a new

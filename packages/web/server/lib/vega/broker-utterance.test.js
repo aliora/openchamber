@@ -140,7 +140,7 @@ describe('sentences the client heard itself', () => {
     const turn = await hear('u1', 'Diskte ne kadar yer var?');
     turn.onSentence('Hemen bakıyorum.');
     turn.resolve({ status: 'done', text: '', handoff: 'Mac diskindeki boş yeri ölç' });
-    await vi.waitFor(() => expect(brain.sent).toEqual(['Mac diskindeki boş yeri ölç']));
+    await vi.waitFor(() => expect(brain.sent).toEqual(['Mac diskindeki boş yeri ölç\nKullanıcının kendi sözü: "Diskte ne kadar yer var?"']));
     const meanwhile = await hear('u2', 'Bitti mi?');
     expect(meanwhile.snapshot).toContain('Arkada yapılan: Mac diskindeki boş yeri ölç');
     meanwhile.resolve({ status: 'done', text: '', handoff: null });
@@ -477,7 +477,7 @@ describe('sentences the client heard itself', () => {
       expect(second.text).toBe('Loglara bak ama yalnız hatalara');
       await vi.waitFor(() => expect(hosts.interruptSession).toHaveBeenCalledWith('local', 'ses_b'));
       second.resolve({ status: 'done', text: '', handoff: 'Loglardaki hatalara bak' });
-      await vi.waitFor(() => expect(brain.sent).toEqual(['Loglara bak', 'Loglardaki hatalara bak']));
+      await vi.waitFor(() => expect(brain.sent).toEqual(['Loglara bak', 'Loglardaki hatalara bak\nKullanıcının kendi sözü: "Loglara bak ama yalnız hatalara"']));
       emit({ type: 'session.execution.interrupted', data: { sessionID: 'ses_b' } });
       emit({ type: 'session.execution.started', data: { sessionID: 'ses_b' } });
       emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_b' } });

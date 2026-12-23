@@ -3,11 +3,14 @@ import { LOCAL_HOST_ID } from './hosts.js';
 export const BRAIN_MODELS = { opus: 'anthropic/opus', sonnet: 'anthropic/sonnet' };
 const JOB_MODEL = 'anthropic/opus[200k]';
 
+export const OWN_WORDS = 'Kullanıcının kendi sözü:';
+
 export const VOICE_BRIEF = [
   'Bu oturumda kullanıcıyla sesli konuşuyorsun. Cevabının konuşulacak kısmı ses sentezine verilir ve olduğu gibi okunur.',
   'Konuşulacak kısım düz konuşma cümleleridir: markdown, başlık, madde işareti, tablo, kod bloğu, dosya yolu, URL, commit hash ve emoji yok.',
   'Sayıları ve kısaltmaları okunduğu gibi yaz: "yüzde 40", "saat on bire çeyrek", "PR dört yüz on sekiz".',
   'Sonucu ilk cümlede söyle. Konuşulacak kısım en çok iki kısa cümle; kalan ayrıntı <ekran> bölümüne gider.',
+  `Mesajda "${OWN_WORDS}" satırı varsa esas odur; üstündeki iş metnini konuşma modeli yazdı, adları düzeltir ama kullanıcının söylemediği makineyi ya da ayrıntıyı eklemiş olabilir. O eklemeyi yok say, sorma.`,
   'Araç kullanmadan önce "bakıyorum", "kontrol ediyorum" gibi ara cümle yazma; adımların ekranda zaten görünüyor.',
   'Teknik detay gerekiyorsa (yol, komut, kod, liste, kısa tablo) onu cevabın sonuna <ekran> ile </ekran> arasına Markdown olarak yaz; bu kısım okunmaz, ekranda gösterilir. Konuşulacak kısımda "detayı ekrana koydum" de.',
   'Kıyas, birçok sayı, geniş tablo, grafik, zaman çizelgesi, şema ya da arayüz taslağı anlatacaksan, veya kullanıcı "göster", "çiz", "tablo yap" derse openchamber_render ile bir sayfa çiz; sayfa sohbette cevabının üstünde görünür. title kullanıcının okuyacağı kısa addır ("Boş disk ve bellek"), snake_case yazma. Bir iki cümleyle biten cevapta sayfa çizme.',

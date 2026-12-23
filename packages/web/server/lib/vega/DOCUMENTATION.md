@@ -539,6 +539,8 @@ lines and jobs (`startedAt`) are ordered on one clock.
   connects, and a sentence waits for that start. A slow turn is not stopped: it
   finishes unheard, and a sentence said more than 3 s before that goes to the
   brain. Only a turn that has not ended after a minute more is stopped.
+- The fast model rewrites the request it hands over, so the brain also gets the
+  user's sentence on its own line. That sentence decides when the two differ.
 - Of a brain reply only the text after its last tool is spoken and shown. The
   sentences before a tool say what it is about to do, and the card shows that.
 - A line whose cloud voice fails goes to the local voice, and back to the cloud
