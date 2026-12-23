@@ -40,7 +40,7 @@ targets:
         NSSpeechRecognitionUsageDescription: "Söylediklerin telefonda yazıya çevrilir."
         NSCameraUsageDescription: "Eşleştirme kodunu okumak ve Vega'ya fotoğraf göndermek için kamera gerekir."
         NSPhotoLibraryAddUsageDescription: "Vega'nın gösterdiği resim ve videoları Fotoğraflar'a kaydetmek için gerekir."
-        NSFaceIDUsageDescription: "Geri alınamaz işleri onaylamak için Face ID gerekir."
+        NSFaceIDUsageDescription: "Vega'nın senin adına yapacağı işleri onaylamak için Face ID gerekir."
         NSLocalNetworkUsageDescription: "Vega aynı ağdaki bilgisayarına doğrudan bağlanır."
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

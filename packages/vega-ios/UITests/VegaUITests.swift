@@ -170,6 +170,56 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.textFields["composer"].waitForExistence(timeout: 15))
     }
 
+    /// The approval card on every way out. Face ID is answered from outside, see `faceID`.
+    func testApprovalCard() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "onay"
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        let today = app.buttons["Onayla, bugün tekrar sorma"]
+
+        try show("order")
+        XCTAssert(app.buttons["Onayla"].waitForExistence(timeout: 5))
+        XCTAssertFalse(today.exists)
+        shoot("\(name)-siparis")
+        app.buttons["Reddet"].tap()
+        XCTAssert(line("Vega: Reddettin").waitForExistence(timeout: 5))
+
+        try show("mail")
+        XCTAssert(today.waitForExistence(timeout: 5))
+        sleep(1)
+        shoot("\(name)-mail")
+        XCTAssertLessThanOrEqual(app.buttons["Reddet"].frame.maxY, app.textFields["composer"].frame.minY)
+        guard ProcessInfo.processInfo.environment["VEGA_FACE_ID"] != nil else { return }
+
+        today.tap()
+        faceID("nomatch")
+        shoot("\(name)-face-id")
+        let cancel = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons.matching(NSPredicate(format: "label IN {'Vazgeç', 'Cancel', 'İptal'}")).firstMatch
+        if cancel.waitForExistence(timeout: 5) { cancel.tap() }
+        XCTAssert(line("Onaylanmadı, hiçbir şey yapılmadı").waitForExistence(timeout: 10))
+        XCTAssertFalse(line("Vega: Onayın geldi").exists)
+        shoot("\(name)-iptal")
+
+        today.tap()
+        faceID("match")
+        XCTAssert(line("Vega: Onayın geldi, iş sürüyor. today faceid").waitForExistence(timeout: 15))
+        shoot("\(name)-onaylandi")
+
+        try show("mail")
+        try show("spokenYes")
+        faceID("match")
+        XCTAssert(line("Vega: Onayın geldi, iş sürüyor. once faceid").waitForExistence(timeout: 15))
+    }
+
+    /// The scripted host listens for this and shows the face to the simulator.
+    private func faceID(_ result: String) {
+        sleep(2)
+        try? show("face-\(result)")
+    }
+
     /// The whole way from a question to its spoken result; the test's screen recording shows the transitions.
     func testStory() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }

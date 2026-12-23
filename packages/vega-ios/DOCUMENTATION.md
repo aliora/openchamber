@@ -28,6 +28,9 @@ TEST_RUNNER_VEGA_PAIRING_LINK="$(cat /tmp/vega-link)" xcodebuild -project Vega.x
 
 The folder holds the sample files of the media scenes; without it they show files that are gone.
 
+`testApprovalCard` also answers Face ID when the scripted computer runs with `VEGA_SIMULATOR=<device id>` and the test with
+`TEST_RUNNER_VEGA_FACE_ID=1`. `TEST_RUNNER_VEGA_SHOT_PREFIX` with `koyu` or `buyuk` in it draws the card dark or large.
+
 Without the link the test is skipped. Its screenshots are attachments in the result bundle.
 
 The scripted computer also shows one state at a time on a connected phone: `curl localhost:3104/scene/work`. The scenes
@@ -60,7 +63,15 @@ are listed in the script; `story` plays a whole piece of work from the question 
 - Names in the server's `names` message are given to dictation as context.
 - The app tries local addresses first and the relay second.
 - A sentence that was not sent before a drop is sent once after reconnecting. The server ignores a repeated id.
-- Every irreversible request asks for Face ID or the passcode. It cannot be approved by voice or approved for good.
+- An approval leaves the phone only after Face ID or the passcode, whichever button or spoken yes asked for it. A
+  cancelled or failed check sends nothing and leaves the card open. A refusal needs neither.
+- Face ID is asked for without checking first whether it is available, because that check can briefly say no. Only a phone
+  without a passcode goes on unidentified, and there an irreversible request can only be refused.
+- The computer cannot verify Face ID. It gets the word of the paired app in `method`.
+- The app sends the `confirm` capability. A spoken yes then comes back as `approve.request` and asks for Face ID. While the
+  app is not on screen nothing is asked and the card waits.
+- The card offers "do not ask again today" only when the server sent `today`, and names the people it covers. Work that is
+  asked every time has no such button. The server enforces both.
 - A drawn page runs in a sandboxed frame inside a web view with no stored data. It can report its height and open a
   tapped link.
 - The app sends the `work` capability. Cards then replace the job rows; with an older server it keeps the rows.

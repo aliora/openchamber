@@ -1,6 +1,7 @@
 import Foundation
 import LocalAuthentication
 import Observation
+import UIKit
 
 /// Who confirmed that the owner of the phone approves.
 enum Identity {
@@ -23,11 +24,14 @@ final class Approval {
     @ObservationIgnored var send: (ClientMessage) -> Bool = { _ in false }
 
     @ObservationIgnored private let identify: (String) async -> Identity
+    @ObservationIgnored private let isOnScreen: () -> Bool
     @ObservationIgnored private var waiting: PendingItem?
     @ObservationIgnored private var answered: Set<String> = []
 
-    init(identify: @escaping (String) async -> Identity = Approval.askFaceID) {
+    init(identify: @escaping (String) async -> Identity = Approval.askFaceID,
+         isOnScreen: @escaping () -> Bool = { UIApplication.shared.applicationState == .active }) {
         self.identify = identify
+        self.isOnScreen = isOnScreen
     }
 
     func pendingChanged(_ pending: PendingItem?) {
@@ -38,10 +42,11 @@ final class Approval {
         item = next
     }
 
-    func approve(always: Bool) async {
-        guard let item, phase != .authenticating else { return }
+    /// Nothing leaves the phone before the owner is confirmed. A cancelled or failed check leaves the card open.
+    func approve(_ scope: ApprovalScope = .once) async {
+        guard let item, phase != .authenticating, isOnScreen(), scope == .once || scope == widerScope else { return }
         phase = .authenticating
-        let identity = await identify(item.isIrreversible ? "Geri alınamaz işi onayla: \(item.title)" : "Vega'nın isteğini onayla: \(item.title)")
+        let identity = await identify("Vega'nın isteğini onayla: \(item.title)")
         // The host may have asked for something else meanwhile; one glance answers one request.
         guard self.item?.id == item.id else { return }
         switch identity {
@@ -50,16 +55,25 @@ final class Approval {
         case .unprotected where item.isIrreversible:
             phase = .passcodeRequired
         case .confirmed, .unprotected:
-            answer(always && !item.isIrreversible ? .approveAlways(item, faceID: identity == .confirmed) : .approve(item, approved: true))
+            answer(.approve(item, scope, faceID: identity == .confirmed))
         }
     }
 
-    /// A standing approval would let the next one through without Face ID.
-    var offersAlways: Bool { item?.approvalType != nil && item?.isIrreversible == false }
+    /// The user said yes aloud, which asks for Face ID like the button does. A locked phone leaves the card waiting.
+    func approveAloud(_ itemId: String) async {
+        guard item?.id == itemId else { return }
+        await approve()
+    }
+
+    /// What the button between yes and no gives. A standing approval would let the next irreversible one through unseen.
+    var widerScope: ApprovalScope? {
+        if item?.today != nil { return .today }
+        return item?.approvalType != nil && item?.isIrreversible == false ? .always : nil
+    }
 
     func deny() {
         guard let item, phase != .authenticating else { return }
-        answer(.approve(item, approved: false))
+        answer(.deny(item))
     }
 
     /// The host could not carry the answer out: the request still waits.

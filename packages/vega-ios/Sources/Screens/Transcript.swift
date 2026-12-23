@@ -42,7 +42,12 @@ struct Transcript: View {
             if isFollowing { scrollToEnd() }
         }
         .onChange(of: conversation.approval.item?.id ?? conversation.question?.id) { _, waiting in
-            if waiting != nil { scrollToEnd() }
+            guard waiting != nil else { return }
+            // An open keyboard would hide the buttons of the card.
+            if conversation.approval.item != nil {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+            scrollToEnd()
         }
         .overlay { if isEmpty { empty } }
         .overlay(alignment: .bottomTrailing) {

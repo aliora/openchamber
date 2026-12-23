@@ -13,7 +13,7 @@ export function createOwnerAsks({ publish, now = Date.now, timers = globalThis }
     publish();
     return ask;
   };
-  const refuse = (id, reason) => take(id)?.settle({ approved: false, reason });
+  const refuse = (id, reason) => take(id)?.settle({ approved: false, reason, via: 'system' });
 
   return {
     /** The one on the screen: the oldest, so a new question never slides under a finger. */

@@ -309,6 +309,8 @@ final class Conversation {
         case .pending(let item):
             question = item.flatMap { $0.isPermission ? nil : $0 }
             approval.pendingChanged(item)
+        case .approveRequest(let itemId):
+            Task { await approval.approveAloud(itemId) }
         case .error(let text, let itemId):
             tell(text)
             if let itemId { approval.answerFailed(itemId) }
