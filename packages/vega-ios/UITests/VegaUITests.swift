@@ -125,6 +125,7 @@ final class VegaUITests: XCTestCase {
     /// The whole way from a question to its spoken result; the test's screen recording shows the transitions.
     func testStory() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        continueAfterFailure = false
         app.launch()
         pair(link)
         try show("empty")
