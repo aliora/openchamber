@@ -533,8 +533,9 @@ lines and jobs (`startedAt`) are ordered on one clock.
   answers by voice or text). Only its title is remembered and nothing of it is
   spoken; HTML written into a reply becomes a page too. An empty or too large
   page becomes one short line. The pages of one `history` message stay under
-  600 KB, newest first; an older one keeps its title. Sleep closes the brain; a reply read after it is
-  dropped. The older fallback brain below is removed in G23c.
+  600 KB, newest first; an older one keeps its title. Sleep closes the brain; pages,
+  files and words it still brings are written to the conversation, unspoken, until its run and its
+  sub-sessions end (`leftBrains`). The older fallback brain below is removed in G23c.
 - The fast session answers only clients with the `utterance` capability while a
   brain is set. It has no tools and answers from the `DURUM` block sent with
   every sentence: machines, Vega's jobs, open sessions, what waits on the

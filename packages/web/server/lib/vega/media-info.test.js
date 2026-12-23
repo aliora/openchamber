@@ -41,6 +41,18 @@ describe('media info', () => {
     expect(await describeBytes('a.mov', clip(true))).toMatchObject({ width: 1080, height: 1920 });
   });
 
+  it('reads the length of an MP3 with and without a frame count', async () => {
+    const tag = Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 1, 0, ...Buffer.alloc(128)]);
+    const frame = Buffer.alloc(8000);
+    frame.writeUInt32BE(0xfffb5000, 0); // 64 kbit/s, 44100 Hz, stereo
+    expect(await describeBytes('a.mp3', Buffer.concat([tag, frame]))).toMatchObject({ kind: 'audio', duration: 1 });
+    frame.write('Xing', 36, 'latin1');
+    frame.writeUInt32BE(1, 40);
+    frame.writeUInt32BE(383, 44);
+    expect(await describeBytes('a.mp3', Buffer.concat([tag, frame]))).toMatchObject({ duration: 10 });
+    expect(await describeBytes('a.mp3', Buffer.from('no sound'))).toEqual({ kind: 'audio', mime: 'audio/mpeg' });
+  });
+
   it('reads the size of a GIF and leaves a broken picture without one', async () => {
     const gif = Buffer.from('GIF89a\x40\x01\xf0\x00\x00\x00\x00', 'latin1');
     expect(await describeBytes('a.gif', gif)).toMatchObject({ width: 320, height: 240 });

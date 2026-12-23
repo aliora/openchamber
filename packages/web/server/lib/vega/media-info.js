@@ -169,6 +169,34 @@ const wavInfo = (head) => {
   return {};
 };
 
+const MP3_KBPS = {
+  1: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+  2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+};
+const MP3_RATES = [44100, 48000, 32000];
+
+/** The first frame says how many follow; without that count every frame is taken to be as big as the first. */
+const mp3Info = async (read, size) => {
+  const tag = await read(0, 10);
+  let start = 0;
+  if (tag.length === 10 && tag.toString('latin1', 0, 3) === 'ID3') {
+    start = 10 + ((tag[6] & 0x7f) << 21 | (tag[7] & 0x7f) << 14 | (tag[8] & 0x7f) << 7 | (tag[9] & 0x7f));
+  }
+  const frame = await read(start, 64);
+  // Eleven set bits, then the version, then layer III.
+  if (frame.length < 64 || frame[0] !== 0xff || (frame[1] & 0xe6) !== 0xe2) return {};
+  const version = (frame[1] >> 3) & 3;
+  const base = MP3_RATES[(frame[2] >> 2) & 3];
+  const kbps = MP3_KBPS[version === 3 ? 1 : 2][frame[2] >> 4];
+  if (version === 1 || !base || !kbps) return {};
+  const rate = base / { 3: 1, 2: 2, 0: 4 }[version];
+  const mono = frame[3] >> 6 === 3;
+  const count = 4 + (version === 3 ? (mono ? 17 : 32) : mono ? 9 : 17);
+  const counted = ['Xing', 'Info'].includes(frame.toString('latin1', count, count + 4)) && frame[count + 7] & 1;
+  const seconds = counted ? (frame.readUInt32BE(count + 8) * (version === 3 ? 1152 : 576)) / rate : ((size - start) * 8) / (kbps * 1000);
+  return { duration: Math.round(seconds * 10) / 10 };
+};
+
 /**
  * What a client needs before it has the file: kind, type, frame size and length. `read(offset, length)` answers the
  * bytes there, from this machine or another one. A file that is not what its name says simply has no size or length.
@@ -181,6 +209,7 @@ export async function describeMedia({ name, size, read }) {
       return { ...type, ...(pngSize(head) ?? jpegSize(head) ?? gifSize(head) ?? webpSize(head) ?? {}) };
     }
     if (type.mime === 'audio/wav') return { ...type, ...wavInfo(await read(0, 4096)) };
+    if (type.mime === 'audio/mpeg') return { ...type, ...(await mp3Info(read, size)) };
     if (type.kind === 'video' || type.mime === 'audio/mp4') return { ...type, ...(await movieInfo(read, size)) };
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;

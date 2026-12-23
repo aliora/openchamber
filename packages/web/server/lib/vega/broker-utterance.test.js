@@ -532,6 +532,18 @@ describe('sentences the client heard itself', () => {
     return env.client.of('pending').at(-1).item;
   };
 
+  it('refuses a guarded call of a brain that works on after the call ended, and shows no card', async () => {
+    const env = await setup();
+    await env.hear('u1', 'Raporu gönder');
+    env.emit({ type: 'session.execution.started', data: { sessionID: 'ses_b' } });
+    env.brain.isBrain = () => false;
+    env.client.say({ type: 'sleep' });
+    await vi.waitFor(() => expect(env.broker.state).toBe('asleep'));
+    emitGuarded(env, 'g-1');
+    await vi.waitFor(() => expect(env.hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_b', 'g-1', 'reject'));
+    expect(env.client.of('pending').filter(({ item }) => item)).toEqual([]);
+  });
+
   it('shows a guarded call of the brain as a card and passes on the answer', async () => {
     const env = await setup();
     const item = await askGuarded(env);

@@ -40,6 +40,22 @@ struct MediaFrame {
     }
 }
 
+extension View {
+    /// Tells whether the view is on the screen or within one screen of it, where heavy content is worth its memory.
+    func nearScreen(_ change: @escaping (Bool) -> Void) -> some View {
+        onGeometryChange(for: Bool.self) { proxy in
+            guard let screen = proxy.bounds(of: .scrollView(axis: .vertical)) else { return true }
+            return screen.insetBy(dx: 0, dy: -screen.height).intersects(CGRect(origin: .zero, size: proxy.size))
+        } action: { change($0) }
+    }
+}
+
+/// What a tile waits for before it loads.
+private struct Demand: Equatable {
+    let isNear: Bool
+    let isOnline: Bool
+}
+
 private struct ImageGroup: View {
     let images: [MediaItem]
     let isUser: Bool
@@ -55,10 +71,12 @@ private struct ImageGroup: View {
             if images.count == 1 {
                 FittedFrame(item: images[0], share: isUser ? 0.7 : 1) { tile(images[0], hidden: 0) }
             } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: Self.gap), GridItem(.flexible())], spacing: Self.gap) {
-                    ForEach(images.prefix(Self.shown)) { image in
-                        let hidden = image == images[min(images.count, Self.shown) - 1] ? images.count - Self.shown : 0
-                        Color.clear.aspectRatio(1, contentMode: .fit).overlay { tile(image, hidden: hidden) }
+                VStack(spacing: Self.gap) {
+                    ForEach(Array(stride(from: 0, to: min(images.count, Self.shown), by: 2)), id: \.self) { first in
+                        HStack(spacing: Self.gap) {
+                            square(first)
+                            square(first + 1)
+                        }
                     }
                 }
                 .padding(.leading, isUser ? 72 : 0)
@@ -67,6 +85,12 @@ private struct ImageGroup: View {
         .fullScreenCover(item: $opened) { image in
             ImageViewer(images: images, shown: image, media: conversation.media)
                 .navigationTransition(.zoom(sourceID: image.id, in: zoom))
+        }
+    }
+
+    private func square(_ index: Int) -> some View {
+        Color.clear.aspectRatio(1, contentMode: .fit).overlay {
+            if index < images.count { tile(images[index], hidden: index == Self.shown - 1 ? images.count - Self.shown : 0) }
         }
     }
 
@@ -121,6 +145,7 @@ private struct ImageTile: View {
     let open: () -> Void
     @State private var picture: UIImage?
     @State private var isBroken = false
+    @State private var isNear = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let longestSide = 1400
@@ -155,7 +180,11 @@ private struct ImageTile: View {
                 }
             }
             .clipped()
-            .task(id: conversation.isOnline) { await load(again: false) }
+            .nearScreen { near in
+                isNear = near
+                picture = near ? picture ?? conversation.media.readyPicture(item, longestSide: Self.longestSide) : nil
+            }
+            .task(id: Demand(isNear: isNear, isOnline: conversation.isOnline)) { if isNear { await load(again: false) } }
     }
 
     private func load(again: Bool) async {
@@ -163,6 +192,7 @@ private struct ImageTile: View {
         if again { await file.load() } else { await file.loadIfUseful() }
         guard file.url != nil else { return }
         let loaded = await conversation.media.picture(item, longestSide: Self.longestSide)
+        guard isNear else { return }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { picture = loaded }
         isBroken = loaded == nil
     }
@@ -196,6 +226,7 @@ private struct VideoTile: View {
     @State private var poster: UIImage?
     @State private var problem: MediaProblem?
     @State private var isOpen = false
+    @State private var isNear = false
     @Namespace private var zoom
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -213,7 +244,11 @@ private struct VideoTile: View {
                 .clipShape(.rect(cornerRadius: 14))
         }
         .matchedTransitionSource(id: item.id, in: zoom)
-        .task(id: conversation.isOnline) { await load(again: false) }
+        .nearScreen { near in
+            isNear = near
+            poster = near ? poster ?? conversation.media.readyPoster(item) : nil
+        }
+        .task(id: Demand(isNear: isNear, isOnline: conversation.isOnline)) { if isNear { await load(again: false) } }
         .fullScreenCover(isPresented: $isOpen) {
             VideoScreen(item: item, conversation: conversation).navigationTransition(.zoom(sourceID: item.id, in: zoom))
         }
@@ -255,6 +290,7 @@ private struct VideoTile: View {
         problem = nil
         do {
             let loaded = try await conversation.media.poster(item)
+            guard isNear else { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { poster = loaded }
         } catch let failure as MediaProblem {
             // A video without a readable frame may still play.
@@ -307,7 +343,7 @@ private struct AudioRow: View {
                     HStack {
                         Text(MediaItem.clock(time))
                         Spacer()
-                        Text(MediaItem.clock(length))
+                        if length > 0 { Text(MediaItem.clock(length)) }
                     }
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
