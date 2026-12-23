@@ -23,6 +23,7 @@ final class Conversation {
     private(set) var isMicrophoneDenied = false
     private(set) var micLevel: Float = 0
     private(set) var voiceLevel: Float = 0
+    private(set) var hosts: [SessionHost] = []
     private(set) var question: PendingItem?
     private(set) var notice: String?
     /// Why Vega cannot speak, in the host's words.
@@ -33,6 +34,7 @@ final class Conversation {
 
     @ObservationIgnored private let listener = Listener()
     @ObservationIgnored private let audio = CallAudio()
+    @ObservationIgnored private let notification = CallNotification()
     @ObservationIgnored private var spoken = SpokenTurns()
     @ObservationIgnored private var lastAskedToRepeat = Date.distantPast
     @ObservationIgnored private var noticeTimer: Task<Void, Never>?
@@ -52,9 +54,31 @@ final class Conversation {
         audio.onChunk = { [weak self] in self?.hear($0) }
         audio.player.onLevel = { [weak self] in self?.voiceLevel = $0 }
         listener.onEvent = { [weak self] in self?.heard($0) }
+        CallButtons.toggleMicrophone = { [weak self] in self?.toggleMute() }
+        CallButtons.end = { [weak self] in self?.endCall() }
     }
 
-    private var isWorking: Bool { voice == .thinking || chat.jobs.contains { $0.status == "running" } }
+    private var isWorking: Bool { voice == .thinking || chat.currentWork != nil || (chat.cards == nil && chat.jobs.contains { $0.status == "running" }) }
+    private var isWaiting: Bool { question != nil || approval.item != nil || chat.currentWork?.status == .waiting }
+    var isVegaAudible: Bool { audio.player.isAudible }
+    var workCount: WorkCount { WorkCount(cards: chat.cards ?? [], hosts: hosts) }
+
+    var phase: CallPhase {
+        switch avatar {
+        case .asleep: .connecting
+        case .speaking: .speaking
+        case .listening, .thinking where isWaiting: .waiting
+        case .listening: .listening
+        case .thinking: chat.currentWork == nil ? .thinking : .working
+        }
+    }
+
+    private var notificationState: CallActivity.ContentState {
+        CallActivity.ContentState(phase: phase, isMuted: isMuted, work: chat.currentWork.map {
+            CallActivity.Work(title: CallActivity.publicStep($0.title) ?? "Bir iş sürüyor", step: $0.currentStep.flatMap { CallActivity.publicStep($0.text) },
+                              stepCount: $0.stepCount, startedAt: $0.started)
+        })
+    }
 
     var avatar: AvatarState {
         guard isInCall, connection.status == .online else { return .asleep }
@@ -97,6 +121,10 @@ final class Conversation {
         return send(.text(text))
     }
 
+    func arrived(_ lineId: String) {
+        chat.arrived(lineId)
+    }
+
     func answer(_ item: PendingItem, text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
@@ -120,6 +148,7 @@ final class Conversation {
         (isInCall, isAwake, isMuted) = (true, false, false)
         listener.start()
         connection.send(.wake(rejoin: false))
+        notification.start { [weak self] in self?.notificationState ?? .init(phase: .connecting, isMuted: false) }
     }
 
     func endCall() {
@@ -129,6 +158,7 @@ final class Conversation {
     }
 
     func toggleMute() {
+        guard isInCall else { return }
         isMuted.toggle()
         micLevel = 0
         if isMuted { listener.stop() } else { listener.start() }
@@ -147,6 +177,7 @@ final class Conversation {
     }
 
     private func stopCall() {
+        notification.stop()
         listener.stop()
         audio.stop()
         isInCall = false
@@ -227,6 +258,14 @@ final class Conversation {
             chat.jobs = jobs
         case .jobStep(let jobId, let step):
             chat.setStep(step, of: jobId)
+        case .work(let cards):
+            chat.cards = cards
+        case .workCard(let card):
+            chat.receive(card)
+        case .workWithdrawn(let id):
+            chat.withdraw(id)
+        case .sessions(let hosts):
+            self.hosts = hosts
         case .pending(let item):
             question = item.flatMap { $0.isPermission ? nil : $0 }
             approval.pendingChanged(item)

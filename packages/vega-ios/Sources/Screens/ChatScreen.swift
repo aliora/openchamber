@@ -1,19 +1,26 @@
 import SwiftUI
 
-/// The whole app: one conversation. Below it stands the text field, or the voice bar during a call.
+/// The whole app: one conversation, with the island floating over its end.
 struct ChatScreen: View {
     let conversation: Conversation
     let onUnpair: () -> Void
     @State private var asksToUnpair = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showsSessions = false
+    @State private var phase = CallPhase.connecting
 
     var body: some View {
         Transcript(conversation: conversation)
-            .safeAreaInset(edge: .top, spacing: 0) { header }
-            .safeAreaInset(edge: .bottom, spacing: 0) { footer }
-            .background(Color(.systemBackground))
-            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: conversation.isInCall)
+            .safeAreaBar(edge: .top, spacing: 0) { header }
+            .safeAreaBar(edge: .bottom, spacing: 0) { footer }
+            .background { Backlight(mood: mood) }
             .animation(.easeInOut(duration: 0.2), value: conversation.notice)
+            .task(id: conversation.isInCall) { await followCall() }
+            .sensoryFeedback(trigger: conversation.chat.currentWork) { before, after in
+                if after?.status == .waiting, before?.status != .waiting { return .warning }
+                return before != nil && after == nil ? .success : nil
+            }
+            .sensoryFeedback(.impact(weight: .light), trigger: conversation.isInCall)
+            .sheet(isPresented: $showsSessions) { SessionsSheet(conversation: conversation) }
             .confirmationDialog("Bu bilgisayarın eşleştirmesi kaldırılsın mı?", isPresented: $asksToUnpair, titleVisibility: .visible) {
                 Button("Eşleştirmeyi kaldır", role: .destructive, action: onUnpair)
             } message: {
@@ -32,7 +39,14 @@ struct ChatScreen: View {
             }
             .accessibilityElement(children: .combine)
             Spacer()
+            if let label = conversation.workCount.label {
+                WorkPill(label: label, isWaiting: conversation.workCount.waiting > 0) { showsSessions = true }
+                    .transition(.blurReplace)
+            }
             Menu("Seçenekler", systemImage: "ellipsis") {
+                if !conversation.hosts.isEmpty {
+                    Button("Oturumlar", systemImage: "list.bullet") { showsSessions = true }
+                }
                 Button("Eşleştirmeyi kaldır", systemImage: "link.badge.minus", role: .destructive) { asksToUnpair = true }
             }
             .labelStyle(.iconOnly)
@@ -42,21 +56,34 @@ struct ChatScreen: View {
         .padding(.leading, 20)
         .padding(.trailing, 8)
         .padding(.vertical, 4)
-        .background(.bar)
+        .animation(.spring(duration: 0.4), value: conversation.workCount)
     }
 
     private var footer: some View {
         VStack(spacing: 8) {
             Notices(conversation: conversation, onPairAgain: onUnpair)
-            if conversation.isInCall {
-                VoiceBar(conversation: conversation).transition(.opacity)
-            } else {
-                Composer(conversation: conversation).transition(.opacity)
-            }
+            Island(conversation: conversation, phase: phase)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.bar)
+    }
+
+    private var mood: Backlight.Mood {
+        if conversation.isInCall { return .call(phase) }
+        return switch conversation.chat.currentWork?.status {
+        case .waiting: .call(.waiting)
+        case .running: .call(.working)
+        default: .rest
+        }
+    }
+
+    /// The end of Vega's voice is read off the audio clock, which nothing announces.
+    private func followCall() async {
+        phase = conversation.phase
+        while conversation.isInCall, !Task.isCancelled {
+            if phase != conversation.phase { phase = conversation.phase }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
     }
 
     private var connectionText: String {
@@ -123,5 +150,31 @@ private struct Notices: View {
         }
         .font(.footnote)
         .padding(.horizontal, 8)
+    }
+}
+
+private struct WorkPill: View {
+    let label: String
+    let isWaiting: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: isWaiting ? "hand.raised.fill" : "circle.fill")
+                    .font(.system(size: isWaiting ? 11 : 7))
+                    .foregroundStyle(isWaiting ? .orange : CallPhase.working.tint)
+                    .symbolEffect(.pulse, isActive: !isWaiting)
+                Text(label).font(.footnote.weight(.medium)).lineLimit(1).contentTransition(.numericText())
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 34)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .accessibilityHint("Oturumları gösterir")
     }
 }

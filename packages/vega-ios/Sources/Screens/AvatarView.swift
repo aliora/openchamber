@@ -110,7 +110,7 @@ struct AvatarView: View {
     @State private var clock = AvatarClock()
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: false)) { timeline in
+        TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
             Canvas { context, size in
                 let now = timeline.date
                 let loudness = min(Double(level) * 8, 1)
