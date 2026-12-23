@@ -69,8 +69,9 @@ private struct CallRow: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(isOnline ? phase.label : "Yeniden bağlanıyor")
                             .font(.subheadline.weight(.semibold))
-                            .contentTransition(.opacity)
-                            .animation(.easeInOut(duration: 0.25), value: phase)
+                            // The wave below comes and goes, which moves this line: a crossfade would show both words at once.
+                            .contentTransition(.identity)
+                            .animation(nil, value: phase)
                         detail
                     }
                     .lineLimit(1)
