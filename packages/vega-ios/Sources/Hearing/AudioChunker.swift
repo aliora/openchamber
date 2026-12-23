@@ -5,6 +5,10 @@ struct AudioChunk: @unchecked Sendable {
     /// Root mean square, 0…1.
     let level: Float
 
+    var sound: Data {
+        buffer.int16ChannelData.map { Data(bytes: $0[0], count: Int(buffer.frameLength) * MemoryLayout<Int16>.size) } ?? Data()
+    }
+
     var seconds: TimeInterval { Double(buffer.frameLength) / buffer.format.sampleRate }
 }
 

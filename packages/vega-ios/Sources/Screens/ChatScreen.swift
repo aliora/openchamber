@@ -156,6 +156,9 @@ private struct Notices: View {
             if let problem = conversation.voiceProblem, conversation.connection.status == .online {
                 row(problem, "speaker.slash")
             }
+            if let note = conversation.voiceNote, conversation.connection.status == .online {
+                row(note, "waveform")
+            }
             switch conversation.dictation.status {
             case .downloading(let part):
                 row("Türkçe dikte indiriliyor, %\(Int(part * 100)). Bu sırada yazabilirsin.", "arrow.down.circle")

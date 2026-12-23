@@ -42,6 +42,13 @@ final class Conversation {
     private(set) var notice: String?
     /// Why Vega cannot speak, in the host's words.
     private(set) var voiceProblem: String?
+    /// Which services hear and speak instead of the first choice, and why.
+    var voiceNote: String? {
+        let notes = [voiceStages?.hearing == nil ? nil : hearingNote, voiceStages?.speech?.note].compactMap { $0 }
+        return notes.isEmpty ? nil : notes.joined(separator: "\n")
+    }
+    private var voiceStages: VoiceStages?
+    private var hearingNote: String?
     let approval: Approval
     let phone = PhoneDesk()
     let connection: Connection
@@ -53,12 +60,16 @@ final class Conversation {
     private(set) var canSendFiles = false
     /// Set while Vega naps, on every device alike.
     private(set) var nap: Nap? {
-        didSet { napEar.isNapping = nap != nil }
+        didSet {
+            napEar.isNapping = nap != nil
+            if nap != nil { listener.services?.cancel() }
+        }
     }
     /// False with a host that does not know the nap yet.
     private(set) var canNap = false
 
     @ObservationIgnored private let listener = Listener()
+    @ObservationIgnored private let hearingAddress: HearingAddress
     @ObservationIgnored private let audio = CallAudio()
     @ObservationIgnored private let notification = CallNotification()
     @ObservationIgnored private var spoken = SpokenTurns()
@@ -77,6 +88,7 @@ final class Conversation {
         let media = MediaLibrary { try await connection.http($0) }
         self.media = media
         outbox = Outbox { try await media.patiently($0) }
+        hearingAddress = HearingAddress { [weak connection] in connection?.send(.hearingToken(id: $0)) ?? false }
         PickedFile.discardAll()
         self.approval = approval ?? Approval()
         chat.restore(ChatStore.load())
@@ -87,12 +99,22 @@ final class Conversation {
         connection.onFrame = { [weak self] in self?.receive($0) }
         audio.onChunk = { [weak self] in self?.hear($0) }
         audio.player.onLevel = { [weak self] in self?.voiceLevel = $0 }
+        let services = ServiceHearing(isAllowed: { [weak self] in self?.mayUseServices ?? false }, open: { [hearingAddress, weak connection] stage, id in
+            switch stage {
+            case .elevenLabs: ScribeEar { try await hearingAddress.spend() }
+            case .google: HostEar(id: id) { connection?.send($0) ?? false }
+            }
+        })
+        services.onNote = { [weak self] in self?.hearingNote = $0 }
+        listener.services = services
         listener.onEvent = { [weak self] in self?.heard($0) }
         CallButtons.toggleMicrophone = { [weak self] in self?.toggleMute() }
         CallButtons.end = { [weak self] in self?.endCall() }
         CallButtons.wake = { [weak self] in self?.setNap(false) }
     }
 
+    /// The host has none when it is set to hear on its own machine only.
+    private var mayUseServices: Bool { nap == nil && isOnline && voiceStages?.hearing != nil }
     private var isWorking: Bool { voice == .thinking || chat.currentWork != nil || (chat.cards == nil && chat.jobs.contains { $0.status == "running" }) }
     private var isWaiting: Bool { question != nil || approval.item != nil || chat.currentWork?.status == .waiting }
     var isVegaAudible: Bool { audio.player.isAudible }
@@ -218,6 +240,8 @@ final class Conversation {
         }
         (isInCall, isAwake, isMuted) = (true, false, false)
         listener.start()
+        listener.services?.forgetAccountProblems()
+        if mayUseServices { hearingAddress.renew() }
         connection.send(.wake(rejoin: false))
         notification.start { [weak self] in self?.notificationState ?? .init(phase: .connecting, isMuted: false) }
     }
@@ -255,6 +279,7 @@ final class Conversation {
     private func stopCall() {
         notification.stop()
         listener.stop()
+        hearingAddress.stop()
         audio.stop()
         isInCall = false
         (micLevel, voiceLevel) = (0, 0)
@@ -364,8 +389,13 @@ final class Conversation {
             if let itemId { approval.answerFailed(itemId) }
         case .names(let names):
             listener.names = names
+            if isInCall, mayUseServices { hearingAddress.renew() }
         case .audioFlush:
             audio.player.flush()
+        case .hearingToken(let answer):
+            hearingAddress.receive(answer)
+        case .hearingText(let answer):
+            listener.services?.receive(answer)
         case .phoneCall(let call):
             phone.receive(call)
         case .phoneCancel(let id):
@@ -379,6 +409,7 @@ final class Conversation {
 
     private func stateChanged(_ state: StateMessage) {
         voice = state.state
+        voiceStages = state.voiceStages
         canSendFiles = state.files == true
         if nap == nil, state.nap != nil {
             micLevel = 0

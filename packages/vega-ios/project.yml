@@ -36,8 +36,8 @@ targets:
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
         LSApplicationQueriesSchemes: [openchamber]
-        NSMicrophoneUsageDescription: "Vega ile konuşmak için mikrofon gerekir."
-        NSSpeechRecognitionUsageDescription: "Söylediklerin telefonda yazıya çevrilir."
+        NSMicrophoneUsageDescription: "Vega ile konuşmak için mikrofon gerekir. Sesin yazıya çevrilmek için ElevenLabs'e ya da Google'a gidebilir."
+        NSSpeechRecognitionUsageDescription: "Söylediklerin yazıya çevrilir."
         NSCameraUsageDescription: "Eşleştirme kodunu okumak ve Vega'ya fotoğraf göndermek için kamera gerekir."
         NSPhotoLibraryAddUsageDescription: "Vega'nın gösterdiği resim ve videoları Fotoğraflar'a kaydetmek için gerekir."
         NSFaceIDUsageDescription: "Vega'nın senin adına yapacağı işleri onaylamak için Face ID gerekir."

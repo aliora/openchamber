@@ -23,6 +23,8 @@ final class Listener {
     /// Anything shorter may well have been a cough or a door.
     private static let sentenceLength: TimeInterval = 1
 
+    /// Hears better than the phone, which writes along for the live text and in case no service answers.
+    var services: ServiceHearing?
     var onEvent: (Event) -> Void = { _ in }
     /// Names the recogniser should expect.
     var names: [String] = [] {
@@ -44,6 +46,7 @@ final class Listener {
         if let sentence {
             self.sentence = nil
             sentence.dictation.cancel()
+            services?.cancel()
             onEvent(.ended(id: sentence.id, text: ""))
         }
         next?.cancel()
@@ -56,7 +59,12 @@ final class Listener {
         // A sentence takes a moment to settle; what is said meanwhile waits for the next one.
         guard !isFinishing else { return recent.append(chunk) }
         let event = cutter.hear(level: chunk.level, seconds: chunk.seconds, vegaAudible: vegaAudible)
-        if let sentence { sentence.dictation.feed(chunk.buffer) } else { remember(chunk) }
+        if let sentence {
+            sentence.dictation.feed(chunk.buffer)
+            services?.feed(chunk.sound)
+        } else {
+            remember(chunk)
+        }
         switch event {
         case .began: begin()
         case .noise: if let sentence { onEvent(.noise(id: sentence.id)) }
@@ -84,7 +92,11 @@ final class Listener {
         let id = UUID().uuidString.lowercased()
         sentence = Sentence(id: id, dictation: dictation)
         dictation.onText = { [weak self] text in self?.read(text, id: id) }
-        for chunk in recent { dictation.feed(chunk.buffer) }
+        services?.begin(id: id)
+        for chunk in recent {
+            dictation.feed(chunk.buffer)
+            services?.feed(chunk.sound)
+        }
         recent = []
         onEvent(.began(id: id, startedAt: Date()))
         warmUp()
@@ -93,6 +105,7 @@ final class Listener {
     private func read(_ text: String, id: String) {
         guard sentence?.id == id, !text.isEmpty else { return }
         cutter.wordsChanged()
+        services?.somebodySpeaks()
         onEvent(.words(id: id, text: text))
     }
 
@@ -100,7 +113,10 @@ final class Listener {
         guard let sentence else { return }
         isFinishing = true
         Task {
-            let text = await sentence.dictation.finish()
+            async let phoneText = sentence.dictation.finish()
+            if mayBeSentence { services?.somebodySpeaks() }
+            var text = await services?.finish() ?? ""
+            if text.isEmpty { text = await phoneText } else { sentence.dictation.cancel() }
             isFinishing = false
             if self.sentence?.id == sentence.id {
                 self.sentence = nil

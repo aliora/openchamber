@@ -254,6 +254,21 @@ describe('speaking through the stages', () => {
   });
 });
 
+describe('the fallback engine, for private topics', () => {
+  it('keeps the sound and the answer on this machine, for a phone as well', async () => {
+    const env = await setup({ settings: { voiceEngine: 'fallback' }, local: localWhisper('Yerelde duydum.') });
+    const call = await env.call();
+    expect((await call.say()).text).toBe('Yerelde duydum.');
+    expect(await env.speak('Merhaba.')).toEqual(LOCAL_SOUND);
+    await expect(env.voice.phone.ticket()).rejects.toMatchObject({ account: true });
+    expect(() => env.voice.phone.openGoogle({})).toThrow();
+    expect(env.fake.seen.scribe).toHaveLength(0);
+    expect(env.fake.seen.google).toHaveLength(0);
+    expect(env.googleLines).toEqual([]);
+    expect(env.voice.status()).toEqual({ hearing: null, speech: { stage: 'local', note: null } });
+  });
+});
+
 describe('hearing for a phone', () => {
   const phone = async (options) => {
     const env = await setup(options);

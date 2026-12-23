@@ -28,7 +28,16 @@ const asGoogleError = (error) => new VoiceServiceError('Google', error.message);
 export function createVegaVoice({ settings, elevenLabsKey, googleKey, names, dictationService, speakLocally, elevenLabsUrl, googleUrl, onChange, fetchImpl, logger = console }) {
   const elevenLabs = { id: ELEVENLABS, label: 'ElevenLabs', missing: () => elevenLabsMissing(elevenLabsKey()) };
   const google = { id: GOOGLE, label: 'Google', missing: () => (googleKey() ? null : 'Google anahtarı yok'), setup: googleKey };
-  const hearsLocally = () => Boolean(LOCAL_STT_MODELS[settings().sttPrimary]);
+  // The fallback engine is the choice for private topics: neither the sound nor the answer leaves this machine.
+  const isPrivate = () => settings().voiceEngine === 'fallback';
+  const localPrimary = () => {
+    const { sttPrimary } = settings();
+    if (LOCAL_STT_MODELS[sttPrimary]) return sttPrimary;
+    return isPrivate() ? 'whisper-base' : null;
+  };
+  const refuseWhenLocal = () => {
+    if (localPrimary()) throw Object.assign(new Error('hearing stays on this machine'), { account: true, reason: 'Duyma yerelde kalıyor' });
+  };
   const localHearing = () => {
     const engine = settings().sttFallback;
     return dictationService && LOCAL_STT_MODELS[engine] ? { id: LOCAL, label: 'yerel tanıma' } : { id: LOCAL, label: 'yalnız yazı', missing: () => 'yerel tanıma yok' };
@@ -38,13 +47,14 @@ export function createVegaVoice({ settings, elevenLabsKey, googleKey, names, dic
     stages: () => [{ ...elevenLabs, setup: elevenLabsKey }, google, localHearing()],
     onChange,
   });
+  const localSpeech = { id: LOCAL, label: 'yerel ses' };
   const speechStages = createVoiceStages({
     title: 'Konuşma',
-    stages: () => [
+    stages: () => isPrivate() ? [localSpeech] : [
       // A paid voice fails like a bad account; another voice or key is worth asking again at once.
       { ...elevenLabs, setup: () => `${elevenLabsKey()} ${settings().elevenVoice}` },
       google,
-      { id: LOCAL, label: 'yerel ses' },
+      localSpeech,
     ],
     onChange,
   });
@@ -67,7 +77,8 @@ export function createVegaVoice({ settings, elevenLabsKey, googleKey, names, dic
 
   const openHearing = () => {
     const current = settings();
-    if (hearsLocally()) return openVegaTranscriber({ settings: current, dictationService, logger });
+    const primary = localPrimary();
+    if (primary) return openVegaTranscriber({ settings: { ...current, sttPrimary: primary }, dictationService, logger });
     const { geminiEndpoint, sttPrimary, sttFallback } = current;
     const localStt = dictationService && LOCAL_STT_MODELS[sttFallback] ? createLocalStt(dictationService, sttFallback) : null;
     return createStagedHearing({
@@ -118,16 +129,18 @@ export function createVegaVoice({ settings, elevenLabsKey, googleKey, names, dic
     /** For a phone that hears by itself: see `createPhoneHearing`. */
     phone: {
       async ticket() {
+        refuseWhenLocal();
         const apiKey = elevenLabsKey();
         if (!apiKey) throw Object.assign(new Error('no ElevenLabs key'), { account: true, reason: elevenLabsMissing(apiKey) });
         return createHearingTicket({ apiKey, names: names(), apiUrl: elevenLabsUrl, fetchImpl });
       },
       openGoogle(handlers) {
+        refuseWhenLocal();
         const ear = openGoogle(handlers);
         return { ...ear, finish: async () => spokenWords(await ear.finish()) };
       },
     },
-    status: () => ({ hearing: hearsLocally() ? null : hearingStages.status(), speech: speechStages.status() }),
+    status: () => ({ hearing: localPrimary() ? null : hearingStages.status(), speech: speechStages.status() }),
     close: elevenLabsVoice.close,
   };
 }

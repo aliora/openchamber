@@ -86,6 +86,31 @@ struct Nap: Decodable, Equatable {
     var end: Date? { until.map { Date(timeIntervalSince1970: $0 / 1000) } }
 }
 
+/// Which service hears and which one speaks. `note` says in the host's words why it is not the first choice.
+struct VoiceStages: Decodable, Equatable {
+    struct Service: Decodable, Equatable {
+        let stage: String
+        let note: String?
+    }
+
+    let hearing: Service?
+    let speech: Service?
+}
+
+/// Why a service did not hear a sentence. One of the account lasts until the user acts, any other passes.
+struct HearingProblem: Error, Decodable, Equatable {
+    let account: Bool
+    let reason: String?
+}
+
+/// The host's answer about one sentence: where its sound may go, or what Google heard.
+struct HearingAnswer: Decodable, Equatable {
+    let id: String
+    var url: URL?
+    var text: String?
+    var error: HearingProblem?
+}
+
 struct StateMessage: Decodable {
     let state: VoiceState
     let voiceAvailable: Bool
@@ -95,8 +120,10 @@ struct StateMessage: Decodable {
     let nap: Nap?
     /// False with a server that does not know the nap and leaves the field out.
     let canNap: Bool
+    /// Absent from a server that cannot have speech heard for the phone.
+    let voiceStages: VoiceStages?
 
-    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, nap }
+    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, nap, voiceStages }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -106,6 +133,7 @@ struct StateMessage: Decodable {
         files = try fields.decodeIfPresent(Bool.self, forKey: .files)
         nap = try fields.decodeIfPresent(Nap.self, forKey: .nap)
         canNap = fields.contains(.nap)
+        voiceStages = try? fields.decodeIfPresent(VoiceStages.self, forKey: .voiceStages)
     }
 }
 
@@ -186,6 +214,9 @@ enum ServerMessage {
     case error(String, itemId: String?)
     case names([String])
     case audioFlush
+    /// Carries a one-use address of ElevenLabs.
+    case hearingToken(HearingAnswer)
+    case hearingText(HearingAnswer)
     /// Work for the phone itself.
     case phoneCall(PhoneCall)
     case phoneCancel(String)
@@ -230,6 +261,8 @@ enum ServerMessage {
         case "error": body(Problem.self).map { .error($0.message, itemId: $0.itemId) }
         case "names": body(Names.self).map { .names($0.names) }
         case "audio.flush": .audioFlush
+        case "hearing.token": body(HearingAnswer.self).map(Self.hearingToken)
+        case "hearing.text": body(HearingAnswer.self).map(Self.hearingText)
         case "phone.call": body(Asked.self).map { .phoneCall($0.call) }
         case "phone.cancel": body(Cancelled.self).map { .phoneCancel($0.id) }
         case "phone.cards": body(PhoneCards.self).map { .phoneCards($0.cards.items) }
@@ -268,6 +301,11 @@ enum ClientMessage {
     /// From the share menu, which must not take a call from the app.
     case share(String, files: [String])
     case utterance(Utterance, final: Bool)
+    case hearingToken(id: String)
+    /// Until `hearingEnd` or `hearingCancel` the sound on this line is this sentence.
+    case hearingStart(id: String)
+    case hearingEnd(id: String)
+    case hearingCancel(id: String)
     case approve(PendingItem, ApprovalScope, faceID: Bool)
     case deny(PendingItem)
     case answer(PendingItem, text: String)
@@ -296,6 +334,14 @@ enum ClientMessage {
         case .utterance(let utterance, let final):
             ["type": "utterance", "id": utterance.id, "text": utterance.text, "final": final,
              "startedAgoMs": max(0, Int(-utterance.startedAt.timeIntervalSinceNow * 1000))]
+        case .hearingToken(let id):
+            ["type": "hearing.token", "id": id]
+        case .hearingStart(let id):
+            ["type": "hearing.start", "id": id]
+        case .hearingEnd(let id):
+            ["type": "hearing.end", "id": id]
+        case .hearingCancel(let id):
+            ["type": "hearing.cancel", "id": id]
         case .approve(let item, let scope, let faceID):
             ["type": "approve", "jobId": item.jobId, "itemId": item.id, "decision": "approve",
              "method": faceID ? "faceid" : "button"].merging(scope == .once ? [:] : ["scope": scope.rawValue]) { $1 }

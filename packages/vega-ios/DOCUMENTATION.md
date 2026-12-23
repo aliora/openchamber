@@ -45,7 +45,7 @@ are listed in the script; `story` plays a whole piece of work from the question 
 | `Sources/App` | App entry and identity |
 | `Sources/Pairing` | Pairing link, address types, and the host record in the Keychain |
 | `Sources/Connection` | Direct link, encrypted relay link, and reconnecting |
-| `Sources/Hearing` | Microphone chunks, sentence boundaries, dictation, and what a nap keeps on the phone |
+| `Sources/Hearing` | Microphone chunks, sentence boundaries, dictation, the services that hear a sentence, and what a nap keeps on the phone |
 | `Sources/Speaking` | Audio session, echo cancellation, and playback |
 | `Sources/Conversation` | Protocol messages, the transcript, approvals, and the conversation state |
 | `Sources/Phone` | What Vega asks of the phone: calendar, reminders, alarms, contacts, places, windows and the device |
@@ -57,7 +57,19 @@ are listed in the script; `story` plays a whole piece of work from the question 
 
 ## Behaviour
 
-- Dictation runs on the phone. Only text goes to the computer. There is no fallback to the server.
+- Dictation runs on the phone and gives the live words, the end of the sentence and the text of last resort. The final
+  text comes from the first service that works (`ServiceHearing`, `HearingStages`): ElevenLabs Scribe v3 Live straight
+  from the phone, then Google through the computer (`hearing.start`, binary PCM, `hearing.end`), then dictation itself.
+  Only one of them gets the sound at a time.
+- The phone never holds a service key. The computer gives an address with a single-use code (`hearing.token`), and
+  `HearingAddress` keeps the next one ready so that a sentence does not wait for it.
+- Every sentence has a connection of its own. Its sound is kept from the first chunk and sent once somebody speaks, so
+  the beginning is not lost and silence is not sent.
+- A service that fails while the user speaks hands the whole sentence to the next one. After the last word the app waits
+  1.2 s for the final text and then sends dictation's. A dropped service rests for 15 s, doubling up to 5 minutes, and
+  one with an account problem for 10 minutes. The conversation shows which service hears and why, only when it is not
+  the first.
+- With `voiceStages.hearing` missing or null (an older server, or hearing set to stay local) no sound leaves the phone.
 - A sentence ends after 700 ms of silence. The app sends an empty partial `utterance` as soon as the user
   speaks, and the server joins every sentence said before Vega's answer was heard into one turn.
 - Speech that dictation cannot read plays `ask-to-repeat.pcm`, a bundled 24 kHz mono recording.
@@ -96,6 +108,7 @@ are listed in the script; `story` plays a whole piece of work from the question 
   during the nap is neither sent nor kept (`NapEar`). Only the order to wake is looked for, with the same words as
   `nap-words.js`. The order, the button on the island and the button of the live notification all send `nap` off.
   Outside a call the microphone is closed, so only the button wakes Vega.
+  No service hears anything during a nap: dictation alone listens for the order.
 - A nap belongs to the server, so it outlives a dropped connection and a restarted app. With a server that leaves `nap`
   out of its state the app does not offer one.
 - A nap in a call keeps the microphone and the echo canceller on, and dictation runs whenever somebody near it talks, so
