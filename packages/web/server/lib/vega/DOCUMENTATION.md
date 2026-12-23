@@ -429,7 +429,14 @@ lines and jobs (`startedAt`) are ordered on one clock.
   hands over in `<devret>`, which goes to the brain and is never shown or
   spoken. A turn that fails or writes nothing for 5 s goes to the brain too; on
   a cold process it may take 20 s. The process is started as soon as such a client
-  connects, and a sentence waits for that start.
+  connects, and a sentence waits for that start. A slow turn is not stopped: it
+  finishes unheard, and a sentence said more than 3 s before that goes to the
+  brain. Only a turn that has not ended after a minute more is stopped.
+- Of a brain reply only the text after its last tool is spoken and shown. The
+  sentences before a tool say what it is about to do, and the card shows that.
+- A line whose cloud voice fails goes to the local voice, and back to the cloud
+  when the local one cannot speak, for example while its model downloads. A
+  part that got no voice is skipped; the parts after it are still spoken.
 - For these clients a wait is silent and shown by the state `thinking`, which also
   lasts while the brain works. If nothing at all was heard 4 s after the sentence
   ended, one `ack` line is said, never a second one in the turn. The narrator's
@@ -650,8 +657,9 @@ Interrupting a session ends the process behind it, so the next turn starts
 cold. Measured on 2026-12-22 with sentences that went on after 300 to 1200 ms:
 the median from the second part to the first sound was 3.3 s when the running
 answer was interrupted and 1.8 s when it was left to finish unheard. A sentence
-without a break took 1.5 s. An answer still running after 3 s is
-interrupted. The next prompt says that the earlier answer was not heard and
+without a break took 1.5 s. A small machine needs over 15 s for a cold start,
+longer than the brain needs to answer, so a turn that goes on too long is left
+to finish as well and the sentence goes to the brain. The next prompt says that the earlier answer was not heard and
 its work did not start, because the session remembers it.
 
 ### Why the fast session has low effort and is told not to think
