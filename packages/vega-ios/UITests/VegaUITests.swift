@@ -85,6 +85,27 @@ final class VegaUITests: XCTestCase {
         shoot("medya-video-oynuyor")
     }
 
+    /// Two hundred rows of very different heights: it opens at the end, scrolls up and comes back.
+    func testLongConversation() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        try show("long")
+        sleep(2)
+        shoot("uzun-son")
+        let end = line("Vega: Satır 200.")
+        XCTAssertLessThan(end.frame.maxY, app.buttons["Ekle"].frame.minY)
+        XCTAssertGreaterThan(end.frame.minY, app.frame.midY)
+        for _ in 0..<12 { app.swipeDown(velocity: .fast) }
+        shoot("uzun-yukari")
+        app.buttons["En son mesaja in"].tap()
+        sleep(2)
+        shoot("uzun-geri")
+        XCTAssertLessThan(end.frame.maxY, app.buttons["Ekle"].frame.minY)
+        XCTAssertGreaterThan(end.frame.minY, app.frame.midY)
+    }
+
     /// The same files in the dark with large text.
     func testMediaDarkAndLarge() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }

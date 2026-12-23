@@ -75,6 +75,8 @@ are listed in the script; `story` plays a whole piece of work from the question 
 - A video or a sound plays while it is still being fetched. In a call it plays beside the microphone, and nothing is
   dictated while it is audible.
 - A picture keeps its place from the first moment: the line carries its size.
+- The conversation is a plain `VStack`, not a lazy one: with rows of such different heights the lazy one kept revising its
+  estimate and froze the app. Pictures, posters and pages are held only within one screen of what is visible (`nearScreen`).
 - A picked file is copied, turned into JPEG when it is HEIC or RAW, and sent in 256 KB parts at once. Sending waits for
   all of them. A dropped upload goes on from what the computer has. With an older server the button is not shown.
 - In a call the camera takes only photos, because recording a video would take the microphone.

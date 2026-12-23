@@ -149,6 +149,15 @@ const scenes: Record<string, () => void | Promise<void>> = {
   thinking: () => setState('thinking'),
   speaking: async () => sayResult(await voice()),
   hangup: () => setState('asleep'),
+  // As long as a conversation gets, with rows of very different heights.
+  long: () => {
+    const [images, videos, sounds, documents] = ['image', 'video', 'audio', 'file'].map(mediaOf);
+    const kinds: Array<Partial<Line>> = [{ media: images.slice(0, 1) }, {}, { media: images }, { media: videos }, {}, { media: sounds }, { page: { html: page } }, { media: documents }, {}, { media: images.slice(1, 2) }];
+    show({ type: 'history', lines: Array.from({ length: 200 }, (_, index) => ({
+      id: `long${index}`, role: index % 5 === 1 ? 'user' : 'vega', source: 'manager', final: true, at: Date.now() - (200 - index) * 60_000,
+      text: `Satır ${index + 1}. ${'Uzun bir cevap. '.repeat(index % 7)}`.trim(), ...(index === 199 ? {} : kinds[index % 10]),
+    })) });
+  },
   image: () => showMedia('Ekranın son hali.', mediaOf('image').slice(0, 1)),
   images: () => showMedia('Dört ekran yan yana.', mediaOf('image')),
   video: () => showMedia('Ekran kaydı.', mediaOf('video')),

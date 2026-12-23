@@ -7,6 +7,10 @@ struct Chat {
         case job(Job)
         case work(WorkCard)
 
+        var isFromUser: Bool {
+            if case .line(let line) = self { line.isUser } else { false }
+        }
+
         var id: String {
             switch self {
             case .line(let line): "line:\(line.id)"
