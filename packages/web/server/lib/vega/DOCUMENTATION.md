@@ -82,7 +82,7 @@ Text frames are JSON, binary frames are audio: client to server PCM16 LE
 16 kHz mono, server to client PCM16 LE 24 kHz.
 
 Client to server: `hello {clientId, platform, capabilities?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
-`text {text}`, `utterance {id, text, final, startedAgoMs, continues?}`, `interrupt`,
+`text {text}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
 `approve {jobId, itemId, decision, scope?: 'conversation' | 'always', conversationId?, method?}`,
 `answer {jobId, itemId, answer}`, `grant {conversationId, method}`, `revoke`.
 
@@ -128,9 +128,9 @@ jumping back. Gemini Live sends its input transcription after the speech ends, s
 with that engine the user's line appears in one piece.
 A client that recognises speech itself sends `capabilities: ['utterance']` and
 `utterance` messages in place of audio. `final: false` carries the live words,
-`startedAgoMs` how long ago the user began to speak, and `continues` the id of
-the sentence this one goes on with, when the user only paused. A final
-utterance with an empty text was noise. Vega's lines then also carry
+and `startedAgoMs` how long ago the user began to speak. The server alone
+decides which earlier sentence it goes on with. A final utterance with an empty
+text was noise. Vega's lines then also carry
 `turn`, the id of the utterance they answer, and the sources `talker` for the
 fast answer and `ack` for the short line that covers a wait. A `vega` line can
 be withdrawn as a `user` line can, when the sentence it answers went on before
@@ -401,15 +401,24 @@ lines and jobs (`startedAt`) are ordered on one clock.
   every sentence: machines, Vega's jobs, open sessions, what waits on the
   screen, what the brain is working on and its last result. Everything else it
   hands over in `<devret>`, which goes to the brain and is never shown or
-  spoken. A turn that fails or writes nothing for 5 s goes to the brain too.
-- Handed-over work starts once something of the turn was heard. A sentence
-  that arrives with `continues` before that joins the one before it: the old
-  answer is dropped, its work never starts, and both parts are answered as one.
-  A line counts as heard when its audio starts; an acknowledgement is not an
+  spoken. A turn that fails or writes nothing for 5 s goes to the brain too; on
+  a cold process it may take 20 s. The process is started as soon as such a client
+  connects, and a sentence waits for that start.
+- For these clients a wait is silent and shown by the state `thinking`, which also
+  lasts while the brain works. If nothing at all was heard 4 s after the sentence
+  ended, one `ack` line is said, never a second one in the turn. The narrator's
+  progress lines are not said for work the fast session handed over.
+- Handed-over work starts once the answer is heard, or at once when nothing
+  announced it. Every sentence from the same client before that joins the one
+  before it: the old answer is dropped and all parts are answered as one, on
+  screen and in the history. Work that started unannounced is stopped, unless the brain has
+  already used a tool; from then on a sentence is a new turn. A yes or no begun after a
+  request was read answers that request and does not join.
+  A line counts as heard when its audio starts; an `ack` is not an
   answer, so a sentence can still go on after it. A joined sentence keeps the
   start time of its first part, so it can approve only a request that was read
   before the user began to speak.
-- A live `utterance` with `continues` keeps an unanswered turn open: the answer
+- A live `utterance` keeps an unanswered turn open: the answer
   is worked out, stays unsaid and its work waits. Clients send it as soon as the
   user speaks again, with an empty text until there are words. A final sentence
   joins the turn, an empty one says the answer that was kept back, and so do
@@ -615,9 +624,17 @@ Interrupting a session ends the process behind it, so the next turn starts
 cold. Measured on 2026-12-22 with sentences that went on after 300 to 1200 ms:
 the median from the second part to the first sound was 3.3 s when the running
 answer was interrupted and 1.8 s when it was left to finish unheard. A sentence
-without a break took 1.5 s. An answer still running after 1.5 s is
+without a break took 1.5 s. An answer still running after 3 s is
 interrupted. The next prompt says that the earlier answer was not heard and
 its work did not start, because the session remembers it.
+
+### Why the fast session has low effort and is told not to think
+
+A thinking block delays the first word by one to two seconds and cannot be
+switched off. Measured on 2026-12-23 with 36 questions a setting on Sonnet: at
+medium effort 13 turns thought first, at low effort 9, and with a rule
+and a note in every prompt 3. The 90th percentile of the first sentence fell from
+1.22 s to 1.03 s, and no setting handed over a question it should have answered.
 
 ### Why handed-over work waits until something is heard
 
