@@ -24,6 +24,8 @@ final class VegaUITests: XCTestCase {
         write("sayfa")
         let page = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Tam ekran: Haftalık özet'")).firstMatch
         XCTAssert(page.waitForExistence(timeout: 10))
+        // The button is there a moment before the page is painted and scrolled into place.
+        sleep(1)
         shoot("sayfa-satiri")
         page.tap()
         XCTAssert(app.webViews.staticTexts["Bu hafta 12 iş bitti."].waitForExistence(timeout: 10))
