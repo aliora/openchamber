@@ -170,7 +170,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
 
   // Created over the session route, not the control action: only it takes a parent at creation, which the open
   // windows need to nest the session under it at once.
-  const createRestrictedSession = async (hostId, { directory, title, model, accountId, parentID, noTools = false }) => {
+  const createRestrictedSession = async (hostId, { directory, title, model, accountId, parentID, noTools = false, effort }) => {
     const host = hostOf(hostId);
     const created = await createSession(host, { directory, title, model, accountId, parentID });
     const sessionId = created.id;
@@ -181,7 +181,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     // Lean: Claude starts without the user's settings, hooks, skills and MCP servers, which cost seconds and
     // hundreds of thousands of tokens on every tool turn of a voice request. Jobs keep the built-in tools, which
     // ask under the mode above; Vega's own text-only sessions get none.
-    await patchMode(host, sessionId, noTools ? { permissionMode, lean: true, noTools: true } : { permissionMode, lean: true });
+    await patchMode(host, sessionId, { permissionMode, lean: true, noTools: noTools || undefined, effort });
     return { sessionId, directory: created.directory ?? directory, permissionMode };
   };
 

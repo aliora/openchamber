@@ -10,14 +10,19 @@ const SILENCE_TIMEOUT_MS = 5000;
 // Starting the process on a small machine takes longer than an answer may.
 const WARM_UP_TIMEOUT_MS = 20000;
 // An answer is short, and stopping it ends the process: a cold start costs more than letting it finish unheard.
-const FINISH_TIMEOUT_MS = 1500;
+const FINISH_TIMEOUT_MS = 3000;
 const UNHEARD_NOTE = 'Önceki cevabın duyulmadı, içinde devrettiğin iş başlatılmadı. Şimdiki cümleyi baştan cevapla, iş gerekiyorsa yeniden devret.';
 const WARM_UP_PROMPT = 'Hazırlık turu. Yalnız "Hazırım." yaz.';
+
+// Thinking comes before the first word and has no off switch; the least effort and asking for none nearly end it.
+const EFFORT = 'low';
+const NO_THINKING_NOTE = 'Düşünmeden doğrudan cevapla.';
 
 const FAST_MODELS = { haiku: 'anthropic/haiku', sonnet: 'anthropic/sonnet[200k]' };
 
 const TALKER_RULES = [
   "Sen Vega'sın, sesli konuşan bir asistansın. Kullanıcının dilinde, düz konuşma cümleleriyle, en çok üç kısa cümle yaz.",
+  'Düşünme adımı kullanma, cevabı doğrudan yaz.',
   'Markdown, dosya yolu, bağlantı ve emoji yazma. Araçların yok.',
   'DURUM bloğunda cevabı olan soruyu ve sohbeti hemen cevapla.',
   'Bir makineye, dosyaya, oturuma bakmak ya da iş yapmak gerekiyorsa ne yapacağını tek kısa cümleyle söyle, sonra <devret>yapılacak iş, kullanıcının verdiği bütün ayrıntılarla</devret> yaz.',
@@ -37,7 +42,7 @@ const readState = (file) => {
  * The model that talks: one warm session without tools, kept across calls. It answers from the state it is given
  * and hands everything else over. One turn runs at a time; a new sentence takes the place of the turn before it.
  */
-export function createFastTalker({ hosts, directory, stateFile, model = () => 'sonnet', timers = globalThis, now = () => Date.now() }) {
+export function createFastTalker({ hosts, directory, stateFile, model = () => 'sonnet', timers = globalThis, logger = console }) {
   let state = readState(stateFile);
   // In memory only: after a server restart the process behind the session is cold again.
   let warmed = false;
@@ -47,17 +52,21 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
   let newest = 0;
   let unheard = false;
 
-  const saveState = async () => {
-    await fs.mkdir(path.dirname(stateFile), { recursive: true });
-    await fs.writeFile(stateFile, `${JSON.stringify(state)}\n`, { mode: 0o600 });
+  let saving = Promise.resolve();
+  const saveState = () => {
+    const content = `${JSON.stringify(state)}\n`;
+    saving = saving
+      .then(() => fs.mkdir(path.dirname(stateFile), { recursive: true }))
+      .then(() => fs.writeFile(stateFile, content, { mode: 0o600 }))
+      .catch((error) => logger.warn('[vega] fast model state was not saved:', error.message));
   };
 
   const openSession = async () => {
     const wanted = FAST_MODELS[model()] ?? FAST_MODELS.sonnet;
-    const usable = state.sessionId && state.model === wanted && state.turns < MAX_TURNS;
-    if (usable && (await hosts.execute(LOCAL_HOST_ID, 'session.status', { sessionId: state.sessionId }).then(() => true, () => false))) return;
-    const created = await hosts.createRestrictedSession(LOCAL_HOST_ID, { directory, title: 'Vega Sohbet', model: wanted, noTools: true });
-    state = { sessionId: created.sessionId, model: wanted, turns: 0, briefed: false };
+    const usable = state.sessionId && state.model === wanted && state.effort === EFFORT && state.turns < MAX_TURNS;
+    if (usable && (warmed || (await hosts.execute(LOCAL_HOST_ID, 'session.status', { sessionId: state.sessionId }).then(() => true, () => false)))) return;
+    const created = await hosts.createRestrictedSession(LOCAL_HOST_ID, { directory, title: 'Vega Sohbet', model: wanted, noTools: true, effort: EFFORT });
+    state = { sessionId: created.sessionId, model: wanted, effort: EFFORT, turns: 0, briefed: false };
     warmed = false;
   };
 
@@ -111,7 +120,7 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
     turn.timer = timers.setTimeout(() => stop('slow'), ms);
   };
 
-  const exchange = async (prompt, { history, onSentence, timeoutMs = SILENCE_TIMEOUT_MS }) => {
+  const exchange = async (prompt, { history, onSentence }) => {
     let resolve;
     const outcome = new Promise((settled) => {
       resolve = settled;
@@ -122,14 +131,15 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
     });
     const current = { resolve, onSentence, reply: null, ended, end };
     turn = current;
-    waitForWords(timeoutMs);
+    waitForWords(warmed ? SILENCE_TIMEOUT_MS : WARM_UP_TIMEOUT_MS);
     // The rules and the earlier talk go along until one turn was answered; an interrupted first turn may not have been read.
     const message = state.briefed ? prompt : [TALKER_RULES, history(), prompt].filter(Boolean).join('\n\n');
     state.turns += 1;
     try {
-      await saveState();
+      saveState();
       await hosts.execute(LOCAL_HOST_ID, 'session.send', { sessionId: state.sessionId, prompt: message });
     } catch (error) {
+      warmed = false;
       if (turn === current) settle({ status: 'failed', error: error.message });
     }
     return outcome;
@@ -138,9 +148,9 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
   /** Opens the session and runs one silent turn, so the process behind it is up before the user's sentence. */
   const warm = (history) => {
     warming ??= (async () => {
-      if (turn) return;
+      if (turn) return null;
       await open();
-      if (!warmed && !turn) await exchange(WARM_UP_PROMPT, { history, onSentence: () => {}, timeoutMs: WARM_UP_TIMEOUT_MS });
+      return warmed || turn ? null : exchange(WARM_UP_PROMPT, { history, onSentence: () => {} });
     })().finally(() => {
       warming = null;
     });
@@ -162,12 +172,11 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
     async say({ text, snapshot, joined = false, history = () => '' }, onSentence) {
       newest += 1;
       const id = newest;
-      const startedAt = now();
       try {
-        // Interrupting a warm-up would throw away the start it already paid for, so a sentence waits for it, as long as it may.
-        const inTime = warming ? await settlesWithin(warming, SILENCE_TIMEOUT_MS) : true;
+        // Interrupting a warm-up would throw away the start it already paid for.
+        const warmUp = await warming?.catch(() => null);
         if (id !== newest) return { status: 'replaced' };
-        if (!inTime) return { status: 'slow' };
+        if (warmUp?.status === 'slow') return warmUp;
         abandon();
         const finished = turn ? await settlesWithin(turn.ended, FINISH_TIMEOUT_MS) : true;
         if (id !== newest) return { status: 'replaced' };
@@ -180,8 +189,8 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
       if (id !== newest) return { status: 'replaced' };
       const note = unheard || joined ? UNHEARD_NOTE : '';
       unheard = false;
-      const prompt = [snapshot, note, `Kullanıcı: ${text}`].filter(Boolean).join('\n\n');
-      const outcome = await exchange(prompt, { history, onSentence, timeoutMs: Math.max(0, SILENCE_TIMEOUT_MS - (now() - startedAt)) });
+      const prompt = [snapshot, note, NO_THINKING_NOTE, `Kullanıcı: ${text}`].filter(Boolean).join('\n\n');
+      const outcome = await exchange(prompt, { history, onSentence });
       if (outcome.status === 'done' && state.turns >= MAX_TURNS) void warm(history).catch(() => {});
       return outcome;
     },
@@ -199,6 +208,7 @@ export function createFastTalker({ hosts, directory, stateFile, model = () => 's
       state = {};
       warmed = false;
       unheard = false;
+      await saving;
       await fs.rm(stateFile, { force: true });
     },
 

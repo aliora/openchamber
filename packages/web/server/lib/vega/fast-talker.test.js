@@ -49,7 +49,7 @@ describe('createFastTalker', () => {
     delta(' iş yok.');
     succeed();
     expect(await outcome).toEqual({ status: 'done', text: 'Bitti. Başka iş yok.', handoff: null });
-    expect(hosts.createRestrictedSession.mock.calls[0][1]).toMatchObject({ noTools: true, model: 'anthropic/sonnet[200k]' });
+    expect(hosts.createRestrictedSession.mock.calls[0][1]).toMatchObject({ noTools: true, model: 'anthropic/sonnet[200k]', effort: 'low' });
     expect(sent[0]).toContain('DURUM\nİş yok.');
     expect(sent[0]).toContain('Kullanıcı: Bitti mi?');
   });
@@ -76,7 +76,7 @@ describe('createFastTalker', () => {
       await outcome;
     }
     expect(sent[0]).toContain('<devret>');
-    expect(sent[1]).toBe('Kullanıcı: Selam');
+    expect(sent[1]).toBe('Düşünmeden doğrudan cevapla.\n\nKullanıcı: Selam');
   });
 
   it('lets the answer nobody waits for finish and keeps the process', async () => {
@@ -115,7 +115,7 @@ describe('createFastTalker', () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     event('started');
     const second = talker.say({ text: 'İki', snapshot: '' }, (sentence) => said.push(sentence));
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(3000);
     await vi.waitFor(() => expect(sent).toHaveLength(2));
     expect(hosts.interruptSession).toHaveBeenCalledWith('local', 'ses_t');
     delta('Eski cevap. ');
@@ -153,7 +153,7 @@ describe('createFastTalker', () => {
     await sentCount(2);
     answer('Selam.');
     expect((await outcome).text).toBe('Selam.');
-    expect(sent[1]).toBe('Kullanıcı: Selam');
+    expect(sent[1]).toBe('Düşünmeden doğrudan cevapla.\n\nKullanıcı: Selam');
     expect(hosts.interruptSession).not.toHaveBeenCalled();
     expect(hosts.createRestrictedSession).toHaveBeenCalledOnce();
   });
@@ -183,12 +183,44 @@ describe('createFastTalker', () => {
     expect(await outcome).toEqual({ status: 'slow' });
   });
 
-  it('gives up after five seconds without a word', async () => {
+  it('gives up after five seconds without a word, later when the process has to start first', async () => {
     vi.useFakeTimers();
-    const { talker } = setup();
-    const outcome = talker.say({ text: 'Bir', snapshot: '' }, () => {});
+    const { talker, sent, event, answer } = setup();
+    const first = talker.say({ text: 'Bir', snapshot: '' }, () => {});
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(15000);
+    event('started');
+    answer('Selam.');
+    expect((await first).status).toBe('done');
+    const second = talker.say({ text: 'İki', snapshot: '' }, () => {});
     await vi.advanceTimersByTimeAsync(5000);
-    expect(await outcome).toEqual({ status: 'slow' });
+    expect(await second).toEqual({ status: 'slow' });
+  });
+
+  it('keeps the first sentence while the process still starts', async () => {
+    vi.useFakeTimers();
+    const { talker, sent, event, answer } = setup();
+    void talker.warm();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    const outcome = talker.say({ text: 'Selam', snapshot: '' }, () => {});
+    await vi.advanceTimersByTimeAsync(11000);
+    event('started');
+    answer('Hazırım.');
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    event('started');
+    answer('Selam.');
+    expect((await outcome).text).toBe('Selam.');
+  });
+
+  it('asks a warm session nothing before the sentence', async () => {
+    const { talker, hosts, sentCount, answer } = setup();
+    for (const count of [1, 2]) {
+      const outcome = talker.say({ text: 'Selam', snapshot: '' }, () => {});
+      await sentCount(count);
+      answer('Selam.');
+      await outcome;
+    }
+    expect(hosts.execute.mock.calls.map(([, action]) => action)).toEqual(['session.send', 'session.send']);
   });
 
   it('reports a failed turn with its message', async () => {
