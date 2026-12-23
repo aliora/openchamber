@@ -265,6 +265,43 @@ export const readCachedCatalog = async (runtimeKey: string, directoryKey: string
 
 // Writes for one record are serialized, so a provider write and an agent write
 // landing together cannot drop each other's half of the record.
+/** The keys of a runtime's records, most recently saved first. */
+const listRecordKeys = (database: IDBDatabase, runtimeKey: string): Promise<string[]> => new Promise((resolve, reject) => {
+  const keys: string[] = [];
+  const request = database.transaction(STORE, 'readonly').objectStore(STORE).index(SAVED_AT_INDEX).openKeyCursor(null, 'prev');
+  request.onerror = () => reject(request.error ?? new Error('Catalog cache listing failed.'));
+  request.onsuccess = () => {
+    const cursor = request.result;
+    if (!cursor) {
+      resolve(keys);
+      return;
+    }
+    const key = String(cursor.primaryKey);
+    if (key.startsWith(recordKey(runtimeKey, ''))) keys.push(key);
+    cursor.continue();
+  };
+});
+
+/**
+ * The models this runtime last listed in any directory, for a directory that
+ * has none stored. Agents are left out: a project defines its own.
+ */
+export const readLatestCachedProviders = async (runtimeKey: string): Promise<Pick<CachedCatalog, 'providers' | 'defaultProviders'> | null> => {
+  const database = await openDatabase();
+  if (!database) return null;
+  try {
+    for (const key of await listRecordKeys(database, runtimeKey)) {
+      const stored = await readStoredRecord(database, key);
+      if (stored === 'missing' || stored === 'corrupt' || stored.schema !== CATALOG_CACHE_SCHEMA || !stored.providers?.length) continue;
+      const { providers, defaultProviders } = toCachedCatalog(stored);
+      return { providers, defaultProviders };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
 let writeChain: Promise<void> = Promise.resolve();
 
 /**

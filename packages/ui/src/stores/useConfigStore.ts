@@ -38,7 +38,7 @@ import { subscribeRuntimeEndpointChanged } from "@/lib/runtime-switch";
 import { bindHostActions, defineHostStore, defineHostValue, hostStoresLive, resolveHost } from "@/lib/hosts/runtime/host-bindings";
 import { isMultiHostRuntimeEnabled } from "@/lib/hosts/runtime/multi-host-flag";
 import type { HostRuntime } from "@/lib/hosts/runtime/types";
-import { readCachedCatalog, shouldHoldFirstLoadAgainstCache, writeCachedCatalogWhenSettled, type CachedCatalog } from "./configCatalogCache";
+import { readCachedCatalog, readLatestCachedProviders, shouldHoldFirstLoadAgainstCache, writeCachedCatalogWhenSettled, type CachedCatalog } from "./configCatalogCache";
 import { resolveReachableModel, type ModelReachability } from "./reachableModel";
 import { useEngineReadinessStore } from "./useEngineReadinessStore";
 
@@ -1191,14 +1191,17 @@ const persistLoadedCatalog = (
 
 /**
  * Shows the cached catalog of a directory whose live catalog has not loaded
- * yet, so the pickers render while OpenCode starts. Never replaces a live
+ * yet, so the pickers render while OpenCode starts. A directory opened for the
+ * first time shows the models last listed in another one. Never replaces a live
  * catalog, and never marks anything loaded: settings pickers keep waiting for
  * the live load, which revalidates and replaces it.
  */
 const hydrateConfigCatalogFromCache = async (directoryKey: string): Promise<void> => {
     if (directoryKey === DIRECTORY_KEY_GLOBAL) return;
     const context = captureConfigRuntimeContext();
-    const cached = await readCachedCatalog(context.runtimeKey, directoryKey);
+    const own = await readCachedCatalog(context.runtimeKey, directoryKey);
+    const borrowed = own?.providers?.length ? null : await readLatestCachedProviders(context.runtimeKey);
+    const cached = borrowed ? { ...own, ...borrowed } : own;
     if (!cached || !isConfigRuntimeContextCurrent(context)) return;
     const loadKey = getConfigLoadKey(context, directoryKey);
     context.host.run(() => useConfigStore.setState((state) => {
@@ -1211,7 +1214,8 @@ const hydrateConfigCatalogFromCache = async (directoryKey: string): Promise<void
         const providers = !providersLive && cached.providers?.length ? cached.providers : null;
         const agents = !agentsLive && cached.agents?.length ? cached.agents : null;
         if (!providers && !agents) return state;
-        if (providers) configLoads().providersShownFromCache.set(loadKey, countCatalogModels(providers));
+        // Another directory's count says nothing about how full this one's first answer is.
+        if (providers && !borrowed) configLoads().providersShownFromCache.set(loadKey, countCatalogModels(providers));
         if (agents) configLoads().agentsShownFromCache.set(loadKey, agents.length);
         markStartupTrace('configCatalogCache:hydrated', { directoryKey, providers: providers?.length ?? 0, agents: agents?.length ?? 0 });
         const defaultProviders = providers && cached.defaultProviders ? cached.defaultProviders : snapshot.defaultProviders;
