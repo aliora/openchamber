@@ -56,6 +56,88 @@ final class VegaUITests: XCTestCase {
         shoot("yeniden-baglandi")
     }
 
+    /// New chat, reset, the list and what happens in another chat. The shots carry `VEGA_SHOT_PREFIX`; `koyu` in it draws
+    /// them dark, `buyuk` large.
+    func testChats() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "acik"
+        continueAfterFailure = false
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        app.launch()
+        pair(link)
+        XCTAssert(app.buttons["Ekle"].waitForExistence(timeout: 20))
+        try show("chats")
+        XCTAssert(title("Ödeme ekranındaki derleme").waitForExistence(timeout: 10))
+        shoot("\(name)-ust-cubuk")
+        let transcript = app.scrollViews.firstMatch
+        for part in 1...3 {
+            let start = transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 90 + 25 * part)))
+            shoot("\(name)-kaydirma-\(part)")
+        }
+
+        try show("chatResult")
+        shoot("\(name)-haber-sonuc")
+        try show("chatApproval")
+        let notice = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Eski yedekler sohbetinde'")).firstMatch
+        XCTAssert(notice.waitForExistence(timeout: 5))
+        sleep(1)
+        shoot("\(name)-haber-onay")
+        title("Ödeme ekranındaki derleme").tap()
+        XCTAssert(app.navigationBars["Sohbetler"].waitForExistence(timeout: 5))
+        sleep(1)
+        shoot("\(name)-liste")
+        app.swipeUp()
+        sleep(1)
+        shoot("\(name)-liste-tam")
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("otel")
+        XCTAssert(row("Pi5 yedeği").waitForNonExistence(timeout: 5))
+        shoot("\(name)-arama")
+        row("Tatil için otel").swipeLeft()
+        app.buttons["Yeniden adlandır"].tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 5))
+        field.typeText(" planı otel")
+        app.alerts.buttons["Kaydet"].tap()
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label CONTAINS 'planı otel'")).firstMatch.waitForExistence(timeout: 5))
+        row("Tatil için otel").tap()
+        XCTAssert(line("Vega: Üç otel buldum").waitForExistence(timeout: 5))
+        XCTAssertFalse(line("Vega: Derleme bitti").exists)
+
+        XCTAssert(notice.exists)
+        notice.tap()
+        XCTAssert(app.buttons["Onayla"].waitForExistence(timeout: 5))
+        XCTAssertFalse(notice.exists)
+        app.buttons["Reddet"].tap()
+
+        app.buttons["Yeni sohbet"].tap()
+        XCTAssert(app.staticTexts["Ne yapalım?"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Yeni sohbet"].isEnabled)
+        sleep(1)
+        shoot("\(name)-bos")
+
+        title("Yeni sohbet").tap()
+        XCTAssert(row("Ödeme ekranındaki derleme").waitForExistence(timeout: 5))
+        row("Ödeme ekranındaki derleme").tap()
+        XCTAssert(title("Ödeme ekranındaki derleme").waitForExistence(timeout: 5))
+        app.buttons["Seçenekler"].tap()
+        app.buttons["Bağlamı sıfırla"].tap()
+        XCTAssert(app.staticTexts["Bağlam sıfırlandı"].waitForExistence(timeout: 5))
+        sleep(1)
+        shoot("\(name)-sifirlama")
+        XCTAssertLessThan(app.staticTexts["Bağlam sıfırlandı"].frame.maxY, app.textFields["composer"].frame.minY)
+    }
+
+    private func title(_ name: String) -> XCUIElement { app.buttons["Sohbet: \(name)"] }
+
+    private func row(_ start: String) -> XCUIElement {
+        app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+    }
+
     /// Everything Vega can show, and what a tap on it opens.
     func testMedia() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }

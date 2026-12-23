@@ -19,16 +19,20 @@ extension CallPhase {
     }
 }
 
-/// The one conversation with Vega, typed or spoken: what the screen shows and what the user can do.
+/// The talk with Vega, typed or spoken: what the screen shows and what the user can do.
 @MainActor @Observable
 final class Conversation {
     private static let noticeTime = Duration.seconds(4)
+    private static let chatNoticeTime = Duration.seconds(8)
     private static let recentVoice: Float = 0.02
     /// A noisy place must not make Vega ask over and over.
     private static let askToRepeatPause: TimeInterval = 15
     private static let askToRepeatRecording = Bundle.main.url(forResource: "ask-to-repeat", withExtension: "pcm").flatMap { try? Data(contentsOf: $0) }
 
     private(set) var chat = Chat()
+    /// Nil with a host that has only one.
+    private(set) var chats: [ChatRow]?
+    private(set) var chatNotice: ChatNotice?
     private(set) var isInCall = false
     private(set) var voice = VoiceState.asleep
     private(set) var isMuted = false
@@ -57,6 +61,10 @@ final class Conversation {
     @ObservationIgnored private var spoken = SpokenTurns()
     @ObservationIgnored private var lastAskedToRepeat = Date.distantPast
     @ObservationIgnored private var noticeTimer: Task<Void, Never>?
+    @ObservationIgnored private var chatNoticeTimer: Task<Void, Never>?
+    private var activeChatId: String?
+    /// The history that comes next is of another chat.
+    @ObservationIgnored private var isSwitching = false
     @ObservationIgnored private var isInForeground = true
     /// The host answers a wake with a state other than asleep; until then asleep does not mean that it hung up.
     @ObservationIgnored private var isAwake = false
@@ -88,6 +96,8 @@ final class Conversation {
     private var isWaiting: Bool { question != nil || approval.item != nil || chat.currentWork?.status == .waiting }
     var isVegaAudible: Bool { audio.player.isAudible }
     var isOnline: Bool { connection.status == .online }
+    var activeChat: ChatRow? { chats?.first { $0.id == activeChatId } }
+    var isAnotherChatWaiting: Bool { chats?.contains { $0.state == .waiting && $0.id != activeChatId } ?? false }
     var workCount: WorkCount { WorkCount(cards: chat.cards ?? [], hosts: hosts) }
 
     var phase: CallPhase { CallPhase(avatar, isWaiting: isWaiting, hasWork: chat.currentWork != nil) }
@@ -182,6 +192,43 @@ final class Conversation {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         return send(.answer(item, text: text))
+    }
+
+    // MARK: - The chats
+
+    func startChat() { _ = send(.newChat) }
+
+    func open(_ chatId: String) {
+        if chatId != activeChatId { _ = send(.openChat(chatId)) }
+    }
+
+    func resetChat() { _ = send(.resetChat) }
+
+    func rename(_ chatId: String, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { _ = send(.renameChat(chatId, name: name)) }
+    }
+
+    func archive(_ chatId: String, _ archived: Bool) { _ = send(.archiveChat(chatId, archived)) }
+
+    private func chatsChanged(_ chats: [ChatRow], activeId: String) {
+        if let activeChatId, activeChatId != activeId { isSwitching = true }
+        activeChatId = activeId
+        self.chats = chats
+        if let notice = chatNotice, notice.chatId == activeId || (notice.isApproval && chats.first { $0.id == notice.chatId }?.state != .waiting) {
+            chatNotice = nil
+        }
+    }
+
+    /// An approval stays until it is answered; a result is only announced.
+    private func announce(_ notice: ChatNotice) {
+        chatNoticeTimer?.cancel()
+        chatNotice = notice
+        guard !notice.isApproval else { return }
+        chatNoticeTimer = Task {
+            try? await Task.sleep(for: Self.chatNoticeTime)
+            if !Task.isCancelled { chatNotice = nil }
+        }
     }
 
     // MARK: - The call
@@ -294,7 +341,7 @@ final class Conversation {
         outbox.cameOnline()
     }
 
-    private func receive(_ frame: SocketFrame) {
+    func receive(_ frame: SocketFrame) {
         switch frame {
         case .binary(let sound):
             if isInCall { audio.player.enqueue(sound) }
@@ -312,6 +359,7 @@ final class Conversation {
             chat.receive(line)
         case .history(let lines):
             lines.forEach { spoken.received($0) }
+            if isSwitching { (chat, isSwitching) = (Chat(), false) }
             chat.restore(lines)
         case .jobs(let jobs):
             chat.jobs = jobs
@@ -325,6 +373,10 @@ final class Conversation {
             chat.withdraw(id)
         case .sessions(let hosts):
             self.hosts = hosts
+        case .chats(let activeId, let chats):
+            chatsChanged(chats, activeId: activeId)
+        case .chatNotice(let notice):
+            announce(notice)
         case .pending(let item):
             question = item.flatMap { $0.isPermission ? nil : $0 }
             approval.pendingChanged(item)

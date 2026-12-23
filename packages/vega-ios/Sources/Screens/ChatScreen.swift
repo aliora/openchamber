@@ -1,26 +1,36 @@
 import SwiftUI
 
-/// The whole app: one conversation, with the island floating over its end.
+/// The whole app: the active chat, with the island floating over its end.
 struct ChatScreen: View {
     let conversation: Conversation
     let onUnpair: () -> Void
     @State private var asksToUnpair = false
     @State private var showsSessions = false
+    @State private var showsChats = false
     @State private var phase = CallPhase.connecting
 
     var body: some View {
         Transcript(conversation: conversation)
-            .safeAreaBar(edge: .top, spacing: 0) { header }
+            .id(conversation.chat.id)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 4) {
+                    header
+                    workPill
+                }
+            }
             .safeAreaBar(edge: .bottom, spacing: 0) { footer }
             .background { Backlight(mood: mood) }
             .animation(.easeInOut(duration: 0.2), value: conversation.notice)
+            .animation(.easeInOut(duration: 0.2), value: conversation.chatNotice)
             .task(id: conversation.isInCall) { await followCall() }
             .sensoryFeedback(trigger: conversation.chat.currentWork) { before, after in
                 if after?.status == .waiting, before?.status != .waiting { return .warning }
                 return before != nil && after == nil ? .success : nil
             }
             .sensoryFeedback(.impact(weight: .light), trigger: conversation.isInCall)
+            .sensoryFeedback(trigger: conversation.chatNotice) { _, notice in notice?.isApproval == true ? .warning : nil }
             .sheet(isPresented: $showsSessions) { SessionsSheet(conversation: conversation) }
+            .sheet(isPresented: $showsChats) { ChatsSheet(conversation: conversation) }
             .confirmationDialog("Bu bilgisayarın eşleştirmesi kaldırılsın mı?", isPresented: $asksToUnpair, titleVisibility: .visible) {
                 Button("Eşleştirmeyi kaldır", role: .destructive, action: onUnpair)
             } message: {
@@ -29,38 +39,92 @@ struct ChatScreen: View {
     }
 
     private var header: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Vega").font(.headline)
-                HStack(spacing: 5) {
-                    Circle().fill(connectionColor).frame(width: 7, height: 7).accessibilityHidden(true)
-                    Text(connectionText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            Spacer()
-            if let label = conversation.workCount.label {
-                WorkPill(label: label, isWaiting: conversation.workCount.waiting > 0) { showsSessions = true }
-                    .transition(.blurReplace)
-            }
+        HStack(spacing: 4) {
             Menu("Seçenekler", systemImage: "ellipsis") {
                 if !conversation.hosts.isEmpty {
                     Button("Oturumlar", systemImage: "list.bullet") { showsSessions = true }
+                }
+                if let chat = conversation.activeChat {
+                    Button("Bağlamı sıfırla", systemImage: "arrow.counterclockwise", action: conversation.resetChat).disabled(chat.empty)
                 }
                 Button("Eşleştirmeyi kaldır", systemImage: "link.badge.minus", role: .destructive) { asksToUnpair = true }
             }
             .labelStyle(.iconOnly)
             .frame(width: 44, height: 44)
             .contentShape(.rect)
+            title.frame(maxWidth: .infinity)
+            Group {
+                if let chat = conversation.activeChat {
+                    Button("Yeni sohbet", systemImage: "square.and.pencil", action: conversation.startChat)
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                        .disabled(chat.empty)
+                }
+            }
+            .frame(width: 44)
         }
-        .padding(.leading, 20)
-        .padding(.trailing, 8)
+        .font(.body.weight(.medium))
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .padding(.horizontal, 8)
         .padding(.vertical, 4)
+        // The text that scrolls under the bar must not show through its words.
+        .background { Color(.systemBackground).ignoresSafeArea(edges: .top) }
+        .overlay(alignment: .bottom) {
+            LinearGradient(colors: [Color(.systemBackground), Color(.systemBackground).opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 12).offset(y: 12).allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder private var title: some View {
+        if let chat = conversation.activeChat {
+            Button { showsChats = true } label: {
+                VStack(spacing: 1) {
+                    HStack(spacing: 5) {
+                        Text(chat.name).font(.headline).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+                        if conversation.isAnotherChatWaiting { Circle().fill(.orange).frame(width: 8, height: 8) }
+                    }
+                    connectionLine
+                }
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Sohbet: \(chat.name)")
+            .accessibilityValue([connectionText, conversation.isAnotherChatWaiting ? "Başka bir sohbet seni bekliyor" : nil].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityHint("Sohbetleri gösterir")
+        } else {
+            VStack(spacing: 1) {
+                Text("Vega").font(.headline)
+                connectionLine
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var connectionLine: some View {
+        HStack(spacing: 5) {
+            Circle().fill(connectionColor).frame(width: 7, height: 7).accessibilityHidden(true)
+            Text(connectionText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+
+    private var workPill: some View {
+        Group {
+            if let label = conversation.workCount.label {
+                WorkPill(label: label, isWaiting: conversation.workCount.waiting > 0) { showsSessions = true }
+                    .transition(.blurReplace)
+            }
+        }
         .animation(.spring(duration: 0.4), value: conversation.workCount)
     }
 
     private var footer: some View {
         VStack(spacing: 8) {
+            if let notice = conversation.chatNotice {
+                ChatNoticeRow(notice: notice) { conversation.open(notice.chatId) }.transition(.blurReplace)
+            }
             Notices(conversation: conversation, onPairAgain: onUnpair)
             if conversation.isInCall, conversation.canSendFiles { CallFiles(conversation: conversation).transition(.blurReplace) }
             Island(conversation: conversation, phase: phase)
@@ -129,6 +193,36 @@ private struct CallFiles: View {
             }
         }
         .padding(.trailing, 8)
+    }
+}
+
+/// What happened in another chat; a tap goes there.
+private struct ChatNoticeRow: View {
+    let notice: ChatNotice
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: notice.isApproval ? "hand.raised.fill" : "checkmark.circle.fill")
+                    .foregroundStyle(notice.isApproval ? .orange : .green)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(notice.name).font(.footnote.weight(.semibold)).lineLimit(1)
+                    Text(notice.text).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(notice.name) sohbetinde: \(notice.text)")
+        .accessibilityHint("O sohbeti açar")
     }
 }
 
