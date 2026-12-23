@@ -138,7 +138,7 @@ describe('createVegaRuntime', () => {
       await waitFor(() => messages.some((message) => message.type === 'state' && !message.voiceAvailable));
       expect(messages.filter((message) => message.type === 'state').at(-1)).toMatchObject({
         voiceAvailable: false,
-        reason: 'Ses kapalı: kurumsal modda Gemini kullanılamaz',
+        reason: 'Ses kapalı: kurumsal modda ses servisleri kullanılamaz',
       });
       ws.close();
     } finally {

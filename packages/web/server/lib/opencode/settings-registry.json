@@ -310,6 +310,9 @@
     "vegaKnownNames": {
       "scope": "instance"
     },
+    "vegaElevenVoice": {
+      "scope": "instance"
+    },
     "vegaFallbackVoice": {
       "scope": "instance"
     },

@@ -13,6 +13,6 @@ export const vegaSetupSteps = (engine: VegaVoiceEngineSetting): VegaSetupStep[] 
 export const settleSetupOpen = (current: boolean | null, { ready, offered }: { ready: boolean; offered: boolean }) =>
   current ?? (ready ? offered : null);
 
-/** Setup opens by itself while Vega would need a Google key it does not have, until it is dismissed. */
+/** Setup opens by itself while Vega has neither an ElevenLabs nor a Google key and would need one, until it is dismissed. */
 export const shouldOfferVegaSetup = ({ engine, keySet, dismissed }: { engine: VegaVoiceEngineSetting; keySet: boolean; dismissed: boolean }) =>
   !dismissed && engine !== 'fallback' && !keySet;

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 import { VegaGeminiKeyField, VegaHostsSettings } from '@/components/sections/openchamber/VegaConnectionSettings';
+import { VoiceApiKeyField } from '@/components/sections/openchamber/VoiceSettings';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import {
     SettingsCheckboxRow,
@@ -27,9 +28,11 @@ import {
     VEGA_END_OF_SPEECH_MS,
     VEGA_SILENCE_TIMEOUT_MAX_SEC,
     VEGA_SILENCE_TIMEOUT_MIN_SEC,
+    VEGA_STT_LOCAL_MODELS,
     sanitizeVegaPatterns,
     type VegaEndOfSpeechMs,
 } from '@/lib/vega/vega-settings';
+import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { VegaAdvancedConnection } from './VegaAdvancedConnection';
 import { VegaAlwaysApprovals } from './VegaAlwaysApprovals';
@@ -42,7 +45,7 @@ const END_OF_SPEECH_VALUES = { '300': 300, '500': 500, '700': 700 } as const sat
 // Closing setup keeps it closed for this browser tab; a missing key still shows in red on the page.
 const SETUP_DISMISSED_KEY = 'vega.setup.dismissed';
 
-type TextKey = 'vegaFallbackVoice' | 'vegaVaultDir';
+type TextKey = 'vegaElevenVoice' | 'vegaFallbackVoice' | 'vegaVaultDir';
 type PatternKey = 'vegaCriticalPatterns' | 'vegaVoiceApprovable' | 'vegaSttHints';
 
 const TextField: React.FC<{
@@ -102,12 +105,22 @@ export const VegaPage: React.FC = () => {
     const [setupOpen, setSetupOpen] = useState<boolean | null>(null);
     const engine = values.vegaVoiceEngine ?? VEGA_DEFAULTS.voiceEngine;
 
-    const ready = loaded && config !== null;
+    const elevenLabsKeySet = useConfigStore((state) => state.voiceApiKeys.elevenlabs);
+    const refreshVoiceApiKeys = useConfigStore((state) => state.refreshVoiceApiKeys);
+    const [voiceKeysLoaded, setVoiceKeysLoaded] = useState(false);
+    useEffect(() => {
+        void refreshVoiceApiKeys({ force: true }).finally(() => setVoiceKeysLoaded(true));
+    }, [refreshVoiceApiKeys]);
+    // The fallback engine hears on this machine, whichever engine is chosen below.
+    const chosenHearing = values.vegaSttPrimary ?? VEGA_DEFAULTS.sttPrimary;
+    const hearingEngine = engine === 'fallback' && !(chosenHearing in VEGA_STT_LOCAL_MODELS) ? 'whisper-base' : chosenHearing;
+
+    const ready = loaded && voiceKeysLoaded && config !== null;
     const settled = settleSetupOpen(setupOpen, {
         ready,
         offered: ready && shouldOfferVegaSetup({
             engine,
-            keySet: config.geminiKey.set,
+            keySet: config.geminiKey.set || elevenLabsKeySet,
             dismissed: sessionStorage.getItem(SETUP_DISMISSED_KEY) === '1',
         }),
     });
@@ -153,7 +166,7 @@ export const VegaPage: React.FC = () => {
             </SettingsSection>
 
             <SettingsSection title={section('settings.vega.section.hearing')} description={t('settings.vega.hearing.info')} contentClassName="space-y-3" settingsItem="vega.hearing">
-                <VegaHearingSettings primary={values.vegaSttPrimary} fallback={values.vegaSttFallback} onChange={set} />
+                <VegaHearingSettings primary={hearingEngine} fallback={values.vegaSttFallback} onChange={set} />
                 <PatternField
                     value={values.vegaSttHints ?? VEGA_DEFAULT_STT_HINTS}
                     label={t('settings.vega.hearing.hints')}
@@ -164,12 +177,24 @@ export const VegaPage: React.FC = () => {
 
             {engine !== 'fallback' ? (
                 <SettingsSection title={section('settings.vega.section.connection')} contentClassName="space-y-3" settingsItem="vega.connection">
+                    <SettingsStackedField label={t('settings.vega.elevenLabs.key')} info={t('settings.vega.elevenLabs.keyInfo')}>
+                        <VoiceApiKeyField kind="elevenlabs" />
+                    </SettingsStackedField>
                     <VegaGeminiKeyField config={config} onChange={setConfig} />
                     <VegaAdvancedConnection values={values} save={save} onEndpointSaved={reload} />
                 </SettingsSection>
             ) : null}
 
             <SettingsSection title={section('settings.vega.section.voice')} contentClassName="space-y-3" settingsItem="vega.voice">
+                {engine !== 'fallback' ? (
+                    <TextField
+                        value={values.vegaElevenVoice ?? ''}
+                        label={t('settings.vega.elevenLabs.voice')}
+                        info={t('settings.vega.elevenLabs.voiceInfo')}
+                        placeholder={VEGA_DEFAULTS.elevenVoice}
+                        onCommit={(value) => saveText('vegaElevenVoice', value)}
+                    />
+                ) : null}
                 {engine !== 'fallback' ? (
                     <VegaVoiceChoices
                         value={values.vegaVoice ?? VEGA_DEFAULTS.voice}

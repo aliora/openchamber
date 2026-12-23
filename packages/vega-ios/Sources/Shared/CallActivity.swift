@@ -4,7 +4,7 @@ import SwiftUI
 
 /// What Vega is doing in a call, in the words the screen, the lock screen and the Dynamic Island share.
 enum CallPhase: String, Codable {
-    case connecting, listening, thinking, working, waiting, speaking
+    case connecting, listening, thinking, working, waiting, speaking, napping
 
     var label: String {
         switch self {
@@ -14,6 +14,7 @@ enum CallPhase: String, Codable {
         case .working: "Çalışıyor"
         case .waiting: "Seni bekliyor"
         case .speaking: "Anlatıyor"
+        case .napping: "Uyuyor"
         }
     }
 
@@ -24,6 +25,7 @@ enum CallPhase: String, Codable {
         case .thinking, .working: Color(red: 0.56, green: 0.51, blue: 1)
         case .waiting: .orange
         case .speaking: Color(red: 0.16, green: 0.6, blue: 1)
+        case .napping: Color(red: 0.45, green: 0.5, blue: 0.68)
         }
     }
 
@@ -35,6 +37,7 @@ enum CallPhase: String, Codable {
         case .working: "gearshape.fill"
         case .waiting: "hand.raised.fill"
         case .speaking: "speaker.wave.2.fill"
+        case .napping: "moon.zzz.fill"
         }
     }
 }
@@ -45,6 +48,8 @@ struct CallActivity: ActivityAttributes {
         var phase: CallPhase
         var isMuted: Bool
         var work: Work?
+        /// How much goes on while Vega naps.
+        var napDetail: String?
     }
 
     struct Work: Codable, Hashable {
@@ -67,6 +72,7 @@ struct CallActivity: ActivityAttributes {
 enum CallButtons {
     static var toggleMicrophone: () -> Void = {}
     static var end: () -> Void = {}
+    static var wake: () -> Void = {}
 }
 
 struct ToggleMicrophoneIntent: LiveActivityIntent {
@@ -75,6 +81,16 @@ struct ToggleMicrophoneIntent: LiveActivityIntent {
 
     func perform() async -> some IntentResult {
         await CallButtons.toggleMicrophone()
+        return .result()
+    }
+}
+
+struct WakeIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Vega'yı uyandır"
+    static let isDiscoverable = false
+
+    func perform() async -> some IntentResult {
+        await CallButtons.wake()
         return .result()
     }
 }

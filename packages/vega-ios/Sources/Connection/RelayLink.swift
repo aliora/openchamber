@@ -268,9 +268,12 @@ actor RelayLink: HostLink {
         return RelaySocket(link: self, stream: id, frames: frames.stream)
     }
 
-    fileprivate func sendText(_ text: String, on id: UInt32) async throws {
+    fileprivate func send(_ frame: SocketFrame, on id: UInt32) async throws {
         guard streams[id] != nil else { throw failure ?? URLError(.networkConnectionLost) }
-        try await send(TunnelFrame.split(.wsText, stream: id, payload: Data(text.utf8)))
+        switch frame {
+        case .text(let text): try await send(TunnelFrame.split(.wsText, stream: id, payload: Data(text.utf8)))
+        case .binary(let data): try await send(TunnelFrame.split(.wsBinary, stream: id, payload: data))
+        }
     }
 
     fileprivate func closeSocket(_ id: UInt32) async {
@@ -306,7 +309,7 @@ private final class RelaySocket: HostSocket, @unchecked Sendable {
         self.frames = frames
     }
 
-    func send(_ text: String) async throws { try await link.sendText(text, on: stream) }
+    func send(_ frame: SocketFrame) async throws { try await link.send(frame, on: stream) }
 
     func receive() async throws -> SocketFrame {
         var iterator = frames.makeAsyncIterator()

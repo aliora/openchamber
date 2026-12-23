@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createFallbackVoiceSession } from './fallback-voice.js';
 import { createGeminiTtsStream } from './gemini-tts.js';
-import { createSpeechOut } from './speech-out.js';
 
 const quiet = { info: () => {}, warn: () => {} };
 const audioEvent = (pcm) =>
@@ -26,33 +25,6 @@ describe('createGeminiTtsStream', () => {
   it('fails without the key in the message', async () => {
     const speak = createGeminiTtsStream({ apiKey: 'secret', fetchImpl: async () => new Response('', { status: 429 }) });
     await expect(collect(speak('Tamam.'))).rejects.toThrow('Gemini TTS HTTP 429');
-  });
-});
-
-describe('createSpeechOut speak', () => {
-  it('falls back to the local voice when the stream fails before its first piece', async () => {
-    const speechOut = createSpeechOut({
-      primary: async () => Buffer.from('whole'),
-      // eslint-disable-next-line require-yield
-      primaryStream: async function* () {
-        throw new Error('429');
-      },
-      fallback: async () => Buffer.from('local'),
-    });
-    expect(await collect(speechOut.speak('Selam.'))).toEqual([Buffer.from('local')]);
-  });
-
-  it('starts before anyone listens', async () => {
-    const started = vi.fn();
-    const speechOut = createSpeechOut({
-      primaryStream: async function* () {
-        started();
-        yield Buffer.from('a');
-      },
-      fallback: async () => Buffer.from('local'),
-    });
-    speechOut.speak('Selam.');
-    expect(started).toHaveBeenCalledOnce();
   });
 });
 

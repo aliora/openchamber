@@ -26,6 +26,15 @@ describe('readVegaSettings Vertex project', () => {
   });
 });
 
+describe('readVegaSettings ElevenLabs voice', () => {
+  it('starts with a voice every plan may use, and only takes something that looks like a voice id', () => {
+    const standard = readVegaSettings({}).elevenVoice;
+    expect(standard).toMatch(/^[A-Za-z0-9]{20}$/);
+    expect(readVegaSettings({ vegaElevenVoice: 'abcDEF1234' }).elevenVoice).toBe('abcDEF1234');
+    expect(readVegaSettings({ vegaElevenVoice: '../v1/user' }).elevenVoice).toBe(standard);
+  });
+});
+
 describe('readVegaSettings speech recognition', () => {
   it('defaults to Gemini 3.5 Flash with Whisper base behind it and the built-in names', () => {
     expect(readVegaSettings({})).toMatchObject({ sttPrimary: 'gemini-3.5-flash', sttFallback: 'whisper-base', sttHints: DEFAULT_STT_HINTS });

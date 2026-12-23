@@ -7,15 +7,23 @@ struct Island: View {
     @Namespace private var shapes
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// The sentence before the nap is still said by the awake cube.
+    private var isNapping: Bool { conversation.nap != nil && !(conversation.isInCall && phase == .speaking) }
+
     var body: some View {
         VStack(spacing: 0) {
-            if let work = conversation.chat.currentWork {
+            if !isNapping, let work = conversation.chat.currentWork {
                 WorkStrip(work: work).transition(.blurReplace)
             }
             if !conversation.outbox.isEmpty {
                 AttachmentStrip(outbox: conversation.outbox).padding(.top, 2).transition(.blurReplace)
             }
-            if conversation.isInCall {
+            if isNapping {
+                NapRow(conversation: conversation).transition(.blurReplace)
+            }
+            if conversation.isInCall, isNapping {
+                EmptyView()
+            } else if conversation.isInCall {
                 CallRow(conversation: conversation, phase: phase, shapes: shapes).transition(.blurReplace)
             } else {
                 Composer(conversation: conversation, shapes: shapes).transition(.blurReplace)
@@ -27,6 +35,41 @@ struct Island: View {
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.18), value: conversation.isInCall)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.18), value: conversation.chat.currentWork?.id)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.4), value: conversation.outbox.isEmpty)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.18), value: isNapping)
+    }
+}
+
+/// Vega naps: what goes on meanwhile, and the one thing to do about it.
+private struct NapRow: View {
+    let conversation: Conversation
+
+    private var title: String { [CallPhase.napping.label, conversation.workCount.napLabel].compactMap { $0 }.joined(separator: " · ") }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AvatarView(state: .napping, level: 0).frame(width: 48, height: 48)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.subheadline.weight(.semibold)).contentTransition(.opacity)
+                Text(detail.text).font(.caption).foregroundStyle(detail.isProblem ? .orange : .secondary)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Uyandır") { conversation.setNap(false) }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .background(Color.primary.opacity(0.1), in: .capsule)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
+    private var detail: (text: String, isProblem: Bool) {
+        if !conversation.isOnline { return ("Bilgisayara bağlanıyor", true) }
+        if let end = conversation.nap?.end { return ("\(end.formatted(date: .omitted, time: .shortened)) uyanır", false) }
+        if !conversation.isInCall { return ("Yazdıkların okunmaz", false) }
+        return conversation.isMuted ? ("Mikrofon kapalı, düğmeyle uyandır", true) : ("“Uyan” deyince uyanır", false)
     }
 }
 

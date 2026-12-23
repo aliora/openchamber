@@ -110,7 +110,12 @@ private struct LineRow: View {
             VStack(spacing: 10) {
                 if !line.words.isEmpty { words }
                 if let screen = line.screen { MarkdownView(screen).equatable() }
-                if !line.files.isEmpty { MediaRows(items: line.files, isUser: line.isUser, conversation: conversation) }
+                if !line.files.isEmpty { MediaRows(items: line.files, isUser: line.isUser, conversation: conversation).opacity(line.napping == true ? 0.55 : 1) }
+                if line.napping == true {
+                    Text("Vega uyurken yazıldı").font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.top, -6)
+                }
             }
         }
     }
@@ -125,6 +130,7 @@ private struct LineRow: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 44)
                 .accessibilityLabel("Sen: \(line.text)")
+                .opacity(line.napping == true ? 0.55 : 1)
         } else {
             Group {
                 if conversation.chat.arriving.contains(line.id) {

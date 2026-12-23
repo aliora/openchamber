@@ -18,7 +18,7 @@ private struct Vector3 {
 /// Turns per second of the cube in each state; thinking speeds up the longer a job runs.
 private func turnSpeed(_ state: AvatarState, level: Double, thinkingFor: TimeInterval) -> Double {
     switch state {
-    case .asleep: return 0
+    case .asleep, .napping: return 0
     case .listening: return 0.06 + level * 0.25
     case .thinking: return min(0.18 + thinkingFor * 0.02, 0.45)
     case .speaking: return 0.08 + level * 0.2
@@ -31,6 +31,10 @@ private let scaleEasePerSecond = 5.0
 /// Waking, falling asleep and every change of light fade over about a quarter second, as on the web.
 private let lightEasePerSecond = 8.0
 private let asleepDim = 0.55
+/// The breath of a nap: seconds from one to the next, how much bigger the cube gets and how much its light rises.
+private let breathSeconds = 5.0
+private let breathGrowth = 0.08
+private let breathLight = 0.45
 
 private func ease(_ from: Double, to: Double, delta: Double, perSecond: Double) -> Double {
     from + (to - from) * min(delta * perSecond, 1)
@@ -39,7 +43,7 @@ private func ease(_ from: Double, to: Double, delta: Double, perSecond: Double) 
 /// Strength of the accent glow behind the cube; the voice makes it swell.
 private func glowTarget(_ state: AvatarState, loudness: Double) -> Double {
     switch state {
-    case .asleep: return 0
+    case .asleep, .napping: return 0
     case .listening, .speaking: return 0.12 + 0.3 * loudness
     case .thinking: return 0.12
     }
@@ -48,7 +52,7 @@ private func glowTarget(_ state: AvatarState, loudness: Double) -> Double {
 /// 0…1 light of one roof tier: the voice lights them bottom up, thinking walks a light around them.
 private func tierTarget(_ state: AvatarState, index: Int, now: Date, loudness: Double, thinkingFor: TimeInterval) -> Double {
     switch state {
-    case .asleep:
+    case .asleep, .napping:
         return 0
     case .listening, .speaking:
         let threshold = Double(index) * 0.28
@@ -75,21 +79,23 @@ private final class AvatarClock {
         let delta = min(lastTick.map { now.timeIntervalSince($0) } ?? 0, 0.1)
         lastTick = now
         smoothedLevel = ease(smoothedLevel, to: level, delta: delta, perSecond: 12)
+        let isAwake = state != .asleep && state != .napping
         let voiced = !reduceMotion && (state == .speaking || state == .listening)
-        scale = ease(scale, to: voiced ? 1 + voiceGrowth * smoothedLevel : 1, delta: delta, perSecond: scaleEasePerSecond)
+        let breath = state == .napping && !reduceMotion ? (1 - cos(now.timeIntervalSinceReferenceDate / breathSeconds * 2 * .pi)) / 2 : 0
+        scale = ease(scale, to: 1 + breathGrowth * breath + (voiced ? voiceGrowth * smoothedLevel : 0), delta: delta, perSecond: scaleEasePerSecond)
         if state == .thinking {
             if thinkingSince == nil { thinkingSince = now }
         } else {
             thinkingSince = nil
         }
         let thinkingFor = thinkingSince.map { now.timeIntervalSince($0) } ?? 0
-        awake = ease(awake, to: state == .asleep ? 0 : 1, delta: delta, perSecond: lightEasePerSecond)
+        awake = ease(awake, to: isAwake ? 1 : breathLight * breath, delta: delta, perSecond: lightEasePerSecond)
         glow = ease(glow, to: glowTarget(state, loudness: smoothedLevel), delta: delta, perSecond: lightEasePerSecond)
         tiers = tiers.indices.map { index in
             let target = tierTarget(state, index: index, now: now, loudness: smoothedLevel, thinkingFor: thinkingFor)
             return ease(tiers[index], to: target, delta: delta, perSecond: lightEasePerSecond)
         }
-        if reduceMotion || state == .asleep {
+        if reduceMotion || !isAwake {
             // Settle back to the logo pose instead of snapping.
             let offset = remainder(yaw - restYaw, Double.pi / 2)
             yaw -= offset * min(delta * 3, 1)
@@ -110,7 +116,8 @@ struct AvatarView: View {
     @State private var clock = AvatarClock()
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
+        // A nap may last for hours, and its breath is slow.
+        TimelineView(.animation(minimumInterval: state == .napping ? 1 / 12 : 1 / 30)) { timeline in
             Canvas { context, size in
                 let now = timeline.date
                 let loudness = min(Double(level) * 8, 1)
@@ -125,7 +132,7 @@ struct AvatarView: View {
 
     private var accessibilityState: String {
         switch state {
-        case .asleep: return String(localized: "Uyuyor")
+        case .asleep, .napping: return String(localized: "Uyuyor")
         case .listening: return String(localized: "Dinliyor")
         case .thinking: return String(localized: "Düşünüyor")
         case .speaking: return String(localized: "Konuşuyor")

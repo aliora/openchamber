@@ -2,6 +2,55 @@ import Foundation
 import Testing
 @testable import Vega
 
+struct NapEarTests {
+    private var ear = NapEar()
+    private let now = Date()
+
+    @Test mutating func nothingSaidDuringANapLeavesThePhone() {
+        ear.isNapping = true
+        #expect(ear.hear(.began(id: "a", startedAt: now)) == .keptHere)
+        #expect(ear.hear(.words(id: "a", text: "Akşama ne yesek")) == .keptHere)
+        #expect(ear.hear(.noise(id: "a")) == .keptHere)
+        #expect(ear.hear(.ended(id: "a", text: "Akşama ne yesek?")) == .keptHere)
+        #expect(ear.hear(.ended(id: "b", text: "")) == .keptHere)
+        #expect(ear.hear(.missed) == .keptHere)
+    }
+
+    @Test mutating func theOrderWakesAndTheNextSentenceIsForVega() {
+        ear.isNapping = true
+        _ = ear.hear(.began(id: "a", startedAt: now))
+        #expect(ear.hear(.ended(id: "a", text: "Vega, uyan.")) == .wakes)
+        ear.isNapping = false
+        #expect(ear.hear(.began(id: "b", startedAt: now)) == .forVega)
+        #expect(ear.hear(.ended(id: "b", text: "Vega, uyan.")) == .forVega)
+    }
+
+    @Test mutating func aSentenceTheNapOnlyTouchedStaysToo() {
+        _ = ear.hear(.began(id: "a", startedAt: now))
+        ear.isNapping = true
+        #expect(ear.hear(.words(id: "a", text: "Bir de şunu")) == .keptHere)
+        #expect(ear.hear(.ended(id: "a", text: "Bir de şunu")) == .keptHere)
+        _ = ear.hear(.began(id: "b", startedAt: now))
+        ear.isNapping = false
+        #expect(ear.hear(.ended(id: "b", text: "evde konuşulan")) == .keptHere)
+    }
+
+    /// The sentences of `nap-words.test.js`.
+    @Test(arguments: [
+        "Uyan", "uyan.", "UYAN!", "Vega uyan", "Vega, uyan.", "Uyan Vega", "Hey Vega uyan", "Hadi uyan", "Hadi uyan artık Vega", "Uyan uyan",
+        "Uyanabilirsin", "Vega uyanabilirsin artık", "Uyansana", "Uyanır mısın?", "Uykudan uyan", "Uyku modundan çık", "Uyku modunu kapat",
+        "Veka uyan", "Vegas uyan", "U yan", "Vega uyar", "Vega oyan", "Wega, uyan", "Mega uyan", "Okay Vega uyan bilirsin",
+    ])
+    func hearsTheOrder(_ sentence: String) { #expect(WakeWord.isHeard(in: sentence)) }
+
+    @Test(arguments: [
+        "Sabah erken uyandım.", "Çocuk uyandı mı?", "Uyanma", "Vega uyanma", "Uyanınca beni ara", "Yarın yedide uyan dedi", "Annem uyan diye bağırdı", "Uyan deyince cevap verecek",
+        "Vega uyan deyince uyanıyor", "Vega uyuyor", "Uyanık ol", "Uyar", "Beni uyar", "Uyarı geldi", "Oyan", "Duyan var mı?", "Vega", "Vega orada mısın?", "Uyu", "Saat kaç?",
+        "Telefon uyandı mı?", "Beni yedide uyandır", "", "Uyku modu",
+    ])
+    func leavesOtherSentencesAlone(_ sentence: String) { #expect(!WakeWord.isHeard(in: sentence)) }
+}
+
 struct SentenceCutterTests {
     private var cutter = SentenceCutter()
 

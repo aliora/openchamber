@@ -191,6 +191,52 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.textFields["composer"].waitForExistence(timeout: 15))
     }
 
+    /// Vega put to sleep and woken, outside a call and in one.
+    func testNap() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        continueAfterFailure = false
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        try show("awake")
+        try show("work")
+        app.buttons["Seçenekler"].tap()
+        app.buttons["Uyut"].tap()
+        let wake = app.buttons["Uyandır"]
+        XCTAssert(wake.waitForExistence(timeout: 10))
+        XCTAssert(line("Uyuyor · 1 iş sürüyor").exists)
+        write("Bunu sonra okursun")
+        XCTAssert(app.staticTexts["Vega uyurken yazıldı"].waitForExistence(timeout: 10))
+        app.swipeDown()
+        sleep(1)
+        shoot("uyuyor")
+        app.terminate()
+        app.launch()
+        XCTAssert(wake.waitForExistence(timeout: 20))
+        wake.tap()
+        XCTAssert(wake.waitForNonExistence(timeout: 10))
+        shoot("uyandi")
+
+        call()
+        try show("work")
+        try show("timedNap")
+        XCTAssert(wake.waitForExistence(timeout: 10))
+        shoot("uyuyor-gorusme")
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        shoot("uyuyor-ada")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.2)
+        sleep(1)
+        shoot("uyuyor-ada-genis")
+        springboard.buttons["Uyandır"].firstMatch.tap()
+        sleep(2)
+        app.activate()
+        XCTAssert(app.buttons["Görüşmeyi bitir"].waitForExistence(timeout: 10))
+        XCTAssertFalse(wake.exists)
+        app.buttons["Görüşmeyi bitir"].tap()
+    }
+
     /// The approval card on every way out. Face ID is answered from outside, see `faceID`.
     func testApprovalCard() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }

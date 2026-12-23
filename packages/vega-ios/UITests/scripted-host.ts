@@ -4,7 +4,7 @@ import type { ServerWebSocket } from 'bun';
 import { existsSync, readdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
 
-type Line = { id: string; role: string; text: string; final: boolean; at: number; source?: string; screen?: string; page?: { html: string; images?: Media[] }; media?: Media[] };
+type Line = { id: string; role: string; text: string; final: boolean; at: number; source?: string; screen?: string; page?: { html: string; images?: Media[] }; media?: Media[]; napping?: boolean };
 type Media = { id: string; kind: string; name: string; mime: string; size: number; width?: number; height?: number; duration?: number };
 type Item = {
   id: string; jobId: string; kind: string; title: string; detail: string;
@@ -23,9 +23,10 @@ type Outgoing =
   | { type: 'jobs'; jobs: typeof jobs }
   | { type: 'pending'; item: Item | null }
   | { type: 'approve.request'; itemId: string }
-  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true }
+  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; nap: Nap | null }
   | ({ type: 'transcript' } & Line);
-type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; files?: string[] };
+type Nap = { since: number; until?: number };
+type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; files?: string[]; on?: boolean };
 
 const port = Number(process.argv[2] ?? 3104);
 const LABEL = 'Deneme bilgisayarı';
@@ -103,7 +104,17 @@ const serveMedia = async (request: Request, id: string) => {
 
 const phones = new Set<ServerWebSocket>();
 const show = (body: Outgoing) => phones.forEach((phone) => phone.send(JSON.stringify(body)));
-const setState = (name: string) => show({ type: 'state', state: name, voiceAvailable: true, reason: null, files: true });
+let voiceState = 'asleep';
+let nap: Nap | null = null;
+const stateMessage = (name: string): Outgoing => {
+  voiceState = name;
+  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, nap };
+};
+const setState = (name: string) => show(stateMessage(name));
+const setNap = (next: Nap | null) => {
+  nap = next;
+  setState(voiceState);
+};
 const done = (id: string, text: string): Step => ({ id, text, status: 'done' });
 const running = (id: string, text: string, steps?: Step[]): Step => ({ id, text, status: 'running', ...(steps && { steps }) });
 const steps = [done('s1', "Pi5'e bağlanıyor"), done('s2', 'Yedek kayıtlarını okuyor'), done('s3', 'Boş alanı ölçüyor')];
@@ -174,6 +185,9 @@ const scenes = {
   listening: () => setState('listening'),
   thinking: () => setState('thinking'),
   speaking: async () => sayResult(await voice()),
+  nap: () => setNap({ since: Date.now() }),
+  timedNap: () => setNap({ since: Date.now(), until: new Date().setHours(23, 30, 0, 0) }),
+  awake: () => setNap(null),
   hangup: () => setState('asleep'),
   // As long as a conversation gets, with rows of very different heights.
   long: () => {
@@ -224,8 +238,8 @@ const link = () => {
 let count = 0;
 const receive = (ws: ServerWebSocket, message: Incoming) => {
   const send = (body: Outgoing) => ws.send(JSON.stringify(body));
-  const say = (role: string, text: string, extra: Pick<Line, 'source' | 'page' | 'media'> = {}) => send({ type: 'transcript', id: `l${++count}`, role, text, final: true, at: Date.now(), ...extra });
-  const state = (name: string) => send({ type: 'state', state: name, voiceAvailable: true, reason: null, files: true });
+  const say = (role: string, text: string, extra: Pick<Line, 'source' | 'page' | 'media' | 'napping'> = {}) => send({ type: 'transcript', id: `l${++count}`, role, text, final: true, at: Date.now(), ...extra });
+  const state = (name: string) => send(stateMessage(name));
   const ask = (item: Item | null) => send({ type: 'pending', item });
   switch (message.type) {
     case 'hello':
@@ -233,6 +247,9 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
       send({ type: 'jobs', jobs });
       ask(null);
       return state('asleep');
+    case 'nap':
+      setNap(message.on === false ? null : { since: Date.now() });
+      return say('vega', nap ? 'Tamam, uyuyorum.' : 'Pi5 yedeğini kontrol et işi bitti.', { source: 'system' });
     case 'wake':
       return state('listening');
     case 'sleep':
@@ -244,6 +261,7 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
       ask(null);
       return say('narrator', `Yanıtın iletildi: ${message.answer}`);
     case 'text': {
+      if (nap) return say('user', message.text, { napping: true });
       const media = (message.files ?? []).flatMap((id) => uploads.get(id)?.item ?? []);
       say('user', message.text || media.map(({ name }) => name).join(', '), media.length ? { media } : {});
       if (message.text === 'kop') return ws.close();

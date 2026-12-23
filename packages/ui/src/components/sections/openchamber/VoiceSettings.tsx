@@ -572,7 +572,7 @@ const OPENAI_VOICE_OPTIONS = [
  * shows whether one is saved; typing a new key and pressing Enter (or leaving
  * the field) replaces it, the cross removes it once the user confirms.
  */
-const VoiceApiKeyField: React.FC<{ kind: VoiceApiKeyKind }> = ({ kind }) => {
+export const VoiceApiKeyField: React.FC<{ kind: VoiceApiKeyKind }> = ({ kind }) => {
     const { t } = useI18n();
     const saved = useConfigStore((state) => state.voiceApiKeys[kind]);
     const setVoiceApiKey = useConfigStore((state) => state.setVoiceApiKey);

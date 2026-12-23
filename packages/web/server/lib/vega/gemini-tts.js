@@ -41,8 +41,9 @@ const speechRequest = (text, voiceName) => ({
 /** The same voice as it is made: 24 kHz PCM16 pieces, the first after about 0.6 s where the whole line takes 1.8 s (measured 2026-12-22). */
 export function createGeminiTtsStream({ apiKey, model = DEFAULT_TTS_MODEL, voiceName = DEFAULT_TTS_VOICE, endpoint = 'vertex', fetchImpl = fetch, timeoutMs = TIMEOUT_MS }) {
   const url = `${generateContentUrl(endpoint, model).replace(/:generateContent$/, ':streamGenerateContent')}?alt=sse&key=${encodeURIComponent(apiKey)}`;
-  return async function* speak(text) {
-    const response = await fetchImpl(url, { ...speechRequest(text, voiceName), signal: AbortSignal.timeout(timeoutMs) });
+  return async function* speak(text, signal) {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const response = await fetchImpl(url, { ...speechRequest(text, voiceName), signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     if (!response.ok || !response.body) throw new Error(`Gemini TTS HTTP ${response.status}`);
     const decoder = new TextDecoder();
     let buffer = '';

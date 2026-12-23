@@ -56,7 +56,12 @@ private final class DirectSocket: HostSocket {
 
     init(task: URLSessionWebSocketTask) { self.task = task }
 
-    func send(_ text: String) async throws { try await task.send(.string(text)) }
+    func send(_ frame: SocketFrame) async throws {
+        switch frame {
+        case .text(let text): try await task.send(.string(text))
+        case .binary(let data): try await task.send(.data(data))
+        }
+    }
 
     func receive() async throws -> SocketFrame {
         switch try await task.receive() {

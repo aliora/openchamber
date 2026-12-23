@@ -78,12 +78,63 @@ struct Job: Decodable, Equatable, Identifiable {
     var step: JobStep?
 }
 
+/// Vega neither listens nor speaks until it is woken; its work goes on.
+struct Nap: Decodable, Equatable {
+    /// The server's clock in ms.
+    var until: Double?
+
+    var end: Date? { until.map { Date(timeIntervalSince1970: $0 / 1000) } }
+}
+
+/// Which service hears and which one speaks. `note` says in the host's words why it is not the first choice.
+struct VoiceStages: Decodable, Equatable {
+    struct Service: Decodable, Equatable {
+        let stage: String
+        let note: String?
+    }
+
+    let hearing: Service?
+    let speech: Service?
+}
+
+/// Why a service did not hear a sentence. One of the account lasts until the user acts, any other passes.
+struct HearingProblem: Error, Decodable, Equatable {
+    let account: Bool
+    let reason: String?
+}
+
+/// The host's answer about one sentence: where its sound may go, or what Google heard.
+struct HearingAnswer: Decodable, Equatable {
+    let id: String
+    var url: URL?
+    var text: String?
+    var error: HearingProblem?
+}
+
 struct StateMessage: Decodable {
     let state: VoiceState
     let voiceAvailable: Bool
     let reason: String?
     /// Whether the user can send files; absent from an older server.
     var files: Bool?
+    let nap: Nap?
+    /// False with a server that does not know the nap and leaves the field out.
+    let canNap: Bool
+    /// Absent from a server that cannot have speech heard for the phone.
+    let voiceStages: VoiceStages?
+
+    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, nap, voiceStages }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        state = try fields.decode(VoiceState.self, forKey: .state)
+        voiceAvailable = try fields.decode(Bool.self, forKey: .voiceAvailable)
+        reason = try fields.decodeIfPresent(String.self, forKey: .reason)
+        files = try fields.decodeIfPresent(Bool.self, forKey: .files)
+        nap = try fields.decodeIfPresent(Nap.self, forKey: .nap)
+        canNap = fields.contains(.nap)
+        voiceStages = try? fields.decodeIfPresent(VoiceStages.self, forKey: .voiceStages)
+    }
 }
 
 /// A list that loses only what cannot be read, never the message around it.
@@ -134,6 +185,8 @@ struct Line: Codable, Equatable, Identifiable {
     /// Markdown to read, next to the words that are spoken.
     var screen: String?
     var media: Lossy<MediaItem>?
+    /// Written while Vega napped, so Vega never read it.
+    var napping: Bool?
 
     var isUser: Bool { role == "user" }
     var files: [MediaItem] { media?.items ?? [] }
@@ -161,6 +214,9 @@ enum ServerMessage {
     case error(String, itemId: String?)
     case names([String])
     case audioFlush
+    /// Carries a one-use address of ElevenLabs.
+    case hearingToken(HearingAnswer)
+    case hearingText(HearingAnswer)
     /// Work for the phone itself.
     case phoneCall(PhoneCall)
     case phoneCancel(String)
@@ -205,6 +261,8 @@ enum ServerMessage {
         case "error": body(Problem.self).map { .error($0.message, itemId: $0.itemId) }
         case "names": body(Names.self).map { .names($0.names) }
         case "audio.flush": .audioFlush
+        case "hearing.token": body(HearingAnswer.self).map(Self.hearingToken)
+        case "hearing.text": body(HearingAnswer.self).map(Self.hearingText)
         case "phone.call": body(Asked.self).map { .phoneCall($0.call) }
         case "phone.cancel": body(Cancelled.self).map { .phoneCancel($0.id) }
         case "phone.cards": body(PhoneCards.self).map { .phoneCards($0.cards.items) }
@@ -230,18 +288,24 @@ enum ApprovalScope: String {
 
 enum ClientMessage {
     /// What the app understands beyond plain lines.
-    static let capabilities = ["utterance", "work", "media", "confirm", "phone"]
+    static let capabilities = ["utterance", "work", "media", "nap", "confirm", "phone"]
 
     case hello(clientId: String, device: String? = nil, capabilities: [String] = ClientMessage.capabilities)
     /// `rejoin` marks a phone coming back after a drop; it never takes the call from another device.
     case wake(rejoin: Bool)
     case sleep
+    case nap(on: Bool)
     case mic(on: Bool)
     case interrupt
     case text(String, files: [String] = [])
     /// From the share menu, which must not take a call from the app.
     case share(String, files: [String])
     case utterance(Utterance, final: Bool)
+    case hearingToken(id: String)
+    /// Until `hearingEnd` or `hearingCancel` the sound on this line is this sentence.
+    case hearingStart(id: String)
+    case hearingEnd(id: String)
+    case hearingCancel(id: String)
     case approve(PendingItem, ApprovalScope, faceID: Bool)
     case deny(PendingItem)
     case answer(PendingItem, text: String)
@@ -257,6 +321,8 @@ enum ClientMessage {
             ["type": "wake", "rejoin": rejoin]
         case .sleep:
             ["type": "sleep"]
+        case .nap(let on):
+            ["type": "nap", "on": on]
         case .mic(let on):
             ["type": "mic", "on": on]
         case .interrupt:
@@ -268,6 +334,14 @@ enum ClientMessage {
         case .utterance(let utterance, let final):
             ["type": "utterance", "id": utterance.id, "text": utterance.text, "final": final,
              "startedAgoMs": max(0, Int(-utterance.startedAt.timeIntervalSinceNow * 1000))]
+        case .hearingToken(let id):
+            ["type": "hearing.token", "id": id]
+        case .hearingStart(let id):
+            ["type": "hearing.start", "id": id]
+        case .hearingEnd(let id):
+            ["type": "hearing.end", "id": id]
+        case .hearingCancel(let id):
+            ["type": "hearing.cancel", "id": id]
         case .approve(let item, let scope, let faceID):
             ["type": "approve", "jobId": item.jobId, "itemId": item.id, "decision": "approve",
              "method": faceID ? "faceid" : "button"].merging(scope == .once ? [:] : ["scope": scope.rawValue]) { $1 }

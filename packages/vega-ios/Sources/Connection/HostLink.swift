@@ -25,7 +25,7 @@ enum SocketFrame: Equatable {
 }
 
 protocol HostSocket: AnyObject, Sendable {
-    func send(_ text: String) async throws
+    func send(_ frame: SocketFrame) async throws
     func receive() async throws -> SocketFrame
     func ping() async throws
     func close()

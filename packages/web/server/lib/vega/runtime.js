@@ -5,6 +5,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { WebSocketServer } from 'ws';
 
+import { readVoiceKey } from '../tts/voice-keys.js';
 import { isEnterpriseMode } from '../enterprise-mode.js';
 import { isUnsafeUnauthenticatedLanAllowed } from '../security/bind-host.js';
 import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed } from '../security/request-security.js';
@@ -20,25 +21,21 @@ import { resolveGeminiKey } from './config.js';
 import { createConversationLog } from './conversation-log.js';
 import { createFallbackBrain } from './fallback-brain.js';
 import { createFastTalker } from './fast-talker.js';
-import { openVegaTranscriber } from './stt.js';
-import { speakWithSay, synthesizeWithPiper } from './fallback-speech.js';
-import { createFallbackVoiceSession } from './fallback-voice.js';
 import { createGeminiLiveSession } from './gemini-live.js';
-import { createGeminiTts, createGeminiTtsStream } from './gemini-tts.js';
 import { LOCAL_HOST_ID, createHostRegistry, readVegaHosts } from './hosts.js';
 import { createJobStore } from './jobs.js';
 import { createManager } from './manager.js';
 import { clearMedia } from './media-store.js';
 import { readVegaSettings } from './settings.js';
-import { createSpeechOut } from './speech-out.js';
 import { createVegaHome } from './vega-home.js';
+import { speakWithSay, synthesizeWithPiper } from './fallback-speech.js';
+import { createVegaVoice } from './voice.js';
 import { EXPLAIN_WARM_UP_PROMPT } from './tools.js';
 
 const VEGA_WS_PATH = '/api/vega/ws';
 const VEGA_WS_MAX_PAYLOAD_BYTES = 512 * 1024;
 const VEGA_WS_HEARTBEAT_INTERVAL_MS = 30000;
 const READER_MAX_TURNS = 10;
-const LOCAL_SPEECH_LINE = 'Gemini sesi şu an yok, yerel sesle konuşuyorum.';
 
 const parseRequestPathname = (url) => {
   try {
@@ -80,6 +77,7 @@ export function createVegaRuntime({
   const auditLogPath = path.join(vegaDir, 'auto-approvals.jsonl');
   let settings = readVegaSettings({});
   let broker = null;
+  let voice = null;
   let starting = null;
   let stopped = false;
   let routeBrainSend = null;
@@ -90,6 +88,9 @@ export function createVegaRuntime({
   };
 
   const geminiKey = () => resolveGeminiKey(settings.geminiEndpoint, env).key;
+
+  // Enterprise mode refuses outside services.
+  const cloudKey = (read) => (isEnterpriseMode() ? undefined : read());
 
   const localUrl = () => `http://127.0.0.1:${getPort()}`;
 
@@ -185,38 +186,29 @@ export function createVegaRuntime({
       platform === 'darwin' ? (text) => speakWithSay(text, { turkishVoice: settings.fallbackVoice }) : (text) => synthesizeWithPiper(text, dictationService);
     // The first request starts the download, so the model is there before a line needs it.
     if (platform !== 'darwin') void speakLocally('Hazır.').catch(() => {});
-    // The key is read for every line, so one saved while the server runs is used from the next line on.
-    const geminiSpeech = (create) => (text) => {
-      const apiKey = geminiKey();
-      if (!apiKey) throw new Error('no Gemini key');
-      return create({ apiKey, endpoint: settings.geminiEndpoint, fetchImpl })(text);
-    };
-    const speechOut = createSpeechOut({
-      primary: geminiSpeech(createGeminiTts),
-      primaryStream: geminiSpeech(createGeminiTtsStream),
-      fallback: speakLocally,
-      onFallback: (reason) => {
-        logger.warn('[vega] Gemini text-to-speech unavailable, the local voice speaks:', reason);
-        broker?.injectText(LOCAL_SPEECH_LINE, { role: 'narrator', source: 'system' });
-      },
+    // The keys and settings are read for every line, so one saved while the server runs is used from the next line on.
+    voice = createVegaVoice({
+      settings: () => settings,
+      elevenLabsKey: () => cloudKey(() => readVoiceKey('elevenlabs')),
+      googleKey: () => cloudKey(geminiKey),
+      names: () => broker?.names() ?? settings.sttHints,
+      dictationService,
+      speakLocally,
+      elevenLabsUrl: env.VEGA_ELEVENLABS_URL || undefined,
+      googleUrl: env.VEGA_GOOGLE_HEARING_URL || undefined,
+      onChange: () => broker?.publishState(),
+      fetchImpl,
+      logger,
     });
-    // The microphone and the voice stay on this machine; every heard sentence goes to the brain session as it is.
-    const createFallback = dictationService
-      ? () =>
-          createFallbackVoiceSession({
-            openTranscriber: async () =>
-              openVegaTranscriber({ settings, apiKey: geminiKey(), endpoint: settings.geminiEndpoint, dictationService, fetchImpl, logger }),
-            synthesize: speechOut.speak,
-            logger,
-          })
-      : undefined;
     return createBroker({
       createGemini,
-      createFallback,
+      createFallback: voice.createSession,
+      phoneVoice: voice.phone,
+      voiceStages: voice.status,
       fallbackBrain,
       brain,
       talker,
-      speechOut,
+      speechOut: voice.speechOut,
       reader,
       jobs: createJobStore({ persistPath: path.join(vegaDir, 'jobs.json') }),
       hosts: vegaHosts,
@@ -226,14 +218,12 @@ export function createVegaRuntime({
       settings: () => settings,
       // The free-tier key only works on Vertex AI, the paid AI Studio key only on AI Studio; the stored key is the user's choice for either.
       getApiKey: geminiKey,
-      getVoiceBlockReason: () => {
-        if (isEnterpriseMode()) return 'Ses kapalı: kurumsal modda Gemini kullanılamaz';
-        return dictationService ? null : 'Ses kapalı: yerel konuşma tanıma hazır değil';
-      },
+      getVoiceBlockReason: () => (isEnterpriseMode() ? 'Ses kapalı: kurumsal modda ses servisleri kullanılamaz' : null),
       notify,
       geminiUrl: env.VEGA_GEMINI_URL || undefined,
       injectMode: env.VEGA_INJECT_MODE === 'realtimeText' ? 'realtime' : 'clientContent',
       honestyLogPath: path.join(vegaDir, 'honesty.log'),
+      napPath: path.join(vegaDir, 'nap.json'),
       auditLogPath,
       alwaysApprovals,
       todayApprovals,
@@ -366,6 +356,7 @@ export function createVegaRuntime({
       starting = null;
       for (const client of wsServer.clients) client.close(1012, 'vega restarting');
       await previous?.stop();
+      voice?.close();
       if ((await refreshSettings()).enabled && !stopped) await ensureBroker();
     },
     async stop() {
@@ -374,6 +365,7 @@ export function createVegaRuntime({
       for (const client of wsServer.clients) client.close(1001, 'server shutting down');
       wsServer.close();
       await broker?.stop();
+      voice?.close();
     },
   };
 }

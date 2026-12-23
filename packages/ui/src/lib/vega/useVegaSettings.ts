@@ -14,6 +14,7 @@ const VEGA_KEYS = [
   'vegaVertexProject',
   'vegaVertexRegion',
   'vegaVoice',
+  'vegaElevenVoice',
   'vegaFallbackVoice',
   'vegaDefaultHostId',
   'vegaVaultDir',

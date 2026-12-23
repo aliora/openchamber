@@ -73,12 +73,16 @@ final class Connection {
 
     /// False when there is no line; the message is lost then.
     @discardableResult
-    func send(_ message: ClientMessage) -> Bool {
+    func send(_ message: ClientMessage) -> Bool { send(.text(message.json)) }
+
+    /// Sound and messages arrive in the order they were sent.
+    @discardableResult
+    func send(_ frame: SocketFrame) -> Bool {
         guard status == .online, let socket else { return false }
         let before = outgoing
         outgoing = Task {
             await before?.value
-            try? await socket.send(message.json)
+            try? await socket.send(frame)
         }
         return true
     }
@@ -123,7 +127,7 @@ final class Connection {
         let socket = try await link.openSocket(path: "/api/vega/ws", query: "oc_url_token=\(token)")
         defer { socket.close() }
         try Task.checkCancellation()
-        try await socket.send(ClientMessage.hello(clientId: AppIdentity.deviceId, device: AppIdentity.deviceName, capabilities: capabilities).json)
+        try await socket.send(.text(ClientMessage.hello(clientId: AppIdentity.deviceId, device: AppIdentity.deviceName, capabilities: capabilities).json))
         (self.socket, self.link, outgoing) = (socket, link, nil)
         var isOpen = false
         let heartbeat = Task {

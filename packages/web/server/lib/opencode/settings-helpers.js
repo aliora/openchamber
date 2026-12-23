@@ -1331,6 +1331,7 @@ export const createSettingsHelpers = (dependencies) => {
       vegaCriticalPatterns: vegaPatternsSchema,
       vegaVoiceApprovable: vegaPatternsSchema,
       vegaVoiceEngine: z.enum(['auto', 'gemini', 'fallback']),
+      vegaElevenVoice: vegaIdSchema,
       vegaFallbackVoice: vegaIdSchema,
       vegaBrainModel: z.enum(['opus', 'sonnet']),
       vegaTalkerModel: z.enum(['sonnet', 'haiku']),

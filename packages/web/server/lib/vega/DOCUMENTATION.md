@@ -2,8 +2,8 @@
 
 Vega is a voice assistant that runs inside the OpenChamber server. A client
 (desktop, web, iOS) streams its microphone over `/api/vega/ws`; the server
-bridges it to Gemini Live for speech (or to the local fallback engine when
-Gemini is out of reach), asks a long-lived Claude session (the manager) what to do, starts agent sessions on this or another OpenChamber host,
+has it recognised and answers aloud, with ElevenLabs first, Google second and
+the machine itself last, asks a long-lived Claude session (the manager) what to do, starts agent sessions on this or another OpenChamber host,
 and speaks their progress and results back. The client only plays audio and
 shows the conversation, the jobs and anything waiting for an answer.
 
@@ -21,7 +21,18 @@ shows the conversation, the jobs and anything waiting for an answer.
   `fake-gemini-server.js` is a protocol-compatible stand-in used by every test
   and by `scripts/vega-live-probe.mjs` when pointed at it. With
   `script.vertex` it refuses setup the way Vertex does.
-- `fallback-voice.js` is the zero-cost engine: end-of-speech detection,
+- `voice.js` sets up the services that hear and speak and hands them to the
+  voice line. `voice-stages.js` keeps the order of one direction (hearing or
+  speech): which service is used now, how long a failed one is left alone, and
+  the note for the screen. `voice-service.js` sorts a service's error into an
+  account problem or a dropped connection, without the key.
+- `elevenlabs.js` holds the addresses and single-use codes of ElevenLabs,
+  `live-hearing.js` one sentence over a live recognition socket (Scribe or
+  Google), `hearing.js` moves a sentence between services, and
+  `elevenlabs-voice.js` is the open speech socket. `phone-hearing.js` serves a
+  phone that hears by itself. `fake-voice-services.js` stands in for both
+  companies in tests.
+- `fallback-voice.js` is the voice line: end-of-speech detection,
   the turn decision (`{say, tool}` JSON), paced playback and barge-in.
   `fallback-brain.js` owns the long-lived `anthropic/haiku` session that makes
   the turn decision. `fallback-speech.js` holds the local parts: Turkish
@@ -34,8 +45,8 @@ shows the conversation, the jobs and anything waiting for an answer.
   `reply-stream.js` cuts its text into sentences while it is written and takes
   the `<devret>` block out. `snapshot.js` builds the `DURUM` block it answers
   from.
-- `speech-out.js` picks the voice of a line and caches the acknowledgements.
-  `gemini-tts.js` makes the speech, whole or as a stream of chunks.
+- `speech-out.js` speaks a line with the service in turn and caches the acknowledgements.
+  `gemini-tts.js` makes Google's speech, whole or as a stream of chunks.
 - `phone-actions.js` lists everything the brain can do on the owner's phone
   with its approval rule, and is the only place a new ability is declared on the
   server. `phone-bridge.js` carries the calls of the `phone` tool to the phone:
@@ -49,6 +60,9 @@ shows the conversation, the jobs and anything waiting for an answer.
   `activity.js` turns a job's tool call into a screen line and a card step,
   `job-steps.js` holds the step each job is on, `work-cards.js` keeps the work
   the brain was given as cards with their steps and sub-sessions,
+  `nap.js` holds the nap with the lines kept during it and writes the sentence
+  said on waking, `nap-words.js` tells an order to sleep or wake from a sentence
+  that only has the word in it,
   `session-list.js` reads the sessions of every host for a client that lists
   them, `media.js` finds
   picture and clip paths, resolves them inside the allowed directories and takes the
@@ -93,10 +107,10 @@ Text frames are JSON, binary frames are audio: client to server PCM16 LE
 Client to server: `hello {clientId, platform, capabilities?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
 `text {text, files?: [id]}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
 `approve {jobId, itemId, decision, scope?: 'conversation' | 'today' | 'always', conversationId?, method?}`,
-`answer {jobId, itemId, answer}`, `grant {conversationId, method}`, `revoke`,
+`answer {jobId, itemId, answer}`, `nap {on}`, `grant {conversationId, method}`, `revoke`,
 `phone.result`, `phone.undo {id}`.
 
-Server to client: `state {state, voiceAvailable, voiceEngine, files, reason?,
+Server to client: `state {state, voiceAvailable, voiceEngine, files, nap: {since, until?} | null, reason?,
 grantAvailable, autoApprove, conversationId?, autoApproveBy?,
 autoApproveExpiresInMs?}`, `transcript {role, text, final, id, at, source?, flags?, screen?, page?: {html, images?: [item]}, media?: [item]}`,
 `history {lines}` (each line `{id, role, text, final, source?, flags, spoken, at?, screen?, page?, media?}`),
@@ -117,7 +131,11 @@ own call (`jobId: 'vega'`) carries `fields [{label, value}]`, the account, the
 people and the content in reading order, with the same in `detail` for older
 clients, and `today {recipients}` when "do not ask again today" can be given. `conversationId` goes
 only to the client that holds the voice. `voiceEngine` is `gemini` or
-`fallback`; a client older than the field ignores it. A Vega or narrator
+`fallback`; a client older than the field ignores it. `voiceStages` says which
+service is used: `{hearing: {stage, note} | null, speech: {stage, note}}`, stage
+`elevenlabs`, `google` or `local`. `note` is a short Turkish line saying why it is
+not the first one, else null; `hearing` is null when hearing stays on the machine.
+A Vega or narrator
 transcript carries `source` (`gemini`, `manager`, `narrator`, `system`) and
 `flags` (`ungrounded`, `ungrounded_weak`, `drift`); both are optional for older servers.
 A Vega line with `page` is a page drawn in the conversation and its `text` is the
@@ -172,6 +190,18 @@ text was noise. Vega's lines then also carry
 fast answer and `ack` for the short line that covers a wait. A `vega` line can
 be withdrawn as a `user` line can, when the sentence it answers went on before
 the line was heard. Without the capability nothing in the protocol changes.
+A phone that sends `utterance` can have its sentences recognised better than it
+does itself, and then sends those words as the final `utterance`:
+
+- `hearing.token {id}` brings `hearing.token {id, url}`: a ready ElevenLabs
+  address with a code that works once, for about 15 minutes. The phone sends its
+  sound straight there; the API key stays on the server.
+- `hearing.start {id}`, then PCM16 at 16 kHz as binary frames, then
+  `hearing.end {id}` brings `hearing.text {id, text}` from Google.
+  `hearing.cancel {id}` drops the sentence.
+- A failure of either is the same message with `error: {account, reason}`.
+  `account` means asking again soon will not help (credit, plan, key).
+
 A client that can check the owner's face sends `capabilities: ['confirm']`. A
 spoken yes to a card of the brain then brings `approve.request {itemId}`: the
 client runs the check and sends `approve` itself, or nothing.
@@ -207,6 +237,15 @@ and leaves a card; a read fails.
 `at` is the server's clock in milliseconds: when a line was first sent, or
 written for a history line. Clients place job cards between lines by it, so
 lines and jobs (`startedAt`) are ordered on one clock.
+
+A client that knows the nap sends `capabilities: ['nap']`. While Vega naps,
+`state.nap` has the start and, for a timed nap, the end; it is `null` while Vega
+is awake and absent on a server without the nap. `state.state` keeps its own
+meaning, so a client that ignores `nap` still works. `nap {on}` starts or ends
+it from any client. A line written during it carries `napping: true`, live and
+in the history. Such a client looks for the order to wake itself and sends no
+speech meanwhile. A `wake` without `rejoin` from a client that lacks the
+capability ends the nap, because its call button is the only one it has.
 
 ## Invariants
 
@@ -499,6 +538,28 @@ lines and jobs (`startedAt`) are ordered on one clock.
 - The narrator skips its generic "still working" filler while the manager is
   still deciding and once the manager spoke a line for the job; observed
   progress (logs, files) is still narrated.
+- Hearing and speech each go through ElevenLabs (`scribe_v3_live`,
+  `eleven_v4_turbo`), Google (`gemini-3.5-transcribe-live`, Gemini TTS) and the
+  machine itself (Whisper, `say` or Piper), and move independently. A service
+  without a key is skipped. After a dropped connection the first one is tried
+  again after 15 s, doubling to 5 minutes; after an account problem after
+  10 minutes, or at once when the key or the chosen voice changes. The change
+  shows only in `voiceStages`; it is never said.
+- A sentence is never lost or sent to two services at once: its sound is kept
+  until the words are there, and when a service fails the kept sound goes to the
+  next one from its beginning. A line that was already partly heard is not
+  started again in another voice.
+- Nothing is sent during silence. One recognition connection serves one sentence
+  and opens at its first sound, because ElevenLabs bills streamed silence.
+- On Vertex the live recognition runs inside `vegaVertexProject`. While that is
+  empty, Google gets the finished sentence as one request, which is slower.
+- `vegaElevenVoice` is the ElevenLabs voice ID; an unusable value becomes the
+  default. On a free plan a library voice is refused, and the note says so. The
+  key is the stored `elevenlabs` voice key.
+- `vegaVoiceEngine: 'fallback'` is for private topics: recognition and speech
+  stay on this machine, and a phone is refused both services, so it uses its own
+  recognition. `auto` and `gemini` both use the order above, because with a
+  brain Gemini Live is not started. The next rule is for a broker without one.
 - `vegaVoiceEngine` picks the engine: `gemini` never uses the fallback
   (failures end in text mode as before), `fallback` never connects to
   Gemini, `auto` starts on Gemini when there is a key and moves to the
@@ -517,7 +578,7 @@ lines and jobs (`startedAt`) are ordered on one clock.
   Whisper heard as `inputTranscript`.
 - With a brain (`brain.js`, G23) the local voice no longer decides tools.
   Each heard sentence goes to a Claude brain session as a prompt; the reply
-  is read from `session.messages`, sanitised and spoken with Gemini TTS, and
+  is read from `session.messages`, sanitised and spoken, and
   an `<ekran>` block goes to the screen only. A cached acknowledgement
   covers the wait: said when speech of 600 ms or more ends, otherwise when
   the words are heard. Queued lines wait until the words of a finished
@@ -590,9 +651,26 @@ lines and jobs (`startedAt`) are ordered on one clock.
   read before it.
   The line never wakes Vega or keeps it awake. What happens while it sleeps
   is said after the next wake, with the sessions waiting at that moment.
+- During a nap no text or speech of the user reaches a model. Speech is dropped
+  without a log entry, and a written line is shown with `napping` and left out
+  of every context given to a model, also after waking. The order to sleep or
+  wake is found by rules and has to be the whole sentence.
+- A nap does not stop the brain, its sub-sessions or a queued handoff. Their
+  lines, files and pages are kept and shown on waking, without a voice. A
+  permission or question shows its card and is not read aloud; a spoken yes
+  after waking does not answer it. The summary of a finished job is a model's
+  and is skipped.
+- On waking `wakeSummary` says at most two sentences from the work cards and
+  the session watch: what waits, what failed or was cut off, then what is done.
+  No model writes it.
+- A nap lives in `nap.json` (mode 0600) and outlasts a closed app, a lost
+  connection and a restart of the server. `sleep` or a lost connection during
+  one closes the voice and leaves the brain running. A restart loses files and
+  pages waiting to be shown; the lines stay. Clock times are read in the
+  server's time zone.
 - The fallback runs `say` with an argument list and the text on stdin, never
-  through a shell. Speech never leaves the machine; only the transcribed
-  turn goes to the brain session, and the last 10 lines go with it when the
+  through a shell. With `vegaVoiceEngine: 'fallback'` speech never leaves the
+  machine; only the transcribed turn goes to the brain session, and the last 10 lines go with it when the
   session is new.
 - The brain session is local, runs without tools in an asking permission mode,
   and the broker refuses every permission request it raises, as for the
@@ -719,9 +797,9 @@ every one of those rules and drift from them.
 
 The stream manager cuts long dictations inside pauses after 15 s; a spoken turn
 needs its end after about 600 ms of silence. The fallback scores each 100 ms
-microphone frame by peak, keeps 300 ms of pre-roll, and sends the whole
-utterance to Whisper as one segment, which is how the local sessions decode
-best.
+microphone frame by peak and keeps 300 ms of pre-roll. A live service gets the
+utterance while it is spoken; Whisper gets it whole as one segment, which is how
+the local sessions decode best.
 
 ### Why the words of an utterance pass through `spokenWords`
 
@@ -848,3 +926,10 @@ runs tools in its own session, and the only sign of that was the narrator's
 spoken line. Turning those turns into jobs would put them into the job store,
 its reports and its reminders, and older clients would show them too. Cards
 stay beside the jobs and take a job in as an indented step.
+
+### Why the nap is a state of its own and not `asleep`
+
+`asleep` closes the call: the voice, the brain's connection and with it the
+reply to a turn still running. Apps already read it as the end of the call and
+stop the microphone. The nap needs both to go on, so it is sent beside
+`state`, and an app that does not know it sees an ordinary quiet call.
