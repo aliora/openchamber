@@ -97,7 +97,7 @@ private struct JobRow: View {
             HStack(spacing: 8) {
                 symbol.frame(width: 18)
                 Text(job.title).lineLimit(1).layoutPriority(1)
-                Text(status).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text(status).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
             }
