@@ -6,12 +6,14 @@ struct Chat {
         case line(Line)
         case job(Job)
         case work(WorkCard)
+        case phone(PhoneCard)
 
         var id: String {
             switch self {
             case .line(let line): "line:\(line.id)"
             case .job(let job): "job:\(job.id)"
             case .work(let card): "work:\(card.id)"
+            case .phone(let card): "phone:\(card.id)"
             }
         }
 
@@ -21,6 +23,7 @@ struct Chat {
             case .line(let line): line.at ?? -.infinity
             case .job(let job): job.startedAt ?? .infinity
             case .work(let card): card.startedAt
+            case .phone(let card): card.at
             }
         }
     }
@@ -31,6 +34,8 @@ struct Chat {
     var jobs: [Job] = []
     /// Nil from a host that does not send cards; its jobs are shown instead.
     var cards: [WorkCard]?
+    /// What Vega did on the phone.
+    var phoneCards: [PhoneCard] = []
     /// Vega's lines that came in just now and are still being written out.
     private(set) var arriving: Set<String> = []
 
@@ -57,6 +62,11 @@ struct Chat {
             return
         }
         cards?[index] = card
+    }
+
+    mutating func receive(_ card: PhoneCard) {
+        phoneCards.removeAll { $0.id == card.id }
+        phoneCards.append(card)
     }
 
     mutating func withdraw(_ cardId: String) {
@@ -86,7 +96,7 @@ struct Chat {
 
     /// Oldest first. Work stands after the last line sent before it began, both on the host's clock.
     var entries: [Entry] {
-        var waiting = (cards?.map(Entry.work) ?? jobs.map(Entry.job)).sorted { $0.began < $1.began }[...]
+        var waiting = ((cards?.map(Entry.work) ?? jobs.map(Entry.job)) + phoneCards.map(Entry.phone)).sorted { $0.began < $1.began }[...]
         var entries: [Entry] = []
         var clock = -Double.infinity
         for line in lines {

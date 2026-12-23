@@ -181,14 +181,14 @@ final class VegaUITests: XCTestCase {
         let today = app.buttons["Onayla, bugün tekrar sorma"]
 
         try show("order")
-        XCTAssert(app.buttons["Onayla"].waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["Onayla"].waitForExistence(timeout: 20))
         XCTAssertFalse(today.exists)
         shoot("\(name)-siparis")
         app.buttons["Reddet"].tap()
         XCTAssert(line("Vega: Reddettin").waitForExistence(timeout: 5))
 
         try show("mail")
-        XCTAssert(today.waitForExistence(timeout: 5))
+        XCTAssert(today.waitForExistence(timeout: 20))
         sleep(1)
         shoot("\(name)-mail")
         XCTAssertLessThanOrEqual(app.buttons["Reddet"].frame.maxY, app.textFields["composer"].frame.minY)

@@ -123,7 +123,7 @@ final class Connection {
         let socket = try await link.openSocket(path: "/api/vega/ws", query: "oc_url_token=\(token)")
         defer { socket.close() }
         try Task.checkCancellation()
-        try await socket.send(ClientMessage.hello(clientId: AppIdentity.deviceId, capabilities: capabilities).json)
+        try await socket.send(ClientMessage.hello(clientId: AppIdentity.deviceId, device: AppIdentity.deviceName, capabilities: capabilities).json)
         (self.socket, self.link, outgoing) = (socket, link, nil)
         var isOpen = false
         let heartbeat = Task {

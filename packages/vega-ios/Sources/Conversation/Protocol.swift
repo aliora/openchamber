@@ -159,6 +159,11 @@ enum ServerMessage {
     case error(String, itemId: String?)
     case names([String])
     case audioFlush
+    /// Work for the phone itself.
+    case phoneCall(PhoneCall)
+    case phoneCancel(String)
+    case phoneCards([PhoneCard])
+    case phoneCard(PhoneCard)
 
     private struct Envelope: Decodable { let type: String }
     private struct History: Decodable { let lines: [Line] }
@@ -175,6 +180,10 @@ enum ServerMessage {
     private struct SpokenYes: Decodable { let itemId: String }
     private struct Problem: Decodable { let message: String, itemId: String? }
     private struct Names: Decodable { let names: [String] }
+    private struct Asked: Decodable { let call: PhoneCall }
+    private struct Cancelled: Decodable { let id: String }
+    private struct PhoneCards: Decodable { let cards: Lossy<PhoneCard> }
+    private struct PhoneChange: Decodable { let card: PhoneCard }
 
     init?(_ text: String) {
         let data = Data(text.utf8)
@@ -194,6 +203,10 @@ enum ServerMessage {
         case "error": body(Problem.self).map { .error($0.message, itemId: $0.itemId) }
         case "names": body(Names.self).map { .names($0.names) }
         case "audio.flush": .audioFlush
+        case "phone.call": body(Asked.self).map { .phoneCall($0.call) }
+        case "phone.cancel": body(Cancelled.self).map { .phoneCancel($0.id) }
+        case "phone.cards": body(PhoneCards.self).map { .phoneCards($0.cards.items) }
+        case "phone.card": body(PhoneChange.self).map { .phoneCard($0.card) }
         default: nil
         }
         guard let message else { return nil }
@@ -215,9 +228,9 @@ enum ApprovalScope: String {
 
 enum ClientMessage {
     /// What the app understands beyond plain lines.
-    static let capabilities = ["utterance", "work", "media", "confirm"]
+    static let capabilities = ["utterance", "work", "media", "confirm", "phone"]
 
-    case hello(clientId: String, capabilities: [String] = ClientMessage.capabilities)
+    case hello(clientId: String, device: String? = nil, capabilities: [String] = ClientMessage.capabilities)
     /// `rejoin` marks a phone coming back after a drop; it never takes the call from another device.
     case wake(rejoin: Bool)
     case sleep
@@ -230,11 +243,14 @@ enum ClientMessage {
     case approve(PendingItem, ApprovalScope, faceID: Bool)
     case deny(PendingItem)
     case answer(PendingItem, text: String)
+    /// The answer to a `phone.call`, as `PhoneDesk` made it.
+    case phoneResult([String: Any])
+    case phoneUndo(cardId: String)
 
     var json: String {
         let body: [String: Any] = switch self {
-        case .hello(let clientId, let capabilities):
-            ["type": "hello", "clientId": clientId, "platform": "ios", "capabilities": capabilities]
+        case .hello(let clientId, let device, let capabilities):
+            ["type": "hello", "clientId": clientId, "platform": "ios", "capabilities": capabilities].merging(device.map { ["device": $0] } ?? [:]) { $1 }
         case .wake(let rejoin):
             ["type": "wake", "rejoin": rejoin]
         case .sleep:
@@ -257,6 +273,10 @@ enum ClientMessage {
             ["type": "approve", "jobId": item.jobId, "itemId": item.id, "decision": "deny"]
         case .answer(let item, let text):
             ["type": "answer", "jobId": item.jobId, "itemId": item.id, "answer": text]
+        case .phoneResult(let result):
+            result.merging(["type": "phone.result"]) { $1 }
+        case .phoneUndo(let cardId):
+            ["type": "phone.undo", "id": cardId]
         }
         let data = (try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys)) ?? Data()
         return String(decoding: data, as: UTF8.self)

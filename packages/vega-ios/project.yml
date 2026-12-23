@@ -41,6 +41,11 @@ targets:
         NSCameraUsageDescription: "Eşleştirme kodunu okumak ve Vega'ya fotoğraf göndermek için kamera gerekir."
         NSPhotoLibraryAddUsageDescription: "Vega'nın gösterdiği resim ve videoları Fotoğraflar'a kaydetmek için gerekir."
         NSFaceIDUsageDescription: "Vega'nın senin adına yapacağı işleri onaylamak için Face ID gerekir."
+        NSCalendarsFullAccessUsageDescription: "Vega istediğinde takvimine bakar, etkinlik ekler ve değiştirir."
+        NSRemindersFullAccessUsageDescription: "Vega istediğinde anımsatıcılarına bakar, yenisini ekler ve tamamlar."
+        NSAlarmKitUsageDescription: "Vega istediğinde alarm ve sayaç kurar."
+        NSContactsUsageDescription: "Birini adıyla aramak ya da ona yazmak istediğinde Vega o kişiyi bulur."
+        NSLocationWhenInUseUsageDescription: "Yakındaki yerleri ve yol süresini söylemek için konumun gerekir."
         NSLocalNetworkUsageDescription: "Vega aynı ağdaki bilgisayarına doğrudan bağlanır."
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
@@ -74,6 +79,7 @@ targets:
       - Sources/Conversation/Protocol.swift
       - Sources/Conversation/Work.swift
       - Sources/Media
+      - Sources/Phone/PhoneMessages.swift
       - Sources/Pairing/HostAddress.swift
       - Sources/Pairing/PairedHost.swift
       - Sources/Screens/AttachmentStrip.swift

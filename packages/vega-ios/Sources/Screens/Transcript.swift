@@ -17,6 +17,7 @@ struct Transcript: View {
                     case .line(let line): LineRow(line: line, conversation: conversation)
                     case .job(let job): JobRow(job: job)
                     case .work(let card): WorkCardView(card: card).transition(.blurReplace)
+                    case .phone(let card): PhoneCardView(card: card) { conversation.undo(card) }.transition(.blurReplace)
                     }
                 }
                 if let question = conversation.question {
@@ -28,7 +29,7 @@ struct Transcript: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.12), value: conversation.chat.cards?.count)
+            .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.12), value: conversation.chat.entries.count)
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
