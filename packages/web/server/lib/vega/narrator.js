@@ -1,4 +1,4 @@
-import { PHRASES, formatPermission, formatQuestion } from './narrator-phrases.js';
+import { OWN_WORK_PHRASES, PHRASES, formatPermission, formatQuestion } from './narrator-phrases.js';
 
 const DEFAULT_THRESHOLDS = {
   progressMs: 3500,
@@ -9,6 +9,7 @@ const DEFAULT_THRESHOLDS = {
   quietMaxWaitMs: 10000,
   maxEarlyProgress: 2,
 };
+const OWN_WORK_THRESHOLDS = { progressMs: 10000, longMs: 25000, maxEarlyProgress: 1 };
 
 const LOG_PATTERNS = [/\/var\/log/, /journalctl/, /\.log\b/, /\btail\b/, /docker logs/, /\blogs?\b/];
 // Only a command that reads is "looking at logs"; `touch logs/x` merely has the word in its path.
@@ -40,12 +41,13 @@ export function createNarrator({
   thresholds = {},
 }) {
   const limits = { ...DEFAULT_THRESHOLDS, ...thresholds };
+  const ownWorkLimits = { ...limits, ...OWN_WORK_THRESHOLDS };
   const lastSpokenAt = new Map();
   const requests = new Map();
 
-  const pick = (cluster) => {
+  const pick = (cluster, phrases) => {
     const cutoff = now() - limits.repeatWindowMs;
-    const fresh = PHRASES[cluster].filter((text) => (lastSpokenAt.get(text) ?? -Infinity) < cutoff);
+    const fresh = phrases[cluster].filter((text) => (lastSpokenAt.get(text) ?? -Infinity) < cutoff);
     if (fresh.length === 0) return null;
     return fresh[Math.floor(random() * fresh.length)];
   };
@@ -55,8 +57,8 @@ export function createNarrator({
     say(text, { kind });
   };
 
-  const speakFrom = (cluster, kind) => {
-    const text = pick(cluster);
+  const speakFrom = (cluster, kind, phrases = PHRASES) => {
+    const text = pick(cluster, phrases);
     if (text) speak(text, kind);
     return text;
   };
@@ -78,19 +80,29 @@ export function createNarrator({
     later(request, limits.quietPollMs, () => whenQuiet(request, fn, waitedMs + limits.quietPollMs));
   };
 
+  const sayLong = (request) => {
+    if (speakFrom('long', 'long', request.phrases)) request.lastMilestoneAt = now();
+  };
+
+  /** Said however long the wait for silence was: it is the one line that tells the user the work still runs. */
+  const sayOwnLong = (request) => {
+    if (isQuiet()) sayLong(request);
+    else later(request, limits.quietPollMs, () => sayOwnLong(request));
+  };
+
   const elapsed = (request) => now() - request.startedAt;
 
   // A missing cluster means "whatever was observed last", read when the line is spoken: the wait for
   // silence can outlast events that arrive meanwhile.
   const sayProgress = (request, cluster) => {
     whenQuiet(request, () => {
-      if (request.progressCount >= limits.maxEarlyProgress || elapsed(request) >= limits.longMs) return;
+      if (request.progressCount >= request.limits.maxEarlyProgress || elapsed(request) >= request.limits.longMs) return;
       const wanted = cluster ?? request.lastCluster ?? 'generic';
       const chosen = wanted === request.lastProgressCluster ? 'generic' : wanted;
-      if (chosen === request.lastProgressCluster) return;
+      if (chosen === request.lastProgressCluster || !request.phrases[chosen]) return;
       // A "still working" filler proves nothing while the manager is still deciding, and adds nothing once it spoke for the job.
       if (chosen === 'generic' && (request.awaitingManager || request.managerSpoke)) return;
-      if (!speakFrom(chosen, 'progress')) return;
+      if (!speakFrom(chosen, 'progress', request.phrases)) return;
       request.progressCount += 1;
       request.lastProgressCluster = chosen;
     });
@@ -100,7 +112,9 @@ export function createNarrator({
     if (now() - request.lastMilestoneAt < limits.milestoneGapMs) return;
     whenQuiet(request, () => {
       if (now() - request.lastMilestoneAt < limits.milestoneGapMs) return;
-      if (speakFrom(cluster, 'milestone')) request.lastMilestoneAt = now();
+      if (!speakFrom(cluster, 'milestone', request.phrases)) return;
+      request.lastMilestoneAt = now();
+      request.lastProgressCluster = cluster;
     });
   };
 
@@ -117,11 +131,17 @@ export function createNarrator({
   };
 
   return {
-    /** `acknowledged`: the caller already said its own start line, so the narrator keeps only the later ones. */
-    requestStarted(requestId, { awaitingManager = false, acknowledged = false } = {}) {
+    /**
+     * `acknowledged`: the caller already said its own start line, so the narrator keeps only the later ones.
+     * `ownWork`: Vega's own work for a client that shows it; only a real step and one line for long work are said.
+     */
+    requestStarted(requestId, { awaitingManager = false, acknowledged = false, ownWork = false } = {}) {
       cancel(requestId);
       const request = {
         startedAt: now(),
+        ownWork,
+        phrases: ownWork ? OWN_WORK_PHRASES : PHRASES,
+        limits: ownWork ? ownWorkLimits : limits,
         awaitingManager,
         managerSpoke: false,
         timers: new Set(),
@@ -133,12 +153,11 @@ export function createNarrator({
       };
       requests.set(requestId, request);
       if (!acknowledged) speakFrom('start', 'start');
-      later(request, limits.progressMs, () => sayProgress(request, null));
-      later(request, limits.longMs, () =>
-        whenQuiet(request, () => {
-          if (speakFrom('long', 'long')) request.lastMilestoneAt = now();
-        }),
-      );
+      later(request, request.limits.progressMs, () => sayProgress(request, null));
+      later(request, request.limits.longMs, () => {
+        if (ownWork) sayOwnLong(request);
+        else whenQuiet(request, () => sayLong(request));
+      });
     },
 
     /** The manager decided; a filler skipped while it thought is tried again unless the manager said something itself. */
@@ -173,10 +192,16 @@ export function createNarrator({
         if (request.steps >= 2) cluster = 'nextStep';
       }
       if (event.type === 'error') cluster = 'error';
-      if (!cluster) return;
+      if (!cluster || (request.ownWork && event.type !== 'tool')) return;
       request.lastCluster = cluster;
 
       const age = elapsed(request);
+      if (request.ownWork) {
+        if (!OWN_WORK_PHRASES[cluster] || cluster === request.lastProgressCluster) return;
+        if (age >= request.limits.longMs) sayMilestone(request, cluster);
+        else if (age >= request.limits.progressMs) sayProgress(request, cluster);
+        return;
+      }
       if (age >= limits.longMs) {
         if (cluster === 'nextStep' || cluster === 'error') sayMilestone(request, cluster);
         return;

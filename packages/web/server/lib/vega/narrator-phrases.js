@@ -30,6 +30,19 @@ export const PHRASES = {
   error: ['Bir hata çıktı.', 'Bir hatayla karşılaştı.', 'Hata verdi.', 'Bir sorun çıktı, hata verdi.'],
 };
 
+// Vega talks about its own work here, so every line is in the first person.
+export const OWN_WORK_PHRASES = {
+  logs: ['Loglara bakıyorum.', 'Kayıtları okuyorum.'],
+  files: ['Dosyalara bakıyorum.', 'Dosyaları okuyorum.'],
+  remote: ['Cihaza bağlanıyorum.', 'Uzak makineye bağlanıyorum.'],
+  long: [
+    'Hâlâ üzerindeyim; bitince söylerim.',
+    'Bu biraz sürecek; bitince hemen söylerim.',
+    'Uzun bir iş bu; bitirince haber veririm.',
+    'Sürüyor; bitince söylerim.',
+  ],
+};
+
 export const BANNED_PATTERNS = [
   /ağır/i,
   /yoğunluk/i,

@@ -684,7 +684,7 @@ export function createBroker({
     setTimeout: (fn, ms) => timers.setTimeout(fn, ms),
     clearTimeout: (timer) => timers.clearTimeout(timer),
     say: (text, { kind } = {}) => injectText(sanitizeSpeech(text).text, { role: 'narrator', wakes: !BACKGROUND_LINE_KINDS.has(kind), kind }),
-    isQuiet,
+    isQuiet: () => isQuiet() && (!ownerHears() || (voiceLive() && !pendingTurn && !heldTurn && !currentPending())),
   });
 
   const finishTurnTranscripts = (flags = []) => {
@@ -1220,13 +1220,14 @@ export function createBroker({
   let ackIndex = 0;
   const brainChildren = new Set();
 
+  const dropQueued = (matches) => {
+    for (let index = injectQueue.length - 1; index >= 0; index -= 1) if (matches(injectQueue[index])) injectQueue.splice(index, 1);
+  };
+
   /** Ends the line being said. Lines said in passing are worth nothing once the user speaks again; questions, permissions and results stay. */
   const stopTalking = () => {
     if (modelSpeaking) voice?.stopSpeaking?.();
-    for (let index = injectQueue.length - 1; index >= 0; index -= 1) {
-      const { source, kind } = injectQueue[index];
-      if (source === 'ack' || source === 'talker' || BACKGROUND_LINE_KINDS.has(kind)) injectQueue.splice(index, 1);
-    }
+    dropQueued(({ source, kind }) => source === 'ack' || source === 'talker' || BACKGROUND_LINE_KINDS.has(kind));
   };
 
   const refreshSessionRows = async () => {
@@ -1317,7 +1318,6 @@ export function createBroker({
   const fillSilence = (turn) => {
     turn.slow = true;
     if (heldTurn === turn || turn.filled || turn.sentences.length > 0 || !voiceLive() || modelSpeaking || injectQueue.length > 0) return;
-    turn.filled = true;
     injectAck(turn);
   };
 
@@ -1363,9 +1363,21 @@ export function createBroker({
 
   const injectAck = (turn) => injectText(ACK_LINES[ackIndex++ % ACK_LINES.length], { role: 'vega', source: 'ack', kind: 'start', turn });
 
+  /** The work is over, so a line about it that nobody heard yet must not come before the answer. */
+  const dropUnheardWaitLines = () => {
+    const aboutWait = ({ source, kind, turn }) => BACKGROUND_LINE_KINDS.has(kind) || (source === 'ack' && Boolean(turn) && turn === brainTurn);
+    dropQueued(aboutWait);
+    const unheard = modelSpeaking && state !== 'speaking';
+    if (!unheard || !aboutWait({ source: turnSource, kind: turnKind, turn: turnUtterance })) return;
+    withdrawUnsaidLine();
+    voice?.stopSpeaking?.();
+    flushInjections();
+  };
+
   const endBrainRequest = () => {
     if (brainRequestId) narrator.cancel(brainRequestId);
     brainRequestId = null;
+    dropUnheardWaitLines();
     if (brainTurn) Object.assign(brainTurn, { answered: true, filled: true });
     brainTurn = null;
   };
@@ -1385,6 +1397,7 @@ export function createBroker({
   const takeBackWork = (utterance) => {
     if (!brainRequestId || brainTurn !== utterance) return;
     workCards.withdraw(utterance.workId);
+    narrator.cancel(brainRequestId);
     brainRequestId = null;
     brainTurn = null;
     brainQueue = brainQueue.then(async () => {
@@ -1394,15 +1407,19 @@ export function createBroker({
     }).catch((error) => logger.warn('[vega] work was not taken back:', error.message));
   };
 
+  /** Nothing was heard since the sentence, and nothing about it is on its way. */
+  const needsAck = (utterance) =>
+    voiceLive() && !utterance.filled && !(modelSpeaking && turnUtterance === utterance) && !injectQueue.some(({ turn }) => turn === utterance);
+
   /**
    * The heard sentence goes to the brain as it is; a cached acknowledgement covers the wait for its reply. Work the
-   * fast model hands over (`utterance`) is waited for in silence: the client shows that it goes on.
+   * fast model hands over (`utterance`) gets one only when the user heard nothing yet.
    */
   const forwardUserTurn = (sentence, { acknowledged = false, utterance, task = sentence } = {}) => {
     userTurnEndedAt = now();
     ownerWords += 1;
     ownersTurn = true;
-    if (!acknowledged && !utterance) injectAck();
+    if (!acknowledged && (!utterance || needsAck(utterance))) injectAck(utterance);
     if (brainRequestId) {
       narrator.cancel(brainRequestId);
       // Taking this work back would stop the earlier work with it.
@@ -1414,7 +1431,7 @@ export function createBroker({
     brainTurn = utterance;
     const workId = workCards.open(sentence);
     if (utterance) utterance.workId = workId;
-    if (!utterance) narrator.requestStarted(requestId, { acknowledged: true });
+    narrator.requestStarted(requestId, { acknowledged: true, ownWork: ownerHears() });
     settleState();
     void (utterance ? sendToBrain(task, utterance) : brain.send(task, { history: earlierTalk })).catch(async (error) => {
       if (utterance?.joined) return;
@@ -1652,7 +1669,10 @@ export function createBroker({
       case 'session.execution.started':
         brainText = '';
         // A second task waits in the session until the first is done, and that end closed the request.
-        if (ownerHears()) brainRequestId ??= nextId('brain');
+        if (ownerHears() && !brainRequestId) {
+          brainRequestId = nextId('brain');
+          if (ownersTurn) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true });
+        }
         settleState();
         return;
       case 'permission.asked':
@@ -2427,6 +2447,7 @@ export function createBroker({
         if (clients.get(ws)?.hears) {
           stopFastAnswer();
           stopTalking();
+          if (brainRequestId) narrator.cancel(brainRequestId);
           settleState();
           flushInjections();
           return;
