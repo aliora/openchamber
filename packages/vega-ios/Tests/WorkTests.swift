@@ -130,3 +130,22 @@ struct LiveCallTests {
         #expect(CallActivity.publicStep("Pi5'e bağlanıyor") == "Pi5'e bağlanıyor")
     }
 }
+
+struct CallPhaseTests {
+    @Test func listeningIsNotWaitingForTheUser() {
+        #expect(CallPhase(.listening, isWaiting: false, hasWork: false) == .listening)
+        #expect(CallPhase(.listening, isWaiting: false, hasWork: true) == .listening)
+    }
+
+    @Test func theQuestionShowsUnlessVegaSpeaks() {
+        #expect(CallPhase(.listening, isWaiting: true, hasWork: true) == .waiting)
+        #expect(CallPhase(.thinking, isWaiting: true, hasWork: true) == .waiting)
+        #expect(CallPhase(.speaking, isWaiting: true, hasWork: true) == .speaking)
+        #expect(CallPhase(.asleep, isWaiting: true, hasWork: true) == .connecting)
+    }
+
+    @Test func workGoingOnIsMoreThanThinking() {
+        #expect(CallPhase(.thinking, isWaiting: false, hasWork: false) == .thinking)
+        #expect(CallPhase(.thinking, isWaiting: false, hasWork: true) == .working)
+    }
+}

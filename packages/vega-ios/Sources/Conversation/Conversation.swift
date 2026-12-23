@@ -6,6 +6,18 @@ enum AvatarState {
     case asleep, listening, thinking, speaking
 }
 
+extension CallPhase {
+    init(_ avatar: AvatarState, isWaiting: Bool, hasWork: Bool) {
+        self = switch avatar {
+        case .asleep: .connecting
+        case .speaking: .speaking
+        case .listening where isWaiting, .thinking where isWaiting: .waiting
+        case .listening: .listening
+        case .thinking: hasWork ? .working : .thinking
+        }
+    }
+}
+
 /// The one conversation with Vega, typed or spoken: what the screen shows and what the user can do.
 @MainActor @Observable
 final class Conversation {
@@ -63,15 +75,7 @@ final class Conversation {
     var isVegaAudible: Bool { audio.player.isAudible }
     var workCount: WorkCount { WorkCount(cards: chat.cards ?? [], hosts: hosts) }
 
-    var phase: CallPhase {
-        switch avatar {
-        case .asleep: .connecting
-        case .speaking: .speaking
-        case .listening, .thinking where isWaiting: .waiting
-        case .listening: .listening
-        case .thinking: chat.currentWork == nil ? .thinking : .working
-        }
-    }
+    var phase: CallPhase { CallPhase(avatar, isWaiting: isWaiting, hasWork: chat.currentWork != nil) }
 
     private var notificationState: CallActivity.ContentState {
         CallActivity.ContentState(phase: phase, isMuted: isMuted, work: chat.currentWork.map {
