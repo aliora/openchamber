@@ -6,6 +6,7 @@ struct WorkCardView: View {
     @State private var isOpenByUser: Bool?
     @State private var showsAll = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private static let visibleSteps = 6
 
@@ -44,17 +45,24 @@ struct WorkCardView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let isLarge = typeSize.isAccessibilitySize
+        let line = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
             if card.status != .running { StatusMark(status: card.status) }
-            Text(card.title).font(.subheadline.weight(.semibold)).lineLimit(isOpen ? 2 : 1)
-            Spacer(minLength: 4)
-            Group {
-                if card.status.isActive { ElapsedTime(since: card.started) } else { Text(summary) }
+            line {
+                Text(card.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(isOpen || isLarge ? 2 : 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Group {
+                    if card.status.isActive { ElapsedTime(since: card.started) } else { Text(summary) }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .layoutPriority(1)
             }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .layoutPriority(1)
         }
+        .padding(.vertical, 6)
         .frame(minHeight: 32)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
@@ -115,6 +123,7 @@ private struct StepRow: View {
 
 struct StatusMark: View {
     let status: WorkStatus
+    @ScaledMetric(relativeTo: .footnote) private var width = 16
 
     var body: some View {
         Group {
@@ -129,7 +138,7 @@ struct StatusMark: View {
         }
         .font(.footnote.weight(.semibold))
         .contentTransition(.symbolEffect(.replace))
-        .frame(width: 16)
+        .frame(width: width)
         .accessibilityHidden(true)
     }
 }

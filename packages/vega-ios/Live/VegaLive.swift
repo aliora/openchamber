@@ -24,11 +24,14 @@ struct CallWidget: Widget {
                 DynamicIslandExpandedRegion(.trailing) {
                     CallControls(isMuted: context.state.isMuted)
                 }
-                DynamicIslandExpandedRegion(.center) {
-                    CallText(call: context).frame(maxWidth: .infinity, alignment: .leading)
-                }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if let work = context.state.work { WorkProgress(work: work, tint: context.state.phase.tint) }
+                    VStack(alignment: .leading, spacing: 10) {
+                        CallText(call: context)
+                        if let work = context.state.work { WorkProgress(work: work, tint: context.state.phase.tint) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 4)
                 }
             } compactLeading: {
                 VegaMark().frame(width: 22, height: 22)

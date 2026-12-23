@@ -39,6 +39,7 @@ struct SessionsSheet: View {
                 Button { open(place.row.id) } label: {
                     SessionLine(title: place.row.title, status: place.row.status, step: place.row.step)
                 }
+                .tint(.primary)
                 .padding(.leading, CGFloat(place.depth) * 23)
                 .accessibilityHint("Oturumu OpenChamber'da açar")
             }
