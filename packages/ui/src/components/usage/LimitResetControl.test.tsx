@@ -90,14 +90,26 @@ const press = (label: string, detail = 1) => act(async () => {
   button.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail }));
 });
 
-test('without a terminal the row is a plain link that claims no reset', async () => {
-  for (const limitReset of [null, { ...RESET, expiresAt: Date.now() - 1 }]) {
-    await render(limitReset);
-    expect(rowText()).toContain('Limit reset');
-    expect(rowText()).not.toContain('Full reset');
+test('without a reported reset, or past its last day, there is no row', async () => {
+  for (const terminal of [false, true]) {
+    if (terminal) withTerminal();
+    for (const limitReset of [null, { ...RESET, expiresAt: Date.now() - 1 }]) {
+      await render(RESET);
+      expect(document.querySelector('[data-row]')).not.toBeNull();
+      await render(limitReset);
+      expect(document.querySelector('[data-row]')).toBeNull();
+      expect(document.querySelectorAll('button')).toHaveLength(0);
+    }
   }
-  await press('Reset page');
-  expect(opened).toEqual(['https://clau.de/reset']);
+});
+
+test('the answer stays open when the used reset takes the row away', async () => {
+  answer = outcome({ outcome: 'unconfirmed' });
+  await render(RESET);
+  await confirmTwice();
+  await render(null);
+  expect(document.querySelector('[data-row]')).toBeNull();
+  expect(dialogText()).toContain('The result is unclear');
 });
 
 const dialogText = () => document.querySelector('[role="dialog"]')?.textContent ?? '';
@@ -227,7 +239,7 @@ const command = (value: string | null) => async () => new Response(JSON.stringif
 test('opens Claude Code for the shown account and reads usage again once it closes', async () => {
   const { runs, exit } = withTerminal();
   answer = command('claude-for-work');
-  for (const limitReset of [null, { ...RESET, status: 'needsLimit' }, { ...RESET, status: 'blocked' }] as const) {
+  for (const limitReset of [{ ...RESET, status: 'needsLimit' }, { ...RESET, status: 'blocked' }] as const) {
     await render(limitReset);
     await press('Reset in Claude Code');
     expect(dialogText()).toContain('Claude (Work)');
@@ -253,7 +265,7 @@ test('falls back to the page when Claude Code or the command is missing', async 
   const { runs } = withTerminal();
   for (const missing of [command(null), async () => new Response('Not found', { status: 404 })]) {
     answer = missing;
-    await render(null);
+    await render({ ...RESET, status: 'needsLimit' });
     await press('Reset in Claude Code');
     await press('Open in terminal');
     expect(dialogText()).toContain('could not be opened on this machine');
@@ -267,7 +279,7 @@ test('a window closed while it asks for the command opens nothing', async () => 
   const { runs } = withTerminal();
   let finish = () => {};
   answer = () => new Promise((resolve) => { finish = () => void command('late')().then(resolve); });
-  await render(null);
+  await render({ ...RESET, status: 'needsLimit' });
   await press('Reset in Claude Code');
   await press('Open in terminal');
   await press('Cancel');
