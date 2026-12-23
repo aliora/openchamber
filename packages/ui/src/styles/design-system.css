@@ -429,6 +429,107 @@
     0 6px 6px -3px rgb(0 0 0 / 0.16);
 }
 
+/* A tab on the composer box's lower edge, drawn as one piece with it: it
+   covers the box's own bottom line and carries that line down its sides. The
+   fillets are quarter circles centred outside the shape, so their bands meet
+   the box's and the tab's lines. */
+.oc-composer-notch {
+  --notch-outer: rgb(0 0 0 / 0.1);
+  --notch-inner: color-mix(in srgb, rgb(0 0 0) 4%, var(--surface-elevated));
+  --notch-shadow: 0 1px 2px -0.5px rgb(0 0 0 / 0.08), 0 4px 8px -2px rgb(0 0 0 / 0.08);
+  --notch-fillet: 9px;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-shrink: 0;
+  width: fit-content;
+  max-width: calc(100% - 5rem);
+  /* Takes part of its height from the space under the composer. */
+  margin: -1px auto -0.5rem;
+}
+
+.dark .oc-composer-notch {
+  --notch-outer: rgb(0 0 0 / 0.36);
+  --notch-inner: color-mix(in srgb, rgb(255 255 255) 8%, var(--surface-elevated));
+  --notch-shadow: 0 1px 1px -0.5px rgb(0 0 0 / 0.22), 0 3px 3px -1.5px rgb(0 0 0 / 0.2);
+}
+
+.oc-composer-notch::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 0 0 0.75rem 0.75rem;
+  background-color: var(--surface-elevated);
+  box-shadow:
+    inset 0 0 0 1px var(--notch-inner),
+    0 0 0 1px var(--notch-outer),
+    var(--notch-shadow);
+  /* From 1px down: at a fractional offset the ring above would show. */
+  clip-path: inset(1px -1rem -1rem);
+}
+
+.oc-composer-notch::after {
+  --r: var(--notch-fillet);
+  --bands: transparent calc(var(--r) - 1.25px), var(--notch-outer) calc(var(--r) - 0.75px) calc(var(--r) - 0.25px),
+    var(--notch-inner) calc(var(--r) + 0.25px) calc(var(--r) + 0.75px), var(--surface-elevated) calc(var(--r) + 1.25px);
+  content: "";
+  position: absolute;
+  top: 0;
+  left: calc(-1 * var(--r));
+  right: calc(-1 * var(--r));
+  height: calc(var(--r) + 1px);
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 0 100%, var(--bands)) left / calc(var(--r) + 1px) 100% no-repeat,
+    radial-gradient(circle at 100% 100%, var(--bands)) right / calc(var(--r) + 1px) 100% no-repeat,
+    linear-gradient(var(--surface-elevated), var(--surface-elevated)) top / calc(100% - 2 * var(--r) - 2px) 2px no-repeat;
+}
+
+/* Details that stay folded until their host is pointed at, focused from the
+   keyboard, or has its menu open. Without hover they always show. */
+.oc-fold {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+.oc-fold-label {
+  max-width: 16rem;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .oc-fold {
+    grid-template-columns: minmax(0, 0fr);
+    opacity: 0;
+    transition:
+      grid-template-columns 240ms cubic-bezier(0.4, 0, 0.2, 1) 200ms,
+      opacity 160ms ease-out 200ms;
+  }
+
+  .oc-fold-label {
+    max-width: 7.5rem;
+    transition: max-width 240ms cubic-bezier(0.4, 0, 0.2, 1) 200ms;
+  }
+
+  .oc-fold-host:is(:hover, [data-peeking], :has(:focus-visible, [aria-expanded="true"])) .oc-fold {
+    grid-template-columns: minmax(0, 1fr);
+    opacity: 1;
+    transition-delay: 0ms;
+  }
+
+  .oc-fold-host:is(:hover, :has(:focus-visible, [aria-expanded="true"])) .oc-fold-label {
+    max-width: 16rem;
+    transition-delay: 0ms;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oc-fold,
+  .oc-fold-label {
+    transition: none;
+  }
+}
+
 /* Panels that are part of the layout (the context panel card, the work
    status card beside the chat) take a hairline ring and a short shadow: they
    hold their place rather than float, so less lift than a dropdown. The ring sits inside, on ::after above the

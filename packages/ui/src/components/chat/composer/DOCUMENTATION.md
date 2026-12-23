@@ -185,10 +185,10 @@ updates it.
 
 ## Model badge
 
-The composer's upper-left corner holds the model, effort and engine account
-pickers (`ui/ComposerModelBadge`, around `../ModelControls` on desktop and VS
-Code and around the mobile buttons on a phone). At rest and while the user
-types they are bare controls. While the column's session works they become the
+The composer's upper-left corner holds the model and effort pickers
+(`ui/ComposerModelBadge`, around `../ModelControls` on desktop and VS Code and
+around the mobile buttons on a phone). At rest and while the user types they
+are bare controls. While the column's session works they become the
 working status: a tone rises behind them, the model's logo animates with its
 provider's persona, and the live status and the move-to-background button
 unroll after them. The status comes last, so no picker moves when a turn
@@ -209,6 +209,24 @@ opacity and transform. Reduced motion, a mount, and a switch to another session
 show the end state at once. In a narrow row the status gives way first, and
 disappears rather than leaving a letter or two.
 
+## Account notch
+
+The engine account picker (`ui/EngineAccountMenu`) is a tab on the box's lower
+edge (`.oc-composer-notch` in `styles/design-system.css`), drawn as one piece
+with it. It sits outside the box in the flow, so it moves with the composer on
+a phone too. It shows for an engine with more than one account, and not in BTW,
+"Run in parallel", a mobile comment, or while the composer's model is pinned.
+
+## Folded details
+
+With a mouse the badge and the notch show only the essential at rest: the model
+name, the account name. The effort and the notch's engine name, full account
+name and chevron are `.oc-fold` parts of an `.oc-fold-host`: they unfold while
+the host is hovered, holds keyboard focus or has a menu open, and fold back
+after a short delay. A change of effort made elsewhere (its shortcut) unfolds
+the badge for a moment. Without hover (touch) nothing folds, and reduced motion
+drops the transition. A phone's notch leaves the engine to its logo.
+
 ## Footer controls
 
 The footer is the row of controls under the text. Each control, what it does
@@ -217,6 +235,7 @@ and where it shows (Effort and Model sit in the row above the text):
 | Control | Does | Owner | Shows on |
 |---|---|---|---|
 | Add (`+`) | Menu to attach files, link a GitHub or GitLab issue or pull request, a Linear issue, or an extension's item; the mobile layout opens a sheet | `ui/ComposerAttachmentControls` | every runtime; VS Code and BTW attach local files only |
+| Host | The session's host and its connection | `ui/ComposerHostChip` | a session, where the host is worth naming |
 | Permission | Menu of the session engine's permission modes, labeled with the mode in force; the mobile layout opens a sheet | `ui/EnginePermissionControl`, `state/useComposerPermission` | a server with engines, every runtime |
 | Shield | OpenChamber's own auto-accept: ask, safety net, accept all | `ui/PermissionAutoAcceptButton` | a server without engines only |
 | Effort | Menu of the model's effort levels (its variants) in plain words, each with one line on what it does | `ui/EffortControl` through `../ModelControls` | above the text, every runtime; on mobile it opens the effort sheet |
@@ -225,7 +244,7 @@ and where it shows (Effort and Model sit in the row above the text):
 | Send / Stop / Queue | | `ui/ComposerActionButtons` | every runtime |
 
 **Layout.** Desktop: Add as an icon with a tooltip and
-accessible names, then the labeled Permission menu, on the start side; the
+accessible names, then the host, then the labeled Permission menu, on the start side; the
 mic and send on the end side; the labeled Model and Effort menus above the
 text, in the model badge. The three menus are chrome-less triggers (icon, label, chevron) like the model trigger
 before them, so the row reads as plain controls and the icons that remain are
@@ -235,7 +254,7 @@ narrows, through container queries in `index.css`: the Permission label below
 below 14rem and the model label below 10rem of the model controls' own width
 (`model-controls`, 9rem and 10rem in VS Code). The tooltip and the accessible
 name ("Permission mode: Auto", "Effort: Medium", "Model: Claude Sonnet") keep
-naming the value. The mobile footer keeps Add, mic
+naming the value. The mobile footer keeps Add, the host, mic
 and send within one thumb's reach; the model and effort buttons sit in the row
 above the text (`../MobileEffortButton`), the effort one only for a model with
 levels, with the Permission menu at that row's end. On mobile the Permission, Effort and Model lists open as bottom sheets
