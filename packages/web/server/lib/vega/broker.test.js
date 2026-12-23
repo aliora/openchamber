@@ -2153,7 +2153,7 @@ describe('conversation history', () => {
     const client = env.connect();
     expect(client.of('history').at(-1)).toEqual({ type: 'history', lines: [] });
     await wakeWith(env, client);
-    expect(instructionOf(env.fake.received)).not.toContain('Önceki konuşmalar');
+    expect(instructionOf(env.fake.received)).not.toContain('Bu sohbette daha önce konuşulanlar');
   });
 
   it('clears the log, the clients and the resume handle, and the next conversation starts without them', async () => {
@@ -2177,7 +2177,7 @@ describe('conversation history', () => {
     const setups = env.fake.received.filter((message) => message.setup);
     expect(setups).toHaveLength(2);
     expect(setups[1].setup.sessionResumption?.handle).toBeUndefined();
-    expect(setups[1].setup.systemInstruction.parts[0].text).not.toContain('Önceki konuşmalar');
+    expect(setups[1].setup.systemInstruction.parts[0].text).not.toContain('Bu sohbette daha önce konuşulanlar');
     expect(env.connect().of('history').at(-1).lines).toEqual([]);
   });
 
