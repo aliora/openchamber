@@ -27,6 +27,7 @@ import { createGeminiTts, createGeminiTtsStream } from './gemini-tts.js';
 import { LOCAL_HOST_ID, createHostRegistry, readVegaHosts } from './hosts.js';
 import { createJobStore } from './jobs.js';
 import { createManager } from './manager.js';
+import { clearMedia } from './media-store.js';
 import { readVegaSettings } from './settings.js';
 import { createSpeechOut } from './speech-out.js';
 import { createVegaHome } from './vega-home.js';
@@ -71,6 +72,7 @@ export function createVegaRuntime({
   logger = console,
 }) {
   const vegaDir = path.join(dataDir, 'vega');
+  const mediaDir = path.join(vegaDir, 'media');
   const conversationLog = createConversationLog({ dir: path.join(vegaDir, 'conversations'), logger });
   const alwaysApprovals = createAlwaysApprovals({ file: path.join(vegaDir, 'always-approvals.json'), logger });
   const auditLogPath = path.join(vegaDir, 'auto-approvals.jsonl');
@@ -160,6 +162,7 @@ export function createVegaRuntime({
       directory: vegaDir,
       permissionModeFor: () => ({ permissionMode: 'auto' }),
       brainModel: () => settings.brainModel,
+      outputDir: path.join(mediaDir, 'out'),
     });
     const talker = createFastTalker({
       hosts: vegaHosts,
@@ -234,6 +237,7 @@ export function createVegaRuntime({
       // Without UI auth on a LAN-exposed server anyone on the network could open the grant.
       isConversationGrantAllowed: () => Boolean(uiAuthController?.enabled) || !isUnsafeUnauthenticatedLanAllowed(env),
       conversationLog,
+      mediaDir,
       platform,
       logger,
     });
@@ -336,7 +340,15 @@ export function createVegaRuntime({
     async clearHistory() {
       const running = broker ?? (await starting?.catch(() => null));
       if (running) await running.clearHistory();
-      else conversationLog.clear();
+      else {
+        conversationLog.clear();
+        await clearMedia(mediaDir);
+      }
+    },
+    /** The conversation's files; null while Vega is off. */
+    async media() {
+      const running = broker ?? (await starting?.catch(() => null));
+      return running?.media ?? null;
     },
     /** Rebuilds the broker so hosts and the memory folder saved in Settings apply; open calls end and reconnect. */
     async restart() {

@@ -10,6 +10,7 @@ export const createBootstrapRuntime = (dependencies) => {
     registerTtsRoutes,
     registerVegaAlwaysApprovalsRoutes = () => {},
     registerVegaHistoryRoutes = () => {},
+    registerVegaMediaRoutes = () => {},
     registerVegaConfigRoutes = () => {},
     registerNotificationRoutes,
     registerOpenChamberRoutes,
@@ -132,6 +133,7 @@ export const createBootstrapRuntime = (dependencies) => {
 
     registerVegaAlwaysApprovalsRoutes(app, { tunnelAuthController, getVegaRuntime });
     registerVegaHistoryRoutes(app, { tunnelAuthController, getVegaRuntime });
+    registerVegaMediaRoutes(app, { getVegaRuntime });
     registerVegaConfigRoutes(app, { express, dataDir, readSettingsFromDiskMigrated, tunnelAuthController, uiAuthController, getVegaRuntime });
 
     registerNotificationRoutes(app, {

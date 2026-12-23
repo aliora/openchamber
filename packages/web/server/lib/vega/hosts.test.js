@@ -266,6 +266,7 @@ describe('createHostRegistry reads', () => {
     expect(await registry.readBytes('pi5', '/api/fs/raw?path=%2Fa', { Range: 'bytes=0-3' })).toEqual({ body: Buffer.from('boot'), size: 9000 });
     expect(host.calls.at(-1).auth).toBe('Bearer tok');
     await expect(registry.readText('pi5', '/api/fs/missing')).rejects.toThrow('Pi5: not found');
+    expect((await registry.openRaw('pi5', '/api/fs/missing')).status).toBe(404);
     expect(registry.readRootsOf('pi5')).toEqual(['/home/pi5/bots']);
   });
 

@@ -6,6 +6,9 @@ const UNTITLED_PAGE = 'Sayfa';
 // The iPhone closes its socket on a message over 1 MB, so the pages of one history message stay well below it.
 const HISTORY_PAGE_BYTES = 600_000;
 
+// What the lines of a history show beside their sentences, together; the pages keep the rest of the message.
+const HISTORY_SCREEN_BYTES = 200_000;
+
 const PAGE_TAGS = 'html|svg|table|section|article|main|div|style';
 const PAGE_BLOCK = new RegExp(`(?:\`\`\`\\w*\\s*)?(?:<!doctype[^>]*>\\s*)?<(${PAGE_TAGS})\\b[^>]*>[\\s\\S]*</\\1\\s*>(?:\\s*\`\`\`)?`, 'i');
 const FENCE = /^```\w*\s*|\s*```$/g;
@@ -54,6 +57,18 @@ export const maskPage = ({ html, title }) => ({
   title: maskSecrets((readable(title) || renderPageTitleFromHtml(html) || UNTITLED_PAGE).slice(0, RENDER_PAGE_MAX_TITLE_LENGTH)),
 });
 
+/** Keeps what the newest lines of a history show beside their sentences, while it fits in one message. */
+export const withScreens = (lines) => {
+  let left = HISTORY_SCREEN_BYTES;
+  return lines
+    .toReversed()
+    .map(({ screen, ...line }) => {
+      left -= Buffer.byteLength(screen ?? '');
+      return screen && left >= 0 ? { ...line, screen } : line;
+    })
+    .reverse();
+};
+
 /** Fills the page lines of a history with their HTML, newest first while they fit in one message. */
 export const withPages = (lines, readPage) => {
   let left = HISTORY_PAGE_BYTES;
@@ -64,7 +79,7 @@ export const withPages = (lines, readPage) => {
       const html = left > 0 ? readPage(page.id) : null;
       left -= html ? Buffer.byteLength(JSON.stringify(html)) : 0;
       if (!html || left < 0) return { ...line, text: `${line.text} (eski sayfa, artık gösterilmiyor)` };
-      return { ...line, page: { html } };
+      return { ...line, page: { html, images: page.images } };
     })
     .reverse();
 };

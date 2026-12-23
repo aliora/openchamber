@@ -47,7 +47,9 @@ shows the conversation, the jobs and anything waiting for an answer.
   the brain was given as cards with their steps and sub-sessions,
   `session-list.js` reads the sessions of every host for a client that lists
   them, `media.js` finds
-  picture and clip paths and resolves them inside the allowed directories,
+  picture and clip paths, resolves them inside the allowed directories and takes the
+  files out of a reply, `media-store.js` gives shown and sent files their ids,
+  `media-info.js` reads their type, size and length from their first bytes,
   `critical.js` sorts permission requests into `voice`, `conversation` and
   `irreversible` (`classifyPermission`), `approval-audit.js` writes the
   permission audit log, `always-approvals.js` keeps the owner's "always
@@ -85,14 +87,14 @@ Text frames are JSON, binary frames are audio: client to server PCM16 LE
 16 kHz mono, server to client PCM16 LE 24 kHz.
 
 Client to server: `hello {clientId, platform, capabilities?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
-`text {text}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
+`text {text, files?: [id]}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
 `approve {jobId, itemId, decision, scope?: 'conversation' | 'always', conversationId?, method?}`,
 `answer {jobId, itemId, answer}`, `grant {conversationId, method}`, `revoke`.
 
-Server to client: `state {state, voiceAvailable, voiceEngine, reason?,
+Server to client: `state {state, voiceAvailable, voiceEngine, files, reason?,
 grantAvailable, autoApprove, conversationId?, autoApproveBy?,
-autoApproveExpiresInMs?}`, `transcript {role, text, final, id, at, source?, flags?, page?: {html}}`,
-`history {lines}` (each line `{id, role, text, final, source?, flags, spoken, at?, page?}`),
+autoApproveExpiresInMs?}`, `transcript {role, text, final, id, at, source?, flags?, screen?, page?: {html, images?: [item]}, media?: [item]}`,
+`history {lines}` (each line `{id, role, text, final, source?, flags, spoken, at?, screen?, page?, media?}`),
 `jobs {jobs}`, `names {names}`, `pending {item}`, `show {jobId, sessionId, hostId}`,
 `error {message}`, `audio.flush`,
 `activity {id, jobId, hostLabel, kind, label, at}` (kind: read, write,
@@ -113,7 +115,30 @@ transcript carries `source` (`gemini`, `manager`, `narrator`, `system`) and
 A Vega line with `page` is a page drawn in the conversation and its `text` is the
 page's title, so a client that does not know `page` shows the title. The page is
 untrusted: a client draws it in the chat's sandboxed frame and ignores its
-`sendPrompt` and `submit`.
+`sendPrompt` and `submit`. A local picture in it reads `vega-media:<id>`, with its
+item in `images`; the client loads it and puts it in as a `data:` URL.
+A line with `media` shows files. An item is `{id, kind: 'image' | 'video' | 'audio'
+| 'file', name, mime, size, width?, height?, duration?}`: size in bytes, width and
+height as shown (after rotation), duration in seconds. The line's `text` is the
+caption, or the names joined with `, ` when there is none, so a client that does not
+know `media` still says what was shown. No path leaves the server.
+A client that draws these lines sends `capabilities: ['media']` and then no longer
+gets the older `media` message, which opens a file over the screen.
+`state.files` says the server takes files from the user.
+
+Files travel over HTTP, by id (`media-routes.js`, behind the sign-in of `/api`):
+
+- `GET /api/vega/media/:id` streams the file, with `Range`, `HEAD` and an `ETag`
+  that changes with the file.
+- `POST /api/vega/media {name, size}` answers `{id, offset: 0}`; then
+  `PUT /api/vega/media/:id?offset=` with the bytes from there, in as many parts as
+  the client likes, answers `{id, offset}` and after the last one `item` too. A part
+  that starts elsewhere gets 409 `{code: 'offset', offset}`: go on from there. The
+  finished ids go in `text.files`. At most 200 MB a file.
+- An error is `{error, code}`: 410 `gone`, 403 `refused` (a key in the text),
+  502 `unreachable` (the other machine), 413 `too-large`, 503 `stopped`. A 404 means
+  a server older than the route.
+
 `mic {on: false}` mutes the microphone of the client that holds the voice and
 nothing else: the server drops audio that still arrives from it, the sentence
 the mute cut off and sentences not yet recognised, and does not go to sleep on
@@ -282,6 +307,19 @@ lines and jobs (`startedAt`) are ordered on one clock.
   directory; the client adds its URL token. A file on another host is refused
   in v1. A job's file opens once. `show_media` gets `scheduling: 'SILENT'`
   when it opened and the broker says only `Ekranda açtım.`.
+- Files in the conversation: the brain shows one with
+  `<dosya makine="…" ad="…">path</dosya>` in its reply, a Markdown picture with a
+  local path, or `file.open`; a finished job's or sub-session's last message counts
+  too. `media-store.js` resolves the path like `read-tools.js` does (the folders Vega
+  may read, on any host, never a denied name) and gives it an id; a request resolves
+  it again, so a link put in its place later is refused. A text file with a known key
+  format in it is refused whole, not masked. An HTML or SVG file becomes a page. A
+  file already shown since the user last spoke is not shown again.
+- Shown files stay where they are. `vega/media/` keeps the index, what the user sent
+  (`in/`) and what the brain made only to show (`out/`, named in its brief): two
+  weeks, at most 1 GB, and gone with the conversation's history.
+- Files are streamed in both directions, also from another host; only the heads of
+  pictures and clips and text files up to 20 MB are read into memory.
 - OpenChamber tools (G11) see every session on every host, not only Vega's
   jobs: `/api/sessions/summary` for the list and live state, `/api/form` and
   `/api/permission/request` scoped to the session's directory for what it

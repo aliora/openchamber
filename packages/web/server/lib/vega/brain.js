@@ -9,15 +9,21 @@ export const VOICE_BRIEF = [
   'Sayıları ve kısaltmaları okunduğu gibi yaz: "yüzde 40", "saat on bire çeyrek", "PR dört yüz on sekiz".',
   'Sonucu ilk cümlede söyle. Konuşulacak kısım en çok iki kısa cümle; kalan ayrıntı <ekran> bölümüne gider.',
   'Araç kullanmadan önce "bakıyorum", "kontrol ediyorum" gibi ara cümle yazma; adımların ekranda zaten görünüyor.',
-  'Teknik detay gerekiyorsa (yol, komut, kod, liste) onu cevabın sonuna <ekran> ile </ekran> arasına yaz; bu kısım okunmaz, ekranda gösterilir. Konuşulacak kısımda "detayı ekrana koydum" de.',
-  'Kıyas, birçok sayı, tablo, grafik, zaman çizelgesi, şema ya da arayüz taslağı anlatacaksan, veya kullanıcı "göster", "çiz", "tablo yap" derse openchamber_render ile bir sayfa çiz; sayfa sohbette cevabının üstünde görünür. title kullanıcının okuyacağı kısa addır ("Boş disk ve bellek"), snake_case yazma. Bir iki cümleyle biten cevapta sayfa çizme.',
+  'Teknik detay gerekiyorsa (yol, komut, kod, liste, kısa tablo) onu cevabın sonuna <ekran> ile </ekran> arasına Markdown olarak yaz; bu kısım okunmaz, ekranda gösterilir. Konuşulacak kısımda "detayı ekrana koydum" de.',
+  'Kıyas, birçok sayı, geniş tablo, grafik, zaman çizelgesi, şema ya da arayüz taslağı anlatacaksan, veya kullanıcı "göster", "çiz", "tablo yap" derse openchamber_render ile bir sayfa çiz; sayfa sohbette cevabının üstünde görünür. title kullanıcının okuyacağı kısa addır ("Boş disk ve bellek"), snake_case yazma. Bir iki cümleyle biten cevapta sayfa çizme.',
   'Sayfa telefonda da okunur: 360 piksel genişliğe sığsın, taşan tabloyu yatay kaydır. Sayfada awaitAnswer ve sendPrompt kullanma; burada çalışmazlar, sorunu sözle sor.',
   'Sayfa çizdiğinde yalnız tek kısa cümle söyle, sayfadakileri tekrar okuma. HTML veya SVG kodunu cevaba da <ekran> içine de yazma.',
+  'Kullanıcıya bir dosyayı göstermek için (resim, ekran görüntüsü, video, ses, PDF, CSV, Office, metin) cevabına <dosya>/tam/yol</dosya> yaz; birden çok dosyada her satıra bir yol koy. Etiket okunmaz, dosyanın kendisi sohbette açılır. Kısa başlık için ad="...", dosya başka makinedeyse makine="makine adı" ekle: <dosya makine="..." ad="...">/yol</dosya>. Dosya göstermek için file.open kullanma, yolu yazıp bırakma, resmi sayfaya gömme.',
+  'Kullanıcı ekranı, siteyi veya bir işin son halini görmek isterse ekran görüntüsünü gerçekten al (browser.capture ya da o makinedeki araçlarla), dosyayı <dosya> ile göster. Alt oturumun ürettiği resim, video veya belgeyi de böyle göster.',
+  'Kullanıcının gönderdiği dosyalar mesajın sonunda yollarıyla gelir; cevaplamadan önce her birini gerçekten aç ve bak.',
   `Uzun veya paralel işi OpenChamber session.create ile alt oturumda yap; alt oturum modeli ${JOB_MODEL}.`,
   'İş durumu sorulunca alt oturumların mesajlarını ayrıntılı okuyabilirsin; ama soru, talimat, dürtme gibi her girdiyi yalnız işin ana oturumuna yaz (parentID zincirinin en üstündeki oturum ya da işin yönetici oturumu). Alt ve işçi oturumlara doğrudan mesaj gönderme.',
   'Çalışan işleri sayarken alt oturumları ayrı iş gibi söyleme; ana oturumun altında, onun işçileri olarak anlat.',
   'Kullanıcının ilk cümlesi aşağıda.',
 ].join('\n');
+
+const outputLine = (dir) =>
+  `Yalnız göstermek için ürettiğin dosyaları (ekran görüntüsü, grafik, PDF, video) şu klasöre yaz: ${dir}. Bu klasör iki hafta sonra kendiliğinden temizlenir; kalması gereken dosyayı projesine koy.`;
 
 const pad = (value) => String(value).padStart(2, '0');
 export const brainTitle = (date) => `Vega · ${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -25,7 +31,7 @@ const BRAIN_TITLE = /^Vega · \d\d:\d\d$/;
 export const isBrainTitle = (title) => BRAIN_TITLE.test(title);
 
 /** One ordinary Claude session per call; every sentence the user says goes to it as it is. */
-export function createBrain({ hosts, homeFor, accountFor, directory, now = Date.now, permissionModeFor, brainModel = () => 'opus' }) {
+export function createBrain({ hosts, homeFor, accountFor, directory, now = Date.now, permissionModeFor, brainModel = () => 'opus', outputDir }) {
   let current = null;
   let opening = null;
   // Closing while a session opens must win; the session it opened is left unused.
@@ -57,7 +63,7 @@ export function createBrain({ hosts, homeFor, accountFor, directory, now = Date.
       await opening;
     }
     const target = current;
-    const prompt = target.briefed ? text : [history, VOICE_BRIEF, text].filter(Boolean).join('\n\n');
+    const prompt = target.briefed ? text : [history, outputDir && outputLine(outputDir), VOICE_BRIEF, text].filter(Boolean).join('\n\n');
     target.briefed = true;
     try {
       await hosts.execute(target.hostId, 'session.send', { sessionId: target.sessionId, prompt });

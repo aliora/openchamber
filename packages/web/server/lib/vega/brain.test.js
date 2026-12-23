@@ -51,6 +51,16 @@ describe('brain', () => {
     expect(brain.isBrain('pi5', brain.sessionId)).toBe(false);
   });
 
+  it('tells the brain once where to put a file it makes only to show', async () => {
+    const hosts = fakeHosts();
+    const brain = makeBrain(hosts, { outputDir: '/data/out' });
+    await brain.send('bir');
+    await brain.send('iki');
+    expect(hosts.sent[0].prompt).toContain('/data/out');
+    expect(hosts.sent[1].prompt).toBe('iki');
+    expect(VOICE_BRIEF).toMatch(/<dosya/);
+  });
+
   it('puts the earlier conversation before the brief of the first sentence only', async () => {
     const hosts = fakeHosts();
     const brain = makeBrain(hosts);

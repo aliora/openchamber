@@ -121,7 +121,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     return data;
   };
 
-  const fetchRaw = async (host, route, headers) => {
+  const openResponse = async (host, route, headers) => {
     let response;
     try {
       response = await fetchImpl(`${host.url}${route}`, { headers: headersFor(host, headers) });
@@ -130,6 +130,11 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
       throw new Error(`${host.label} is unreachable: ${error.message}`);
     }
     host.online = true;
+    return response;
+  };
+
+  const fetchRaw = async (host, route, headers) => {
+    const response = await openResponse(host, route, headers);
     if (response.ok) return response;
     const text = await response.text();
     let message;
@@ -280,6 +285,11 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
       const total = /\/(\d+)$/.exec(response.headers.get('content-range') ?? '')?.[1];
       const body = Buffer.from(await response.arrayBuffer());
       return { body, size: total ? Number(total) : body.length };
+    },
+
+    /** A GET whose body the caller streams; any status is answered, only an unreachable host throws. */
+    openRaw(hostId, route, headers = {}) {
+      return openResponse(hostOf(hostId), route, headers);
     },
 
     /** A GET of the host's API, answered as parsed JSON. */
