@@ -186,18 +186,20 @@ mounted so the recap hint hides instead of landing over the transcript.
 Unmounting clears the offset and the marker; resizing or collapsing the frame
 updates it.
 
-## Model badge
+## Model tab
 
-The composer's upper-left corner holds the model and effort pickers
+The model and effort pickers are a tab on the composer box's upper-left edge
 (`ui/ComposerModelBadge`, around `../ModelControls` on desktop and VS Code and
-around the mobile buttons on a phone). At rest and while the user types they
-are bare controls. While the column's session works they become the
-working status: a tone rises behind them, the model's logo animates with its
-provider's persona, and the live status and the move-to-background button
-unroll after them. The status comes last, so no picker moves when a turn
-starts, ends or changes its text, and all of them keep working throughout.
-The status names the running model only when the user has already picked
-another one for the next message; otherwise the picker beside it does.
+around the mobile buttons on a phone), drawn as one piece with the box
+(`.oc-composer-notch` in `styles/design-system.css`). It sits outside the box in
+the flow, so it moves with the composer through the phone's pill morph. BTW
+keeps plain pickers inside its box. While the column's session works the tab
+becomes the working status: a tone rises behind the pickers, the model's logo
+animates with its provider's persona, and the live status and the
+move-to-background button unroll after them. The status comes last, so no picker
+moves when a turn starts, ends or changes its text, and all of them keep working
+throughout. The status names the running model only when the user has already
+picked another one for the next message; otherwise the picker beside it does.
 
 While a badge is mounted it takes the status over from the chip that floats
 above the composer (`../StatusRow`): it reports itself through
@@ -206,34 +208,24 @@ clearance it needed. The chip still serves composers without a badge: BTW,
 "Run in parallel", a mobile comment, and a column without a composer. Both read
 `../useWorkingStatusProps.ts`.
 
-Only the badge's surface animates its width; it is absolutely positioned and
-has no children, so nothing else is laid out again. The status text moves with
-opacity and transform. Reduced motion, a mount, and a switch to another session
-show the end state at once. In a narrow row the status gives way first, and
-disappears rather than leaving a letter or two.
-
-## Account notch
-
-The engine account picker (`ui/EngineAccountMenu`) is a tab on the box's lower
-edge (`.oc-composer-notch` in `styles/design-system.css`), drawn as one piece
-with it. It sits outside the box in the flow, so it moves with the composer on
-a phone too. It shows for an engine with more than one account, and not in BTW,
-"Run in parallel", a mobile comment, or while the composer's model is pinned.
+Only the tab's surface animates its width; it is absolutely positioned and
+holds only the tone, so nothing else is laid out again. The status text moves
+with opacity and transform. Reduced motion, a mount, and a switch to another
+session show the end state at once. In a narrow row the status gives way first,
+and disappears rather than leaving a letter or two.
 
 ## Folded details
 
-With a mouse the badge and the notch show only the essential at rest: the model
-name, the account name. The effort and the notch's engine name, full account
-name and chevron are `.oc-fold` parts of an `.oc-fold-host`: they unfold while
-the host is hovered, holds keyboard focus or has a menu open, and fold back
-after a short delay. A change of effort made elsewhere (its shortcut) unfolds
-the badge for a moment. Without hover (touch) nothing folds, and reduced motion
-drops the transition. A phone's notch leaves the engine to its logo.
+With a mouse the tab shows only the model at rest. The effort is an `.oc-fold`
+part of an `.oc-fold-host`: it unfolds while the host is hovered, holds keyboard
+focus or has a menu open, and folds back after a short delay. A change of effort
+made elsewhere (its shortcut) unfolds the tab for a moment. Without hover
+(touch) nothing folds, and reduced motion drops the transition.
 
 ## Footer controls
 
 The footer is the row of controls under the text. Each control, what it does
-and where it shows (Effort and Model sit in the row above the text):
+and where it shows (Effort and Model sit in the tab above the box):
 
 | Control | Does | Owner | Shows on |
 |---|---|---|---|
@@ -241,13 +233,14 @@ and where it shows (Effort and Model sit in the row above the text):
 | Host | The session's host and its connection | `ui/ComposerHostChip` | a session, where the host is worth naming |
 | Permission | Menu of the session engine's permission modes, labeled with the mode in force; the mobile layout opens a sheet | `ui/EnginePermissionControl`, `state/useComposerPermission` | a server with engines, every runtime |
 | Shield | OpenChamber's own auto-accept: ask, safety net, accept all | `ui/PermissionAutoAcceptButton` | a server without engines only |
-| Effort | Menu of the model's effort levels (its variants) in plain words, each with one line on what it does | `ui/EffortControl` through `../ModelControls` | above the text, every runtime; on mobile it opens the effort sheet |
+| Account | Switches the Claude or Codex account of this chat; not in BTW, "Run in parallel" or with a pinned model | `ui/EngineAccountMenu` | an engine with more than one account |
+| Effort | Menu of the model's effort levels (its variants) in plain words, each with one line on what it does | `ui/EffortControl` through `../ModelControls` | the tab, every runtime; on mobile it opens the effort sheet |
 | Model | Provider logo, model name and chevron; opens the model picker (search, favorites, greyed-out engines) | `../ModelControls`, `../MobileModelButton` | above the text, every runtime |
 | Mic | Dictation | `components/dictation/ComposerDictation` | where dictation is on and supported, not VS Code |
 | Send / Stop / Queue | | `ui/ComposerActionButtons` | every runtime |
 
 **Layout.** Desktop: Add as an icon with a tooltip and
-accessible names, then the host, then the labeled Permission menu, on the start side; the
+accessible names, then the host, the labeled Permission menu and the account, on the start side; a phone keeps that order; the
 mic and send on the end side; the labeled Model and Effort menus above the
 text, in the model badge. The three menus are chrome-less triggers (icon, label, chevron) like the model trigger
 before them, so the row reads as plain controls and the icons that remain are
@@ -978,9 +971,8 @@ guests), agent selection and file/agent mention autocomplete are
 unavailable. On a server without engines the shield's auto-accept mode is
 applied before the first send; on a server with engines the BTW footer offers
 no Permission menu, because the fork is not a session of its own yet.
-Model and effort controls sit in the composer's upper-left row; on mobile the
-footer only contains the shield (on a server without engines) and send/stop
-controls.
+Model and effort controls sit in the tab above the box; a phone's collapsed
+pill shows the tab, and the Permission menu and account once expanded.
 
 Escape closes menus first. Otherwise it returns to normal: an unsent BTW is
 discarded with its text, references, selections and panel; a creating or real
@@ -1081,8 +1073,8 @@ hardware.
 in the native iOS shell only. The swap commits synchronously (`flushSync`); the box
 (`data-composer-box`) is then frozen at its old height and animated to the
 new one (WAAPI) with its rows anchored to the bottom edge, so the footer
-row stays where the pill's was; the model row (`data-composer-morph-head`)
-rides the box's top edge; the prompt
+row stays where the pill's was; the model tab, above the box in the flow,
+rides its top edge; the prompt
 (`data-composer-morph-prompt`: the pill's text line or the editor block)
 travels from its old position to its new one, gained editor lines unfurl
 beneath it, and footer controls that exist only expanded fade in over the

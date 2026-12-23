@@ -2152,7 +2152,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
 
     const renderModelTooltipContent = () => (
         // Never beside the trigger: the effort unfolds there on the same hover.
-        <TooltipContent align="start" sideOffset={8} collisionAvoidance={{ fallbackAxisSide: 'none' }} className="max-w-[320px]">
+        <TooltipContent side="top" align="start" sideOffset={8} collisionAvoidance={{ fallbackAxisSide: 'none' }} className="max-w-[320px]">
             {currentMetadata ? (
                 <div className="flex min-w-[240px] flex-col gap-3">
                     <div className="flex flex-col gap-0.5">

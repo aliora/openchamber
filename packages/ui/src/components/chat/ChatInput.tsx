@@ -261,10 +261,8 @@ import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import { isDraftSendWaiting, subscribeDraftSendWaiting } from '@/lib/worktrees/pendingDraftWorktree';
 import { ComposerAutocompletePopups } from './composer/ui/ComposerAutocompletePopups';
 import { ComposerFooter } from './composer/ui/ComposerFooter';
-import { EnginePermissionControl } from './composer/ui/EnginePermissionControl';
 import { ComposerModelBadge } from './composer/ui/ComposerModelBadge';
 import { useFollowUpBehavior } from './composer/state/useFollowUpBehavior';
-import { EngineAccountMenu } from './composer/ui/EngineAccountMenu';
 import { MobilePillComposer } from './composer/ui/MobilePillComposer';
 import { ComposerContextChips } from './composer/ui/ComposerContextChips';
 import { LargeTextPasteChoice, type LargeTextPasteChoiceAction } from './composer/ui/LargeTextPasteChoice';
@@ -4566,20 +4564,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         handlePermissionModeCycle();
     });
 
-    const mobileModelAgentRow = isMobile && !isBtwActive ? (
-        // px-2 and the badge's own inset line the model logo up with the
-        // attach icon below; the buttons drop their padding. min-h-11 keeps the
-        // row's height while the permission control has yet to load.
-        <div className="flex min-h-11 items-center justify-between gap-x-1.5 px-2 pt-2" data-composer-model-row="true" data-composer-morph-head="true">
+    const mobileModelNotch = isMobile && !isBtwActive ? (
+        <div className="oc-composer-notch-row" data-composer-model-row="true">
             <ComposerModelBadge providerId={currentProviderId} modelId={currentModelId} details={<MemoMobileEffortButton onOpenEffort={() => handleOpenMobilePanel('variant')} className="px-0" />}>
                 <MemoMobileModelButton onOpenModel={() => handleOpenMobilePanel('model')} className="min-w-0 flex-shrink-0 max-w-[40vw] px-0" />
             </ComposerModelBadge>
-            {composerPermission.kind === 'engine' ? (
-                // Holds its width when the badge's status appears.
-                <div className="flex max-w-[35%] flex-shrink-0">
-                    <EnginePermissionControl permission={composerPermission} isMobile heightClass="h-8" iconSizeClass={iconSizeClass} textClass="typography-ui-label" />
-                </div>
-            ) : null}
         </div>
     ) : null;
 
@@ -4696,6 +4685,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                         isMobileExpanded && 'flex min-h-0 flex-1 flex-col',
                     )}
                 >
+                {/* The model tab, on the upper edge of the pill or the box, so
+                    it stays put across the swap. */}
+                {mobileCommentActive ? null : mobileModelNotch}
                 {mobileCommentActive && mobileComment.draft.status === 'open' ? (
                     // Keyed by generation: a replaced open remounts the shell
                     // so its dictation callbacks can never target the
@@ -4718,7 +4710,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                         iconSizeClass={iconSizeClass}
                         sendIconSizeClass={sendIconSizeClass}
                         stopIconSizeClass={stopIconSizeClass}
-                        topRow={<>{composerTopRows}{mobileModelAgentRow}</>}
+                        topRow={composerTopRows}
                         attachments={(
                             <div className="px-3 pt-1">
                                 <AttachedFilesList draftIdentity={chatDraftIdentity} onShowPopup={handleShowAttachmentPreview} className="pt-2" />
@@ -4779,6 +4771,15 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     )}
                     style={{ borderRadius: chatInputRadius }}
                 >
+                {!isMobile && !parallel.isActive && !isBtwActive ? (
+                    <div className="oc-composer-notch-row" data-composer-model-row="true">
+                        {pinnedComposerSelection ? (
+                            <ModelControls sessionId={currentSessionId} selection={pinnedComposerSelection} agentSelectable statusBadge />
+                        ) : (
+                            <MemoModelControls onRunInParallel={!columnPinned ? handleRunInParallel : undefined} statusBadge />
+                        )}
+                    </div>
+                ) : null}
                 <div
                     className={cn(
                         "flex flex-col relative overflow-visible",
@@ -4841,18 +4842,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                                 />
                             </div>
                         ) : null}
-                        {mobileModelAgentRow}
-                        {!isMobile && !parallel.isActive ? (
-                            // px-1.5 and the badge's own inset line the logo up
-                            // with the text below.
+                        {!isMobile && !parallel.isActive && isBtwActive ? (
+                            // px-1.5 lines the model logo up with the text below.
                             <div className="relative z-10 px-1.5 pt-1.5" data-composer-model-row="true">
-                                {isBtwActive ? (
-                                    <ModelControls className="px-1.5" sessionId={btwComposerSessionId} selection={effectiveBtwSelection} />
-                                ) : pinnedComposerSelection ? (
-                                    <ModelControls sessionId={currentSessionId} selection={pinnedComposerSelection} agentSelectable statusBadge />
-                                ) : (
-                                    <MemoModelControls onRunInParallel={!columnPinned ? handleRunInParallel : undefined} statusBadge />
-                                )}
+                                <ModelControls className="px-1.5" sessionId={btwComposerSessionId} selection={effectiveBtwSelection} />
                             </div>
                         ) : null}
                         <div className="flex items-center gap-1 px-3 pt-1 flex-wrap relative z-10">
@@ -4949,6 +4942,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                         permissionMode={shownPermissionMode}
                         isPermissionAutoAcceptInteractive={isPermissionAutoAcceptInteractive}
                         composerPermission={composerPermission}
+                        accountProviderId={!isBtwActive && !parallel.isActive && !pinnedComposerSelection ? currentProviderId || null : null}
                         dictationActive={mobileShell.dictationActive}
                         onOpenSettings={onOpenSettings}
                         onPickLocalFiles={handlePickLocalFiles}
@@ -5006,11 +5000,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     />
                 ) : null}
                 </div>
-                {/* Outside the pill conditional so it stays put across the
-                    pill ↔ composer swap. */}
-                {currentProviderId && !mobileCommentActive && !isBtwActive && !parallel.isActive && !pinnedComposerSelection ? (
-                    <EngineAccountMenu providerId={currentProviderId} isMobile={isMobile} />
-                ) : null}
                 {/* Hidden host for the model/agent/variant bottom sheets. Kept
                     outside the pill conditional so an open panel survives (and
                     stays visible over) the collapsed composer. */}

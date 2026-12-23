@@ -9,8 +9,7 @@
  *
  * The morph is a FLIP over that swap: the swap commits at once, then the box is frozen at its old
  * height and animated to the new one with its contents anchored to the
- * bottom edge (the footer icon row stays where the pill's was), the model row
- * rides the box's top edge, the prompt travels from where it was to where it is
+ * bottom edge (the footer icon row stays where the pill's was), the prompt travels from where it was to where it is
  * (the pill's text line rises into the editor, or the editor's first line
  * drops into the pill), gained editor lines unfurl beneath it, and the
  * footer controls that only exist expanded fade in once the box has mostly
@@ -45,8 +44,6 @@ export type ComposerMorphDirection = 'expand' | 'collapse';
 const BOX_SELECTOR = '[data-composer-box]';
 /** The prompt surface in either state: the pill's text line or the editor block. */
 const PROMPT_SELECTOR = '[data-composer-morph-prompt]';
-/** The model row, which both states show at the box's top. */
-const HEAD_SELECTOR = '[data-composer-morph-head]';
 /** The floating composer slot (ChatContainer); pinned for the tween. */
 const FLOATING_SLOT_SELECTOR = '[data-composer-slot="floating"]';
 /**
@@ -126,7 +123,6 @@ export function createComposerMorphController(): ComposerMorphController {
         const outgoingPrompt = outgoingBox?.querySelector<HTMLElement>(PROMPT_SELECTOR) ?? null;
         const fromRect = outgoingBox?.getBoundingClientRect() ?? null;
         const fromPromptRect = outgoingPrompt?.getBoundingClientRect() ?? null;
-        const fromHeadTop = outgoingBox?.querySelector(HEAD_SELECTOR)?.getBoundingClientRect().top ?? null;
         const slot = outgoingBox?.closest<HTMLElement>(FLOATING_SLOT_SELECTOR) ?? null;
         const fromSlotHeight = slot?.getBoundingClientRect().height ?? null;
         cancel();
@@ -215,11 +211,6 @@ export function createComposerMorphController(): ComposerMorphController {
                 prompt.style.clipPath = `inset(0 0 ${promptGainedHeight}px 0)`;
             }
         }
-        // The model row starts where the outgoing one was, or anchoring to the
-        // bottom edge would carry it off with the growing text.
-        const head = box.querySelector<HTMLElement>(HEAD_SELECTOR);
-        const headOffset = head && fromHeadTop !== null ? fromHeadTop - head.getBoundingClientRect().top : 0;
-        if (head) head.style.transform = `translateY(${headOffset}px)`;
         for (const control of arriving) control.style.opacity = '0';
         // The riders' natural anchor is the pinned slot's top: the new box top
         // on expand (so they start displaced down to the old one), the old
@@ -243,7 +234,6 @@ export function createComposerMorphController(): ComposerMorphController {
                 prompt.style.transform = '';
                 prompt.style.clipPath = '';
             }
-            if (head) head.style.transform = '';
             for (const control of arriving) control.style.opacity = '';
             if (riders) riders.style.translate = '';
             if (slot) {
@@ -302,9 +292,6 @@ export function createComposerMorphController(): ComposerMorphController {
                         options,
                     ));
                 }
-            }
-            if (head) {
-                animations.push(head.animate([{ transform: `translateY(${headOffset}px)` }, { transform: 'none' }], options));
             }
             if (riders) {
                 // Re-read after the slot delta was refreshed above; the
