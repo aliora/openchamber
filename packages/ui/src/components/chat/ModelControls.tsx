@@ -50,7 +50,6 @@ import { engineDefaultEffortFor, useEngineControlsStore } from '@/stores/useEngi
 import { findHandoffProviders } from './engineHandoff';
 import { EffortControl } from './composer/ui/EffortControl';
 import { ComposerModelBadge } from './composer/ui/ComposerModelBadge';
-import { EngineAccountMenu } from './composer/ui/EngineAccountMenu';
 import { describeEffortLevel } from './composer/ui/controlOptionText';
 import {
     areModelChoicesEqual,
@@ -2152,7 +2151,8 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     };
 
     const renderModelTooltipContent = () => (
-        <TooltipContent align="start" sideOffset={8} className="max-w-[320px]">
+        // Never beside the trigger: the effort unfolds there on the same hover.
+        <TooltipContent align="start" sideOffset={8} collisionAvoidance={{ fallbackAxisSide: 'none' }} className="max-w-[320px]">
             {currentMetadata ? (
                 <div className="flex min-w-[240px] flex-col gap-3">
                     <div className="flex flex-col gap-0.5">
@@ -2632,32 +2632,23 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         isMobile && 'w-full',
         className,
     );
-    const pickers = (
-        <>
-            {renderModelSelector()}
-            {renderVariantSelector()}
-            {isReady && !isMobile && !selection && currentProviderId ? (
-                <EngineAccountMenu
-                    providerId={currentProviderId}
-                    heightClass={buttonHeight}
-                    iconSizeClass={controlIconSize}
-                    textClass={controlTextSize}
-                    isMobile={isMobile}
-                />
-            ) : null}
-        </>
-    );
 
     return (
         <>
             <div className={inlineClassName}>
                 {statusBadge ? (
-                    <ComposerModelBadge providerId={currentProviderId} modelId={currentModelId} gapClass={inlineGapClass}>
-                        {pickers}
+                    <ComposerModelBadge
+                        providerId={currentProviderId}
+                        modelId={currentModelId}
+                        details={renderVariantSelector()}
+                        detailsValue={currentVariant ?? engineDefaultEffort ?? 'default'}
+                    >
+                        {renderModelSelector()}
                     </ComposerModelBadge>
                 ) : (
                     <div className={cn('flex items-center min-w-0 flex-1', inlineGapClass, isMobile && 'overflow-hidden')}>
-                        {pickers}
+                        {renderModelSelector()}
+                        {renderVariantSelector()}
                     </div>
                 )}
             </div>

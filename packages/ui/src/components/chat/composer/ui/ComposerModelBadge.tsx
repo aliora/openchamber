@@ -1,5 +1,7 @@
 /**
- * The composer's upper-left corner: the model, effort and account pickers.
+ * The composer's upper-left corner: the model and effort pickers. With a
+ * mouse only the model shows at rest, and the effort unfolds beside it (see
+ * .oc-fold in design-system.css).
  *
  * At rest they are bare controls. While the column's session works, the same
  * controls become the status badge: a tone rises behind them, the model's
@@ -22,16 +24,20 @@ import { getWorkingPersona } from '../../message/parts/workingPersona';
 import { useWorkingStatusProps } from '../../useWorkingStatusProps';
 import { ComposerStatusHostContext } from '../state/composerStatusHost';
 
+const DETAILS_PEEK_MS = 1600;
+
 interface ComposerModelBadgeProps {
     /** The model the pickers show, which the next message runs on. */
     providerId: string | null | undefined;
     modelId: string | null | undefined;
-    /** Space between the pickers. */
-    gapClass: string;
+    /** The picker that unfolds beside the model. */
+    details?: React.ReactNode;
+    /** The value `details` shows. A change made elsewhere, such as by shortcut, unfolds it for a moment. */
+    detailsValue?: string;
     children: React.ReactNode;
 }
 
-export const ComposerModelBadge: React.FC<ComposerModelBadgeProps> = ({ providerId, modelId, gapClass, children }) => {
+export const ComposerModelBadge: React.FC<ComposerModelBadgeProps> = ({ providerId, modelId, details, detailsValue, children }) => {
     const { sessionId } = useChatSessionSelection();
     const status = useWorkingStatusProps();
     const setStatusHosted = React.useContext(ComposerStatusHostContext);
@@ -46,6 +52,20 @@ export const ComposerModelBadge: React.FC<ComposerModelBadgeProps> = ({ provider
     const statusRef = React.useRef<HTMLDivElement>(null);
     const previousRef = React.useRef({ working, sessionId });
     const turnStartedRef = React.useRef(false);
+
+    const [peeking, setPeeking] = React.useState(false);
+    const peekedRef = React.useRef({ detailsValue, sessionId });
+    React.useEffect(() => {
+        const previous = peekedRef.current;
+        peekedRef.current = { detailsValue, sessionId };
+        if (previous.sessionId !== sessionId || !previous.detailsValue || previous.detailsValue === detailsValue) return;
+        setPeeking(true);
+        const timer = setTimeout(() => setPeeking(false), DETAILS_PEEK_MS);
+        return () => {
+            clearTimeout(timer);
+            setPeeking(false);
+        };
+    }, [detailsValue, sessionId]);
 
     React.useLayoutEffect(() => {
         setStatusHosted(true);
@@ -104,6 +124,11 @@ export const ComposerModelBadge: React.FC<ComposerModelBadgeProps> = ({ provider
             const from = surface.getAnimations().length > 0 ? surface.offsetWidth : width;
             width = next;
             if (prefersReducedMotion()) return;
+            // The unfolding picker already moves the width frame by frame.
+            if (root.querySelector('.oc-fold')?.getAnimations().length) {
+                surface.getAnimations().forEach((animation) => animation.cancel());
+                return;
+            }
             surface.animate([{ width: `${from}px` }, { width: `${next}px` }], { duration: LAYOUT_ANIMATION_MS, easing: LAYOUT_ANIMATION_EASING });
         });
         observer.observe(root);
@@ -127,7 +152,14 @@ export const ComposerModelBadge: React.FC<ComposerModelBadgeProps> = ({ provider
                 )}
                 aria-hidden="true"
             />
-            <div className={cn('flex min-w-0 items-center', gapClass)}>{children}</div>
+            <div className="oc-fold-host flex min-w-0 items-center" data-peeking={peeking ? 'true' : undefined}>
+                {children}
+                {details ? (
+                    <div className="oc-fold">
+                        <div className="flex min-w-0 overflow-hidden ps-2.5">{details}</div>
+                    </div>
+                ) : null}
+            </div>
             {present ? (
                 <div ref={statusRef} className="flex min-w-0 shrink-[100] items-center whitespace-nowrap ps-2">
                     {/* The text ends early while it has 4rem or more. With less
