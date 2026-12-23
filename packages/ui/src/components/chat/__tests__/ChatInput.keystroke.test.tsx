@@ -122,6 +122,7 @@ spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     return Response.json({ directory: '/workspace', project: { id: 'project', directory: '/workspace', canonical: '/workspace' } });
   }
   if (path.endsWith('/session')) return Response.json({ data: [] });
+  if (path.endsWith('/config/mcp')) return Response.json([]);
   return Response.json({});
 });
 

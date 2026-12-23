@@ -6,6 +6,7 @@ import {
   CATALOG_PERSIST_SETTLE_MS,
   CATALOG_CACHE_SCHEMA,
   readCachedCatalog,
+  readLatestCachedProviders,
   resetCatalogCacheForTests,
   shouldHoldFirstLoadAgainstCache,
   writeCachedCatalog,
@@ -63,11 +64,12 @@ class FakeTransaction {
       delete: (key: string) => respond(() => { records.delete(key); return undefined; }),
       count: () => respond(() => records.size),
       index: () => ({
-        openKeyCursor: () => {
+        openKeyCursor: (_range?: null, direction?: 'prev') => {
           const keys = [...records.values()]
             .filter((record) => record.savedAt !== undefined)
             .sort((left, right) => (left.savedAt ?? 0) - (right.savedAt ?? 0))
             .map((record) => record.key);
+          if (direction === 'prev') keys.reverse();
           const request = new FakeRequest<{ primaryKey: string; continue: () => void } | null>();
           let position = 0;
           const step = () => respond(() => (position < keys.length
@@ -218,6 +220,17 @@ describe('configCatalogCache', () => {
     await writeCachedCatalog('runtime-a', '/project', { agents: [build] });
     expect(await readCachedCatalog('runtime-b', '/project')).toBeNull();
     expect(await readCachedCatalog('runtime-a', '/other')).toBeNull();
+  });
+
+  test('a directory without a record can borrow the models its runtime listed last', async () => {
+    await writeCachedCatalog('runtime-a', '/project', { providers: [zen], defaultProviders: { zen: 'big-pickle' }, agents: [build] });
+    await writeCachedCatalog('runtime-a', '/agents-only', { agents: [build] });
+
+    const borrowed = await readLatestCachedProviders('runtime-a');
+    expect(borrowed?.providers?.map((entry) => entry.id)).toEqual(['zen']);
+    expect(borrowed?.defaultProviders).toEqual({ zen: 'big-pickle' });
+    expect(borrowed).not.toHaveProperty('agents');
+    expect(await readLatestCachedProviders('runtime')).toBeNull();
   });
 
   test('a corrupt record is not shown and is deleted', async () => {

@@ -46,6 +46,7 @@ const TIMELINE_REVEAL_FADE_MS = 100;
 const HISTORY_TRIM_DELAY_MS = 3000;
 import { hasActiveFormToolInCurrentTurn, recoverPendingFormWithRetry } from '@/sync/form-recovery';
 import { toast } from '@/components/ui';
+import { ComposerStatusHostContext } from './composer/state/composerStatusHost';
 import { StatusRowContainer } from './StatusRowContainer';
 import { SessionRecapNote } from '@/components/chat/SessionRecapSpacer';
 import {
@@ -1285,6 +1286,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     // OVER the timeline's bottom edge; its measured height keeps the live
     // streaming line above it and reserves matching end inset in the list.
     const [statusOverlayHeight, setStatusOverlayHeight] = React.useState(0);
+    const [composerHostsStatus, setComposerHostsStatus] = React.useState(false);
     // The reserve is fixed so the timeline's end does not move when the row
     // appears a commit after the session opened: a viewport pinned to the end
     // would otherwise be left sitting the row's height above it. Measurement
@@ -1848,7 +1850,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             isDesktopExpandedInput={isDesktopExpandedInput}
             isMobile={isMobile}
             floatingComposer={floatingComposer}
-            statusRowClearance={sessionIsWorking ? composerOverlayHeight : 0}
+            statusRowClearance={sessionIsWorking && !composerHostsStatus ? composerOverlayHeight : 0}
             directory={effectiveSessionDirectory}
             scrollRef={scrollRef}
             registerList={registerList}
@@ -1895,6 +1897,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
 		{/* One mobile comment controller per column: selections in this column
 		    comment into this column's composer, never a sibling's. */}
 		<MobileCommentComposerContext.Provider value={mobileCommentComposer}>
+		<ComposerStatusHostContext.Provider value={setComposerHostsStatus}>
 		<ChatQuoteHighlightContext.Provider value={chatQuoteHighlights}>
 		<ChatQuoteHighlightLayer
 			store={chatQuoteHighlights}
@@ -1949,7 +1952,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                     <div className="oc-composer-riders absolute bottom-full inset-x-0" data-composer-riders="true">
                         <ScrollToBottomButton
                             visible={timelineController.showScrollToBottom}
-                            working={sessionIsWorking}
+                            working={sessionIsWorking && !composerHostsStatus}
                             onClick={navigation.resumeToLatest}
                         />
                         {/* Same anchor and column as the pill, so the status
@@ -1974,7 +1977,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                                         userOwnsScroll ? 'pointer-events-none' : 'pointer-events-auto',
                                     )}
                                 >
-                                    <StatusRowContainer />
+                                    {composerHostsStatus ? null : <StatusRowContainer />}
                                 </div>
                             </div>
                         </div>
@@ -2067,6 +2070,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             />
         </div>
         </ChatQuoteHighlightContext.Provider>
+        </ComposerStatusHostContext.Provider>
         </MobileCommentComposerContext.Provider>
         </ChatColumnActionsContext.Provider>
         </ChatColumnSessionContext.Provider>

@@ -37,12 +37,10 @@ export interface MobilePillComposerProps {
     iconSizeClass: string;
     sendIconSizeClass: string;
     stopIconSizeClass: string;
-    /** The composer's top rows (goal, queue, hints, suggested follow-up), inside the pill. */
+    /** The composer's top rows (goal, queue, hints, suggested follow-up, model row), inside the pill. */
     topRow?: React.ReactNode;
     /** Attached files, shown inside the pill above the draft line. */
     attachments?: React.ReactNode;
-    /** Rendered as the pill's own last row (mobile model/agent controls). */
-    bottomRow?: React.ReactNode;
     onExpand: () => void;
     onPrimaryAction: () => void;
     onPickLocalFiles: () => void;
@@ -70,7 +68,6 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
         stopIconSizeClass,
         topRow,
         attachments,
-        bottomRow,
         onExpand,
         onPrimaryAction,
         onPickLocalFiles,
@@ -92,21 +89,15 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
     return (
         <div className="flex flex-col">
             <div
-                className={cn(
-                    'flex min-w-0 flex-col',
-                    topRow || bottomRow ? 'rounded-[1.5rem]' : 'rounded-full',
-                )}
+                className="flex min-w-0 flex-col rounded-[1.5rem]"
             >
             <div
                 data-mobile-composer-pill="true"
                 // The morph measures and animates this box (see mobileComposerMorph).
                 data-composer-box="true"
-                className={cn(
-                    // Lit like the desktop composer box: top edge, hairline,
-                    // shadow and, in dark themes, the faint sheen.
-                    'oc-surface-floating oc-glass-floating oc-composer-sheen flex min-w-0 flex-col',
-                    topRow || bottomRow ? 'rounded-[1.5rem]' : 'rounded-full',
-                )}
+                // Lit like the desktop composer box: top edge, hairline,
+                // shadow and, in dark themes, the faint sheen.
+                className="oc-surface-floating oc-glass-floating oc-composer-sheen flex min-w-0 flex-col rounded-[1.5rem]"
             >
             {topRow}
             {attachments}
@@ -211,7 +202,6 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                     </Button>
                 ) : null}
             </div>
-            {bottomRow}
             </div>
             </div>
         </div>

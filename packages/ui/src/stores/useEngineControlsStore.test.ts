@@ -185,6 +185,32 @@ describe('engine controls', () => {
     expect(useEngineControlsStore.getState().sessions.get('ses_1')?.permissionMode).toBe('manual');
   });
 
+  test('reads the session again after a pick made before its first read answered', async () => {
+    const store = useEngineControlsStore.getState();
+    await store.load(transport({}));
+    let stored = 'auto';
+    let answerFirstRead!: () => void;
+    const firstRead = store.loadSession('ses_new', transport({
+      fetchSession: () => new Promise((resolve) => { answerFirstRead = () => resolve({ engine: 'claude', permissionMode: 'auto' }); }),
+    }));
+    const server = transport({
+      fetchSession: async () => ({ engine: 'claude', permissionMode: stored }),
+      patchPermissionMode: async (_sessionId, permissionMode) => { stored = permissionMode; },
+    });
+    const change = store.setSessionPermissionMode('ses_new', 'manual', server);
+    answerFirstRead();
+    await firstRead;
+    await change;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(useEngineControlsStore.getState().sessions.get('ses_new')).toEqual({ engine: 'claude', permissionMode: 'manual' });
+
+    // A refused pick brings the stored mode back.
+    const refused = store.setSessionPermissionMode('ses_other', 'manual', transport({ patchPermissionMode: async () => { throw new Error('refused'); } }));
+    await expect(refused).rejects.toThrow('refused');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(useEngineControlsStore.getState().sessions.get('ses_other')?.permissionMode).toBe('auto');
+  });
+
   test('drops answers that arrive after a runtime switch', async () => {
     let answerControls!: (catalog: EngineControlsCatalog) => void;
     const load = useEngineControlsStore.getState().load(transport({

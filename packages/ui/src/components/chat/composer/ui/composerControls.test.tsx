@@ -196,7 +196,7 @@ describe('Permission menu', () => {
 
   test('collapses to its icon on a narrow composer row', () => {
     const css = readFileSync(new URL('../../../../index.css', import.meta.url), 'utf8');
-    const rule = /@container composer-footer \(max-width: 36rem\) \{\s*:root:not\(\.vscode-runtime\) \.composer-footer__control-label \{\s*display: none;/;
+    const rule = /@container composer-footer \(max-width: 26rem\) \{\s*:root:not\(\.vscode-runtime\) \.composer-footer__control-label \{\s*display: none;/;
     expect(rule.test(css)).toBe(true);
   });
 });

@@ -2,9 +2,10 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
+import { listModelVariantIds } from '@/lib/modelVariants';
 import { isAutoModel } from '@/lib/routing/autoModel';
 import { cn } from '@/lib/utils';
-import { useConfigStore } from '@/stores/useConfigStore';
+import { selectKnownCatalogModel, useConfigStore } from '@/stores/useConfigStore';
 import { engineDefaultEffortFor, useEngineControlsStore } from '@/stores/useEngineControlsStore';
 import { describeEffortLevel } from './composer/ui/controlOptionText';
 
@@ -23,7 +24,7 @@ export const MobileEffortButton: React.FC<MobileEffortButtonProps> = ({ onOpenEf
     const providerId = useConfigStore((state) => state.currentProviderId);
     const modelId = useConfigStore((state) => state.currentModelId);
     // Joined so the selector answers the same value while the levels stay the same.
-    const levelsKey = useConfigStore((state) => state.getCurrentModelVariants().join('\u0000'));
+    const levelsKey = useConfigStore((state) => listModelVariantIds(selectKnownCatalogModel(state, state.currentProviderId, state.currentModelId)?.variants).join('\u0000'));
     const override = useConfigStore((state) => state.currentVariantSelection.override);
     const inherited = useConfigStore((state) => state.currentVariant);
     const catalog = useEngineControlsStore((state) => state.catalog);

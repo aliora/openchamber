@@ -111,7 +111,7 @@ export const EngineAccountMenu = ({ providerId, heightClass, iconSizeClass, text
                         {isMobile ? null : <Icon name="arrow-down-s" className="size-3.5 flex-shrink-0 opacity-60" aria-hidden="true" />}
                     </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent side="top" align="end" className="w-[min(300px,calc(100vw-2rem))] overflow-y-auto">
+                <DropdownMenuContent side="top" align="start" className="w-[min(300px,calc(100vw-2rem))] overflow-y-auto">
                     <DropdownMenuLabel className="flex items-center gap-1.5">
                         {engineMark('size-3.5 flex-shrink-0')}
                         <span dir="auto" className="truncate">{t('chat.composer.account.groupTitle', { engine: engineName })}</span>

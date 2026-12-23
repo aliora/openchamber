@@ -15,6 +15,8 @@ interface WorkingPlaceholderProps {
   modelName?: string | null;
   modelId?: string | null;
   providerId?: string | null;
+  /** False where the status sits beside a logo already. */
+  showLogo?: boolean;
 }
 
 const STATUS_DISPLAY_TIME_MS = 1200;
@@ -77,6 +79,7 @@ export function WorkingPlaceholder({
   modelName,
   modelId,
   providerId,
+  showLogo = true,
 }: WorkingPlaceholderProps) {
   const { t } = useI18n();
   const { src: providerLogoSrc, onError: handleProviderLogoError, hasLogo: hasProviderLogo } = useProviderLogo(providerId ?? null);
@@ -218,7 +221,7 @@ export function WorkingPlaceholder({
     return null;
   }
 
-  const providerLogo = hasProviderLogo && providerLogoSrc ? (
+  const providerLogo = showLogo && hasProviderLogo && providerLogoSrc ? (
     // Flex sibling of the label, never an inline rider on the text line: a
     // tall inline-block drags the line box with it and the label drifts off
     // the chip's vertical center. As flex children both center independently.
@@ -254,13 +257,13 @@ export function WorkingPlaceholder({
 
     return (
       <div
-        className="flex h-full items-center text-muted-foreground"
+        className="flex h-full min-w-0 items-center text-muted-foreground"
         role="status"
         aria-live="polite"
         aria-label={retryText}
       >
         {providerLogo}
-        <span className="typography-ui-header">{retryText}</span>
+        <span className="typography-ui-header truncate">{retryText}</span>
       </div>
     );
   }
@@ -283,7 +286,7 @@ export function WorkingPlaceholder({
       // text: the row and the pill hand off to each other in the same spot
       // and must read as one element changing chrome.
       className={
-        'oc-working flex h-full items-center text-muted-foreground'
+        'oc-working flex h-full min-w-0 items-center text-muted-foreground'
       }
       data-persona={persona}
       role="status"
@@ -292,7 +295,7 @@ export function WorkingPlaceholder({
       data-waiting={displayedPermission ? 'true' : undefined}
     >
       {providerLogo}
-      <span className="oc-working-shimmer text-[0.8125rem] leading-4" aria-hidden={rotatesVerb || undefined}>{visibleLabel}</span>
+      <span className="oc-working-shimmer truncate text-[0.8125rem] leading-4" aria-hidden={rotatesVerb || undefined}>{visibleLabel}</span>
     </div>
   );
 }

@@ -1,11 +1,11 @@
-export type DisplayModel = Record<string, unknown> & {
+type DisplayModel = Record<string, unknown> & {
   id?: unknown;
   /** v2 provider API name; equals `id` except for derived entries such as Fast models. */
   modelID?: unknown;
   name?: unknown;
 };
 
-export type DisplayProvider = {
+type DisplayProvider = {
   models?: DisplayModel[] | Record<string, DisplayModel | undefined>;
 } | null | undefined;
 
