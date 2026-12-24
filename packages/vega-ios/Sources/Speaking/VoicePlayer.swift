@@ -14,7 +14,18 @@ final class VoicePlayer {
 
     nonisolated static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false)!
 
-    let node = AVAudioPlayerNode()
+    private struct Piece {
+        let start: TimeInterval
+        let sound: Data
+
+        var end: TimeInterval { start + Double(sound.count / 2) / VoicePlayer.format.sampleRate }
+
+        func offset(at time: TimeInterval) -> Int {
+            min(max(0, Int((time - start) * VoicePlayer.format.sampleRate)) * 2, sound.count)
+        }
+    }
+
+    private(set) var node = AVAudioPlayerNode()
     var onLevel: (Float) -> Void = { _ in }
     var muted = false {
         didSet { if muted { flush() } }
@@ -24,7 +35,12 @@ final class VoicePlayer {
     private var lead = startLead
     /// Where the queued audio ends on the player's clock; nil when nothing was queued since the last flush.
     private var queueEnd: TimeInterval?
+    private var pieces: [Piece] = []
     private var held: [Data] = []
+    /// Set while the engine is being changed.
+    private var isHolding = false
+    /// The last known place on the player's clock, which cannot be read once the engine has stopped or the node pauses.
+    private var position: TimeInterval = 0
     private var generation = 0
     private var pendingLevels = 0
 
@@ -34,8 +50,9 @@ final class VoicePlayer {
     }
 
     func enqueue(_ frame: Data) {
-        guard !muted, let engine = node.engine, engine.isRunning else { return }
-        guard !isPaused else { return held.append(frame) }
+        guard !muted else { return }
+        guard !isPaused, !isHolding else { return held.append(frame) }
+        guard let engine = node.engine, engine.isRunning else { return }
         guard let (buffer, level) = Self.buffer(frame) else { return }
         if !node.isPlaying { node.play() }
         // Right after play() the node has not rendered yet and its clock still reads zero.
@@ -47,13 +64,17 @@ final class VoicePlayer {
         } else {
             start = max(start, now + Self.renderMargin)
         }
-        queueEnd = start + Double(buffer.frameLength) / Self.format.sampleRate
+        pieces.removeAll { $0.end < now - 1 }
+        let piece = Piece(start: start, sound: frame)
+        pieces.append(piece)
+        queueEnd = piece.end
         schedule(buffer, at: start, level: level)
     }
 
     /// Silence at once, keeping the rest: the sound that caused it may turn out to be a cough.
     func pause() {
         guard isAudible else { return }
+        position = now ?? position
         isPaused = true
         node.pause()
         onLevel(0)
@@ -62,7 +83,46 @@ final class VoicePlayer {
     func resume() {
         guard isPaused else { return }
         isPaused = false
+        guard !isHolding else { return }
         node.play()
+        playHeld()
+    }
+
+    /// A new node for each engine: a used one goes on with the clock of the engine before.
+    func attach(to engine: AVAudioEngine) {
+        node = AVAudioPlayerNode()
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: Self.format)
+    }
+
+    /// Keeps what was not heard yet while the engine is changed.
+    func hold() {
+        guard !isHolding else { return }
+        let position = now ?? position
+        let unheard = pieces.filter { $0.end > position }.map { Data($0.sound.dropFirst($0.offset(at: position))) }
+        let (wasPaused, waiting) = (isPaused, held)
+        flush()
+        (isPaused, isHolding, held) = (wasPaused, true, unheard + waiting)
+    }
+
+    func release() {
+        guard isHolding else { return }
+        isHolding = false
+        if !isPaused { playHeld() }
+    }
+
+    /// How loud Vega was in the 50 ms before that moment.
+    func level(secondsAgo: TimeInterval) -> Float {
+        guard !isPaused, let now else { return 0 }
+        position = now
+        let end = now - secondsAgo
+        return pieces.reduce(0) { loudest, piece in
+            let sound = piece.sound.dropFirst(piece.offset(at: end - 0.05)).prefix(piece.offset(at: end) - piece.offset(at: end - 0.05))
+            return max(loudest, Self.level(of: sound))
+        }
+    }
+
+    private func playHeld() {
         let waiting = held
         held = []
         waiting.forEach(enqueue)
@@ -70,13 +130,15 @@ final class VoicePlayer {
 
     func flush() {
         generation += 1
-        (queueEnd, isPaused, held, pendingLevels) = (nil, false, [], 0)
+        (queueEnd, isPaused, pieces, held, pendingLevels, position) = (nil, false, [], [], 0, 0)
         if node.engine != nil { node.stop() }
         onLevel(0)
     }
 
     private var now: TimeInterval? {
-        guard let rendered = node.lastRenderTime, let time = node.playerTime(forNodeTime: rendered) else { return nil }
+        // Without an engine, or before it has rendered, reading or converting the time raises an exception.
+        guard node.engine != nil, let rendered = node.lastRenderTime, rendered.isSampleTimeValid || rendered.isHostTimeValid,
+              let time = node.playerTime(forNodeTime: rendered) else { return nil }
         return Double(time.sampleTime) / time.sampleRate
     }
 
@@ -101,14 +163,23 @@ final class VoicePlayer {
         guard count > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
               let channel = buffer.floatChannelData?[0] else { return nil }
         buffer.frameLength = AVAudioFrameCount(count)
-        var sum: Float = 0
         frame.withUnsafeBytes { raw in
             for index in 0..<count {
+                channel[index] = Float(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: index * 2, as: Int16.self))) / 32_768
+            }
+        }
+        return (buffer, level(of: frame))
+    }
+
+    private static func level(of sound: Data) -> Float {
+        let count = sound.count / 2
+        guard count > 0 else { return 0 }
+        let sum = sound.withUnsafeBytes { raw in
+            (0..<count).reduce(into: Float(0)) { sum, index in
                 let sample = Float(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: index * 2, as: Int16.self))) / 32_768
-                channel[index] = sample
                 sum += sample * sample
             }
         }
-        return (buffer, (sum / Float(count)).squareRoot())
+        return (sum / Float(count)).squareRoot()
     }
 }

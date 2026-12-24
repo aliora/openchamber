@@ -48,7 +48,7 @@ are listed in the script; `story` plays a whole piece of work from the question 
 | `Sources/Pairing` | Pairing link, address types, and the host record in the Keychain |
 | `Sources/Connection` | Direct link, encrypted relay link, and reconnecting |
 | `Sources/Hearing` | Microphone chunks, sentence boundaries, dictation, the services that hear a sentence, and what a nap keeps on the phone |
-| `Sources/Speaking` | Audio session, echo cancellation, and playback |
+| `Sources/Speaking` | Which sound a call uses, the audio session, echo cancellation, and playback |
 | `Sources/Conversation` | Protocol messages, the transcript, approvals, and the conversation state |
 | `Sources/Phone` | What Vega asks of the phone: calendar, reminders, alarms, contacts, places, windows and the device |
 | `Sources/Media` | Files from and to the computer: the cache, the streaming player, uploads, and what waits to be sent |
@@ -75,6 +75,17 @@ are listed in the script; `story` plays a whole piece of work from the question 
 - A sentence ends after 700 ms of silence. The app sends an empty partial `utterance` as soon as the user
   speaks, and the server joins every sentence said before Vega's answer was heard into one turn.
 - Speech that dictation cannot read plays `ask-to-repeat.pcm`, a bundled 24 kHz mono recording.
+- A call sounds like music wherever the microphone does not hear Vega (`SoundPlan`): with wired and Bluetooth headphones
+  the session is in the default mode, without the voice processor. Bluetooth then plays in A2DP while the phone's own
+  microphone listens; headphones that support high quality recording use theirs.
+- On the phone's speaker the echo has to be cancelled. Phones that offer echo cancelled input keep the full sound; the
+  others, such as iPhone 14, need the voice processor, which sounds and is loud like a phone call.
+- iOS does not tell a Bluetooth speaker or a car from headphones. `EchoWatch` compares the microphone with Vega's voice.
+  For about the first 3 s of it on such an output Vega cannot be cut off by voice; when it does echo, the call goes on with the
+  voice processor. The app remembers that output until it is closed.
+- When headphones come or go, Vega goes on with the words that were not heard yet.
+- `CallAudio` logs mode, ports, rates and echo cancellation at the start of a call and when the route changes
+  (subsystem `com.agft.vega`, category `CallAudio`).
 - Names in the server's `names` message are given to dictation as context.
 - The app tries local addresses first and the relay second.
 - A sentence that was not sent before a drop is sent once after reconnecting. The server ignores a repeated id.
