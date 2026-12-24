@@ -63,6 +63,24 @@ describe('createSpeechOut', () => {
     expect(pieces).toEqual([pcmOf('gemini', 'Bir.')]);
   });
 
+  it('keeps the warmed lines of the local voice for when Gemini cannot speak, and warms them in the voice of Gemini later', async () => {
+    let clock = 0;
+    const primary = vi.fn(async () => {
+      throw new Error('no Gemini key');
+    });
+    const fallback = vi.fn(async (text) => pcmOf('local', text));
+    const speechOut = createSpeechOut({ primary, fallback, now: () => clock });
+    await speechOut.warm(ACK_LINES);
+    expect(fallback).toHaveBeenCalledTimes(4);
+    clock = 60 * 1000;
+    expect(await speechOut.synthesize(ACK_LINES[0])).toEqual(pcmOf('local', ACK_LINES[0]));
+    expect(fallback).toHaveBeenCalledTimes(4);
+    clock = 120 * 1000;
+    primary.mockImplementation(async (text) => pcmOf('gemini', text));
+    await speechOut.warm(ACK_LINES);
+    expect(await speechOut.synthesize(ACK_LINES[0])).toEqual(pcmOf('gemini', ACK_LINES[0]));
+  });
+
   it('speaks everything locally without Gemini and does not warm', async () => {
     const fallback = vi.fn(async (text) => pcmOf('local', text));
     const onFallback = vi.fn();

@@ -397,9 +397,13 @@ describe('sentences the client heard itself', () => {
       emit({ type: 'session.tool.input.started', data: { sessionID: 'ses_b', id: 't1', name: 'Bash' } });
       emit({ type: 'session.tool.called', data: { sessionID: 'ses_b', id: 't1', input: { command: 'ls' } } });
       await vi.advanceTimersByTimeAsync(200000);
-      expect(voice.spoken).toHaveLength(2);
       expect(announcement ? [announcement] : ACK_LINES).toContain(voice.spoken[0]);
       expect(OWN_WORK_PHRASES.long).toContain(voice.spoken[1]);
+      expect(voice.spoken.slice(2)).toEqual([
+        'Dosyalara bakıyorum; iş bir dakikadır sürüyor.',
+        'Dosyalara bakıyorum; iş bir buçuk dakikadır sürüyor.',
+        'Dosyalara bakıyorum; iş iki dakikadır sürüyor.',
+      ]);
       expect(broker.state).toBe('thinking');
       emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_b' } });
       await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe('Diskte iki yüz gigabayt boş.'));
@@ -884,15 +888,54 @@ describe('what is heard while handed-over work runs', () => {
     expect(texts()).toEqual([expect.toSatisfy((text) => ACK_LINES.includes(text)), ANSWER]);
   });
 
-  it('has the line for long work once and none without content', async () => {
-    const { work, tool, texts, wait } = await start();
+  it.each([
+    ['80 seconds', 80, ['Komutun bitmesini bekliyorum; iş bir dakikadır sürüyor.']],
+    [
+      '3 minutes',
+      180,
+      [
+        'Komutun bitmesini bekliyorum; iş bir dakikadır sürüyor.',
+        'Komutun bitmesini bekliyorum; iş bir buçuk dakikadır sürüyor.',
+        'Komutun bitmesini bekliyorum; iş iki dakikadır sürüyor.',
+      ],
+    ],
+  ])('is never silent for 45 seconds during one single step of %s', async (_length, seconds, waits) => {
+    const { work, tool, event, heard, texts, wait } = await start();
     await work();
-    for (let round = 0; round < 60; round += 1) {
-      tool('Bash', { command: 'ls' });
-      await wait(3000);
-    }
-    expect(texts()).toHaveLength(2);
-    expect(OWN_WORK_PHRASES.long).toContain(texts()[1]);
+    tool('Bash', { command: './yedek.sh' });
+    await wait(seconds * 1000);
+    event('session.execution.succeeded');
+    await wait(3000);
+    const gaps = heard.slice(1).map(({ at }, index) => at - heard[index].at);
+    expect(Math.max(...gaps)).toBeLessThan(45000);
+    expect(texts()).toEqual([expect.toSatisfy((text) => ACK_LINES.includes(text)), expect.toSatisfy((text) => OWN_WORK_PHRASES.long.includes(text)), ...waits, ANSWER]);
+  });
+
+  it('names what is running now, and nothing once it is over', async () => {
+    const { work, tool, event, texts, wait } = await start();
+    await work();
+    tool('Bash', { command: 'npm test' });
+    await wait(70000);
+    expect(texts().at(-1)).toBe('Testleri çalıştırıyorum; iş bir dakikadır sürüyor.');
+    event('session.tool.success', { id: 't1' });
+    await wait(40000);
+    expect(texts().at(-1)).toBe('İş bir buçuk dakikadır sürüyor; bitince söylerim.');
+  });
+
+  it('counts the silence from the last words the user heard', async () => {
+    const { work, hear, tool, heard, wait } = await start();
+    await work();
+    tool('Bash', { command: './yedek.sh' });
+    await wait(55000);
+    const turn = await hear('u2', 'Saat kaç?');
+    turn.onSentence('Saat üç.');
+    turn.resolve({ status: 'done', text: 'Saat üç.', handoff: null });
+    await wait(90000);
+    const answeredAt = heard.find(({ text }) => text === 'Saat üç.').at;
+    const next = heard.find(({ at }) => at > answeredAt);
+    expect(next.text).toMatch(/dakikadır sürüyor/);
+    expect(next.at - answeredAt).toBeGreaterThan(40000);
+    expect(next.at - answeredAt).toBeLessThan(45000);
   });
 
   it('ends a line in between as soon as the user speaks, and does not say it again', async () => {
@@ -928,11 +971,11 @@ describe('what is heard while handed-over work runs', () => {
     const before = texts().length;
     await wait(60000);
     const asked = texts();
-    expect(asked.filter((text) => LINES_BETWEEN.includes(text))).toEqual([]);
+    expect(asked.filter((text) => LINES_BETWEEN.includes(text) || /sürüyor/.test(text))).toEqual([]);
     expect(asked.length - before).toBeLessThanOrEqual(1);
     client.say({ type: 'approve', jobId: 'vega', itemId: 'g-1', decision: 'approve' });
     await wait(5000);
-    expect(OWN_WORK_PHRASES.long).toContain(texts().at(-1));
+    expect(texts().slice(asked.length)).toEqual([expect.stringMatching(/sürüyor/)]);
   });
 
   it('has nothing about work that was taken back or that the user silenced', async () => {

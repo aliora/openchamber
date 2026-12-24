@@ -34,10 +34,12 @@ const readAhead = (source) => {
 
 /**
  * Speech for Vega's lines: Gemini first, the local voice when Gemini fails or is missing. Only the lines warmed
- * up front (the acknowledgements) are cached, so brain replies do not grow memory.
+ * up front (the acknowledgements) are cached, so brain replies do not grow memory. Those of the local voice are kept
+ * apart: they are used only when Gemini cannot speak.
  */
 export function createSpeechOut({ primary, primaryStream, fallback, onFallback = () => {}, now = Date.now }) {
   const cache = new Map();
+  const localCache = new Map();
   let primaryRetryAt = 0;
   let fellBack = false;
 
@@ -45,7 +47,7 @@ export function createSpeechOut({ primary, primaryStream, fallback, onFallback =
   const useFallback = async (reason, text) => {
     let pcm;
     try {
-      pcm = await fallback(text);
+      pcm = localCache.get(text) ?? (await fallback(text));
     } catch (error) {
       if (!primary) throw error;
       return { pcm: await primary(text), primary: true };
@@ -100,7 +102,7 @@ export function createSpeechOut({ primary, primaryStream, fallback, onFallback =
         lines.map(async (line) => {
           if (cache.has(line)) return;
           const result = await fresh(line);
-          if (result.primary) cache.set(line, result.pcm);
+          (result.primary ? cache : localCache).set(line, result.pcm);
         }),
       );
     },

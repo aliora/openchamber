@@ -178,6 +178,7 @@ export function createBroker({
   let lastUserSpeechAt = -Infinity;
   let userTurnEndedAt = -Infinity;
   let sleepTimer = null;
+  let lastSoundAt = -Infinity;
   let ownerGoneTimer = null;
   let bufferedAudio = [];
   const injectQueue = [];
@@ -684,6 +685,8 @@ export function createBroker({
     setTimeout: (fn, ms) => timers.setTimeout(fn, ms),
     clearTimeout: (timer) => timers.clearTimeout(timer),
     say: (text, { kind } = {}) => injectText(sanitizeSpeech(text).text, { role: 'narrator', wakes: !BACKGROUND_LINE_KINDS.has(kind), kind }),
+    lastHeardAt: () => lastSoundAt,
+    runningStep: () => workCards.runningStep(),
     isQuiet: () => isQuiet() && (!ownerHears() || (voiceLive() && !pendingTurn && !heldTurn && !currentPending())),
   });
 
@@ -817,6 +820,7 @@ export function createBroker({
       checkGrounding();
       if (dropModelAudio) return;
       modelSpeaking = true;
+      lastSoundAt = now();
       if (turnUtterance) soundBegan(turnUtterance, turnSource);
       if (state !== 'speaking') setState('speaking');
       if (owner?.readyState === 1) owner.send(chunk);

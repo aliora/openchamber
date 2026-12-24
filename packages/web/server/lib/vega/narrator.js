@@ -1,4 +1,4 @@
-import { OWN_WORK_PHRASES, PHRASES, formatPermission, formatQuestion } from './narrator-phrases.js';
+import { OWN_WORK_PHRASES, PHRASES, formatPermission, formatQuestion, formatWait } from './narrator-phrases.js';
 
 const DEFAULT_THRESHOLDS = {
   progressMs: 3500,
@@ -10,6 +10,13 @@ const DEFAULT_THRESHOLDS = {
   maxEarlyProgress: 2,
 };
 const OWN_WORK_THRESHOLDS = { progressMs: 10000, longMs: 25000, maxEarlyProgress: 1 };
+
+// How long own work may go unheard, by how far it was when the user last heard something.
+const SILENCE_LIMITS = [
+  { untilMs: 2 * 60000, silenceMs: 40000 },
+  { untilMs: 5 * 60000, silenceMs: 60000 },
+  { untilMs: Infinity, silenceMs: 90000 },
+];
 
 const LOG_PATTERNS = [/\/var\/log/, /journalctl/, /\.log\b/, /\btail\b/, /docker logs/, /\blogs?\b/];
 // Only a command that reads is "looking at logs"; `touch logs/x` merely has the word in its path.
@@ -30,6 +37,7 @@ export const clusterForTool = (toolName, input) => {
  * Turns agent events into short spoken Turkish lines. Deterministic: lines come from PHRASES, timing
  * from the thresholds. Progress lines wait for silence and are dropped when it never comes; lines the
  * user must hear (start, question, permission, outcome) go straight to `say`, which queues them.
+ * `lastHeardAt` is when any sound of Vega last reached the user, `runningStep` what the own work is doing now.
  */
 export function createNarrator({
   now = Date.now,
@@ -38,12 +46,15 @@ export function createNarrator({
   say,
   isQuiet,
   random = Math.random,
+  lastHeardAt = () => -Infinity,
+  runningStep = () => null,
   thresholds = {},
 }) {
   const limits = { ...DEFAULT_THRESHOLDS, ...thresholds };
   const ownWorkLimits = { ...limits, ...OWN_WORK_THRESHOLDS };
   const lastSpokenAt = new Map();
   const requests = new Map();
+  let lastLineAt = -Infinity;
 
   const pick = (cluster, phrases) => {
     const cutoff = now() - limits.repeatWindowMs;
@@ -53,7 +64,8 @@ export function createNarrator({
   };
 
   const speak = (text, kind) => {
-    lastSpokenAt.set(text, now());
+    lastLineAt = now();
+    lastSpokenAt.set(text, lastLineAt);
     say(text, { kind });
   };
 
@@ -86,11 +98,23 @@ export function createNarrator({
 
   /** Said however long the wait for silence was: it is the one line that tells the user the work still runs. */
   const sayOwnLong = (request) => {
+    if (now() - request.lastMilestoneAt < limits.milestoneGapMs) return;
     if (isQuiet()) sayLong(request);
     else later(request, limits.quietPollMs, () => sayOwnLong(request));
   };
 
   const elapsed = (request) => now() - request.startedAt;
+
+  const limitSilence = (request) => {
+    const heardAt = Math.max(request.startedAt, lastLineAt, lastHeardAt());
+    const { silenceMs } = SILENCE_LIMITS.find(({ untilMs }) => heardAt - request.startedAt < untilMs);
+    const leftMs = heardAt + silenceMs - now();
+    if (leftMs <= 0 && isQuiet()) {
+      speak(formatWait({ step: runningStep(), elapsedMs: elapsed(request) }), 'long');
+      request.lastMilestoneAt = now();
+    }
+    later(request, Math.max(leftMs, limits.quietPollMs), () => limitSilence(request));
+  };
 
   // A missing cluster means "whatever was observed last", read when the line is spoken: the wait for
   // silence can outlast events that arrive meanwhile.
@@ -133,7 +157,7 @@ export function createNarrator({
   return {
     /**
      * `acknowledged`: the caller already said its own start line, so the narrator keeps only the later ones.
-     * `ownWork`: Vega's own work for a client that shows it; only a real step and one line for long work are said.
+     * `ownWork`: Vega's own work for a client that shows it; only real steps, long work and its duration are said.
      */
     requestStarted(requestId, { awaitingManager = false, acknowledged = false, ownWork = false } = {}) {
       cancel(requestId);
@@ -158,6 +182,7 @@ export function createNarrator({
         if (ownWork) sayOwnLong(request);
         else whenQuiet(request, () => sayLong(request));
       });
+      if (ownWork) limitSilence(request);
     },
 
     /** The manager decided; a filler skipped while it thought is tried again unless the manager said something itself. */
