@@ -7,38 +7,77 @@ struct SoundPlanTests {
     private let speaker = SoundPlan.Output(kind: .phone, id: "Speaker")
     private let music = SoundPlan.Output(kind: .bluetoothMusic, id: "AA:BB:CC-tacl")
     private let handsFree = SoundPlan.Output(kind: .bluetoothCall, id: "AA:BB:CC-tsco")
+    private let wired = SoundPlan.Output(kind: .headphones, id: "wired")
+    private let unknown = SoundPlan.Output(kind: .other, id: "car")
 
-    @Test func headphonesSoundLikeMusic() {
-        #expect(plan.setup(on: music, cancelsEcho: false) == .media)
-        #expect(plan.setup(on: handsFree, cancelsEcho: false) == .media)
-        #expect(plan.setup(on: .init(kind: .headphones, id: "wired"), cancelsEcho: false) == .media)
+    @Test func everythingSoundsLikeMusic() {
+        for output in [speaker, music, handsFree, wired, unknown] { #expect(plan.setup(on: output) == .media) }
     }
 
-    @Test func theSpeakerNeedsItsEchoCancelled() {
-        #expect(plan.setup(on: speaker, cancelsEcho: false) == .call)
-        #expect(plan.setup(on: speaker, cancelsEcho: true) == .media)
-        #expect(plan.setup(on: .init(kind: .other, id: "car"), cancelsEcho: false) == .call)
+    @Test func headphonesLeaveVegaOpenToInterruption() {
+        for output in [music, handsFree, wired] { #expect(!plan.takesTurns(on: output, cancelsEcho: false)) }
     }
 
-    @Test mutating func anOutputThatEchoesStaysInTheCallSetup() {
+    @Test func theMicrophoneRestsWhereNothingCancelsTheEcho() {
+        #expect(plan.takesTurns(on: speaker, cancelsEcho: false))
+        #expect(!plan.takesTurns(on: speaker, cancelsEcho: true))
+        #expect(plan.takesTurns(on: unknown, cancelsEcho: false))
+    }
+
+    @Test mutating func anOutputThatEchoesKeepsItsSoundAndTakesTurns() {
         plan.echoes(music)
-        #expect(plan.setup(on: music, cancelsEcho: false) == .call)
-        #expect(plan.setup(on: handsFree, cancelsEcho: false) == .call)
+        #expect(plan.setup(on: music) == .media)
+        #expect(plan.takesTurns(on: music, cancelsEcho: false))
+        #expect(plan.takesTurns(on: handsFree, cancelsEcho: false))
         plan.startOver()
-        #expect(plan.setup(on: handsFree, cancelsEcho: false) == .call)
-        #expect(plan.setup(on: .init(kind: .bluetoothMusic, id: "DD:EE:FF-tacl"), cancelsEcho: false) == .media)
+        #expect(plan.takesTurns(on: handsFree, cancelsEcho: false))
+        #expect(!plan.takesTurns(on: .init(kind: .bluetoothMusic, id: "DD:EE:FF-tacl"), cancelsEcho: false))
     }
 
-    @Test mutating func aSpeakerWhoseEchoComesThroughGetsTheVoiceProcessor() {
+    @Test mutating func aSpeakerWhoseEchoComesThroughTakesTurns() {
         plan.echoes(speaker)
-        #expect(plan.setup(on: speaker, cancelsEcho: true) == .call)
+        #expect(plan.takesTurns(on: speaker, cancelsEcho: true))
     }
 
     @Test mutating func aHandsFreeOnlyHeadsetIsTriedAgainInTheNextCall() {
         plan.cannotPlayMusic(handsFree)
-        #expect(plan.setup(on: handsFree, cancelsEcho: false) == .call)
+        #expect(plan.setup(on: handsFree) == .call)
+        #expect(!plan.takesTurns(on: handsFree, cancelsEcho: false))
         plan.startOver()
-        #expect(plan.setup(on: handsFree, cancelsEcho: false) == .media)
+        #expect(plan.setup(on: handsFree) == .media)
+    }
+}
+
+struct TurnTakingTests {
+    private func ear(_ sinceVoice: TimeInterval, midTurn: Bool = false, latency: TimeInterval = 0) -> TurnTaking.Ear {
+        TurnTaking.ear(sinceVoice: sinceVoice, isMidTurn: midTurn, latency: latency)
+    }
+
+    @Test func isClosedWhileVegaSpeaks() {
+        #expect(ear(-0.1) == .closed)
+        #expect(ear(0) == .closed)
+        #expect(ear(0.1) == .closed)
+    }
+
+    @Test func keepsTheUsersFirstWordWhileTheRoomSettles() {
+        #expect(ear(0.2) == .settling)
+        #expect(ear(0.31) == .open)
+        #expect(ear(.infinity) == .open)
+    }
+
+    @Test func staysClosedBetweenTwoSentences() {
+        #expect(ear(0.8, midTurn: true) == .closed)
+        #expect(ear(2.4, midTurn: true) == .closed)
+    }
+
+    @Test func aTurnThatNeverEndsDoesNotDeafenThePhone() {
+        #expect(ear(2.6, midTurn: true) == .open)
+    }
+
+    @Test func aLateSpeakerIsWaitedFor() {
+        #expect(ear(0.35, latency: 0.3) == .closed)
+        #expect(ear(0.5, latency: 0.3) == .settling)
+        #expect(ear(0.61, latency: 0.3) == .open)
     }
 }
 
@@ -143,5 +182,37 @@ struct VoicePlayerTests {
         player.release()
         let silence = try render(1, second)
         #expect(silence.allSatisfy { $0 == 0 })
+    }
+
+    @Test func knowsHowLongVegaHasBeenSilent() throws {
+        let player = VoicePlayer()
+        let engine = try engine(for: player)
+        #expect(player.silence == .infinity)
+        player.enqueue(rising)
+        _ = try render(1, engine)
+        #expect(player.silence == 0)
+        _ = try render(1, engine)
+        #expect(abs(player.silence - 0.65) < 0.1)
+    }
+
+    @Test func theSilenceBeginsWhereVegaIsCutOff() throws {
+        let player = VoicePlayer()
+        let engine = try engine(for: player)
+        player.enqueue(rising)
+        _ = try render(0.8, engine)
+        player.flush()
+        #expect(player.silence < 0.1)
+    }
+
+    @Test func whatArrivesWhileTheUserSpeaksWaits() throws {
+        let player = VoicePlayer()
+        let engine = try engine(for: player)
+        player.pause(beforehand: true)
+        player.enqueue(rising)
+        let silence = try render(1, engine)
+        #expect(silence.allSatisfy { $0 == 0 })
+        player.resume()
+        let heard = try render(1.6, engine).filter { $0 != 0 }
+        #expect(abs(heard.count - 24_000) < 300)
     }
 }

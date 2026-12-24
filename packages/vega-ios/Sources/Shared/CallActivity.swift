@@ -47,6 +47,8 @@ struct CallActivity: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var phase: CallPhase
         var isMuted: Bool
+        /// Vega speaks and does not hear the user meanwhile.
+        var isDeaf = false
         var work: Work?
         /// How much goes on while Vega naps.
         var napDetail: String?
@@ -71,6 +73,7 @@ struct CallActivity: ActivityAttributes {
 @MainActor
 enum CallButtons {
     static var toggleMicrophone: () -> Void = {}
+    static var silence: () -> Void = {}
     static var end: () -> Void = {}
     static var wake: () -> Void = {}
 }
@@ -81,6 +84,16 @@ struct ToggleMicrophoneIntent: LiveActivityIntent {
 
     func perform() async -> some IntentResult {
         await CallButtons.toggleMicrophone()
+        return .result()
+    }
+}
+
+struct SilenceIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Vega'yı sustur"
+    static let isDiscoverable = false
+
+    func perform() async -> some IntentResult {
+        await CallButtons.silence()
         return .result()
     }
 }

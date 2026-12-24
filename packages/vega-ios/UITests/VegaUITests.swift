@@ -273,6 +273,56 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.textFields["composer"].waitForExistence(timeout: 15))
     }
 
+    /// On the phone's speaker the microphone rests while Vega speaks, until a tap silences her. The shots carry `VEGA_SHOT_PREFIX`.
+    func testSilence() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "acik"
+        continueAfterFailure = false
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        try show("talk")
+        call()
+        let silence = app.buttons["Vega'yı sustur"]
+        let isDeaf = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Şu an seni dinlemiyor'")).firstMatch
+        // Sound in the room may make her ask to repeat it.
+        XCTAssert(silence.waitForNonExistence(timeout: 10))
+
+        try show("longSpeech")
+        XCTAssert(silence.waitForExistence(timeout: 5))
+        XCTAssert(isDeaf.exists)
+        XCTAssertGreaterThanOrEqual(silence.frame.height, 70)
+        XCTAssertGreaterThan(silence.frame.width, app.frame.width * 0.8)
+        shoot("\(name)-sustur")
+        // Past the first sentence: the pause between two may not open the microphone.
+        sleep(3)
+        XCTAssert(silence.exists)
+        silence.tap()
+        XCTAssert(silence.waitForNonExistence(timeout: 2))
+        XCTAssertFalse(isDeaf.exists)
+        shoot("\(name)-susturuldu")
+
+        try show("longSpeech")
+        XCTAssert(silence.waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCTAssert(springboard.images["Anlatıyor"].firstMatch.waitForExistence(timeout: 10))
+        sleep(2)
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.2)
+        let onIsland = springboard.buttons["Vega'yı sustur"].firstMatch
+        XCTAssert(onIsland.waitForExistence(timeout: 5))
+        shoot("\(name)-sustur-ada")
+        onIsland.tap()
+        XCTAssert(onIsland.waitForNonExistence(timeout: 5))
+        app.activate()
+        XCTAssert(app.buttons["Görüşmeyi bitir"].waitForExistence(timeout: 10))
+        XCTAssert(silence.waitForNonExistence(timeout: 10))
+        app.buttons["Görüşmeyi bitir"].tap()
+        XCTAssert(app.textFields["composer"].waitForExistence(timeout: 15))
+    }
+
     /// Vega put to sleep and woken, outside a call and in one.
     func testNap() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }

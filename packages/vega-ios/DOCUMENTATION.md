@@ -50,7 +50,7 @@ are listed in the script; `story` plays a whole piece of work from the question 
 | `Sources/Pairing` | Pairing link, address types, and the host record in the Keychain |
 | `Sources/Connection` | Direct link, encrypted relay link, and reconnecting |
 | `Sources/Hearing` | Microphone chunks, sentence boundaries, dictation, the services that hear a sentence, and what a nap keeps on the phone |
-| `Sources/Speaking` | Which sound a call uses, the audio session, echo cancellation, and playback |
+| `Sources/Speaking` | Which sound a call uses, the audio session, who may speak when, and playback |
 | `Sources/Conversation` | Protocol messages, the transcript, approvals, and the conversation state |
 | `Sources/Phone` | What Vega asks of the phone: calendar, reminders, alarms, contacts, places, windows and the device |
 | `Sources/Media` | Files from and to the computer: the cache, the streaming player, uploads, and what waits to be sent |
@@ -77,14 +77,18 @@ are listed in the script; `story` plays a whole piece of work from the question 
 - A sentence ends after 700 ms of silence. The app sends an empty partial `utterance` as soon as the user
   speaks, and the server joins every sentence said before Vega's answer was heard into one turn.
 - Speech that dictation cannot read plays `ask-to-repeat.pcm`, a bundled 24 kHz mono recording.
-- A call sounds like music wherever the microphone does not hear Vega (`SoundPlan`): with wired and Bluetooth headphones
-  the session is in the default mode, without the voice processor. Bluetooth then plays in A2DP while the phone's own
-  microphone listens; headphones that support high quality recording use theirs.
-- On the phone's speaker the echo has to be cancelled. Phones that offer echo cancelled input keep the full sound; the
-  others, such as iPhone 14, need the voice processor, which sounds and is loud like a phone call.
+- A call sounds like music (`SoundPlan`): the session is in the default mode, without the voice processor. Bluetooth plays
+  in A2DP while the phone's own microphone listens; headphones that support high quality recording use theirs. Only a
+  headset that offers nothing but the hands-free profile gets a phone call's sound.
+- With headphones, and on phones that offer echo cancelled input, the user can speak over Vega. On the speaker of the
+  others, such as iPhone 14, the microphone would hear her, so the two take turns (`TurnTaking`): while she speaks no
+  sound reaches dictation or a service, the screen says so, and "Sustur" on the screen, the lock screen and the island
+  stops her. What was said meanwhile is lost.
+- The microphone opens 0.15 s after her last sample plus the output's latency. For another 0.15 s sound cannot begin a
+  sentence, but it is kept as the beginning of one. Within a turn the pauses do not open it, up to 2.5 s.
 - iOS does not tell a Bluetooth speaker or a car from headphones. `EchoWatch` compares the microphone with Vega's voice.
-  For about the first 3 s of it on such an output Vega cannot be cut off by voice; when it does echo, the call goes on with the
-  voice processor. The app remembers that output until it is closed.
+  For about the first 3 s of it on such an output Vega cannot be cut off by voice; when it does echo, that output takes
+  turns too and keeps its sound. The app remembers it until it is closed.
 - When headphones come or go, Vega goes on with the words that were not heard yet.
 - `CallAudio` logs mode, ports, rates and echo cancellation at the start of a call and when the route changes
   (subsystem `com.agft.vega`, category `CallAudio`).
@@ -138,7 +142,7 @@ are listed in the script; `story` plays a whole piece of work from the question 
   for the order. After a reconnect the services wait until the host has said whether Vega naps.
 - A nap belongs to the server, so it outlives a dropped connection and a restarted app. With a server that leaves `nap`
   out of its state the app does not offer one.
-- A nap in a call keeps the microphone and the echo canceller on, and dictation runs whenever somebody near it talks, so
+- A nap in a call keeps the microphone on, and dictation runs whenever somebody near it talks, so
   it uses the battery like a quiet call. Only the network, Vega's voice and most of the drawing rest: the cube is drawn
   12 times a second instead of 30. A nap outside a call uses no microphone.
 - The share extension reads the paired computer from the shared Keychain group and opens a line of its own. The server

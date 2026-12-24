@@ -81,6 +81,7 @@ private struct CallText: View {
     private var detail: String {
         if call.isStale { return "Sürdürmek için Vega'yı aç" }
         if call.state.phase == .napping { return call.state.napDetail ?? "Uyan deyince uyanır" }
+        if call.state.isDeaf { return "Şu an seni dinlemiyor" }
         if let work = call.state.work { return work.step ?? work.title }
         return call.state.isMuted ? "Mikrofon kapalı" : "Görüşme sürüyor"
     }
@@ -122,6 +123,9 @@ private struct CallControls: View {
             if state.phase == .napping {
                 Button(intent: WakeIntent()) { symbol("sun.max.fill", fill: .white.opacity(0.18), ink: .white) }
                     .accessibilityLabel("Uyandır")
+            } else if state.isDeaf {
+                Button(intent: SilenceIntent()) { symbol("stop.fill", fill: .white, ink: .black) }
+                    .accessibilityLabel("Vega'yı sustur")
             } else {
                 Button(intent: ToggleMicrophoneIntent()) {
                     symbol(isMuted ? "mic.slash.fill" : "mic.fill", fill: isMuted ? .orange : .white.opacity(0.18), ink: isMuted ? .black : .white)

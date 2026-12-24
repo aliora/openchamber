@@ -133,7 +133,7 @@ struct ChatScreen: View {
             }
             Notices(conversation: conversation, onPairAgain: onUnpair)
             if conversation.isInCall, conversation.canSendFiles { CallFiles(conversation: conversation).transition(.blurReplace) }
-            Island(conversation: conversation, phase: phase)
+            Island(conversation: conversation, phase: conversation.isDeaf ? .speaking : phase)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

@@ -24,6 +24,9 @@ struct Island: View {
             if conversation.isInCall, isNapping {
                 EmptyView()
             } else if conversation.isInCall {
+                if conversation.isDeaf {
+                    SilenceButton(conversation: conversation).padding(.bottom, 8).transition(.blurReplace)
+                }
                 CallRow(conversation: conversation, phase: phase, shapes: shapes).transition(.blurReplace)
             } else {
                 Composer(conversation: conversation, shapes: shapes).transition(.blurReplace)
@@ -33,6 +36,7 @@ struct Island: View {
         .clipShape(.rect(cornerRadius: 32))
         .glassEffect(.regular, in: .rect(cornerRadius: 32))
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.18), value: conversation.isInCall)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.35), value: conversation.isDeaf)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.18), value: conversation.chat.currentWork?.id)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.4), value: conversation.outbox.isEmpty)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.18), value: isNapping)
@@ -97,6 +101,39 @@ private struct WorkStrip: View {
     }
 }
 
+/// The only way to cut Vega off where the microphone would hear her instead of the user. It stands above the row, so that
+/// the other buttons keep their places when it comes and goes.
+private struct SilenceButton: View {
+    let conversation: Conversation
+
+    var body: some View {
+        Button(action: conversation.interrupt) {
+            HStack(spacing: 14) {
+                Image(systemName: "stop.fill").font(.title2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Sustur").font(.title3.weight(.semibold))
+                    Text(conversation.isMuted ? "Mikrofon kapalı" : "Dokun, seni dinlesin").font(.subheadline).opacity(0.85)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+                Wave(level: conversation.voiceLevel, tint: .white)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, minHeight: 76)
+            .background(Color(red: 0.04, green: 0.42, blue: 0.86), in: .rect(cornerRadius: 24))
+            .contentShape(.rect(cornerRadius: 24))
+        }
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("Vega'yı sustur")
+        .accessibilityHint(conversation.isMuted ? "Mikrofon kapalı" : "Susunca seni dinler")
+    }
+}
+
 /// What Vega is doing and the three things to do about it. Touching the cube stops Vega's sentence.
 private struct CallRow: View {
     let conversation: Conversation
@@ -149,6 +186,8 @@ private struct CallRow: View {
             Text("Vega seni duymuyor").font(.caption).foregroundStyle(.orange)
         } else if conversation.isMuted, phase != .speaking {
             Text("Mikrofon kapalı").font(.caption).foregroundStyle(.orange)
+        } else if conversation.isDeaf {
+            Text("Şu an seni dinlemiyor").font(.caption).foregroundStyle(.secondary)
         } else if phase == .listening || phase == .speaking {
             Wave(level: level, tint: phase.tint)
         }
