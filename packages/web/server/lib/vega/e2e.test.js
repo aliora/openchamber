@@ -380,7 +380,7 @@ describe('Vega end to end', () => {
     await quiet(client);
 
     env.pi5.question(sessionId, 'form-1', 'Hangi şeride bakayım?');
-    await waitFor(() => env.narration().includes('Bir sorusu var: Hangi şeride bakayım?. Ne diyeyim?'));
+    await waitFor(() => env.narration().includes('Bir sorusu var: Hangi şeride bakayım? Ne diyeyim?'));
     expect(client.of('pending').at(-1).item).toMatchObject({ id: 'form-1', jobId: job.id, kind: 'form', title: 'Hangi şeride bakayım?' });
     await quiet(client);
 

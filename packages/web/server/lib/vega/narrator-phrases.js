@@ -86,7 +86,7 @@ export const BANNED_PATTERNS = [
   /kayıt daha kaldı/i,
 ];
 
-export const formatQuestion = (title) => `Bir sorusu var: ${title}. Ne diyeyim?`;
+export const formatQuestion = (title) => `Bir sorusu var: ${title.replace(/([^.?!…])$/u, '$1.')} Ne diyeyim?`;
 
 const ACTION_PHRASES = [
   [/^(bash|shell|command|exec)$/, 'bir komut çalıştırmak'],

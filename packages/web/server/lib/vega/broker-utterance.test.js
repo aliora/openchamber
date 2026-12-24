@@ -1351,6 +1351,16 @@ describe('a question Vega asks', () => {
     await vi.waitFor(() => expect(lines(client, 'user').at(-1).reply).toEqual({ id: 'f-1', questions: [{ question: 'Hangi renk?', answer: 'Mavi' }, { question: 'Sayfalar', answer: 'Ana sayfa, Hakkında' }] }));
   });
 
+  it('of a job is answered by an app that came back and said nothing yet', async () => {
+    const { broker, client, hosts, job } = await askedByJob(FIELDS.slice(0, 1));
+    client.emit('close');
+    const again = new Client();
+    broker.attachClient(again);
+    again.say({ type: 'hello', clientId: 'again', platform: 'ios', capabilities: APP });
+    again.say({ type: 'answer', jobId: job.id, itemId: 'f-1', answer: 'Mavi', answers: { color: 'blue' } });
+    await vi.waitFor(() => expect(hosts.replyForm).toHaveBeenCalledWith('local', 'ses_job', 'f-1', { color: 'blue' }));
+  });
+
   it('of a job takes an option said aloud', async () => {
     const { client, hosts, voice } = await askedByJob(FIELDS.slice(0, 1));
     await vi.waitFor(() => expect(voice.spoken.join(' ')).toContain('Hangi renk?'));

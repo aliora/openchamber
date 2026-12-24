@@ -213,7 +213,7 @@ describe('createNarrator', () => {
     });
 
     expect(spoken.slice(1)).toEqual([
-      expect.objectContaining({ kind: 'question', text: 'Bir sorusu var: Hangi ortam?. Ne diyeyim?' }),
+      expect.objectContaining({ kind: 'question', text: 'Bir sorusu var: Hangi ortam? Ne diyeyim?' }),
       expect.objectContaining({ kind: 'permission', text: 'Pi5 üzerinde, gate klasöründe bir komut çalıştırmak için izin istiyor. Onaylıyor musun?' }),
     ]);
   });

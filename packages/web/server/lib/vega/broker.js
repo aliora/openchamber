@@ -3267,7 +3267,9 @@ export function createBroker({
       return;
     }
     // A phone that comes back to a card it left has said nothing yet, so nobody owns the talk.
-    if (ownerAsks.get(message.itemId) && !speakingElsewhere(ws)) claimOwner(ws);
+    const { pending: cardOfJob } = jobs.get(message.jobId) ?? {};
+    const answersQuestion = message.type === 'answer' && cardOfJob?.kind === 'form' && cardOfJob.id === message.itemId;
+    if ((answersQuestion || ownerAsks.get(message.itemId)) && !speakingElsewhere(ws)) claimOwner(ws);
     if (!owner || ws !== owner) {
       send(ws, { type: 'error', itemId: message.itemId, message: 'Onayı yalnız konuşan cihaz verebilir.' });
       return;
