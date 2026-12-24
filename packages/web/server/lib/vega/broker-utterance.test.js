@@ -1298,6 +1298,21 @@ describe('a question Vega asks', () => {
     expect(brain.sent).toEqual([]);
   });
 
+  it('takes its request along when the answer goes to the brain', async () => {
+    const { client, hear, brain } = await askedByTalker();
+    await vi.waitFor(() => expect(client.of('state').at(-1).state).toBe('listening'));
+    (await hear('u2', 'Cuma', { startedAgoMs: 0 })).resolve({ status: 'slow' });
+    await vi.waitFor(() => expect(brain.sent).toEqual(['[Bundan önce kullanıcı "Rapor hazırla" dedi, sen "Hangi gün için?" diye sordun.]\nCuma']));
+  });
+
+  it('takes its request along when it is answered with a tap', async () => {
+    const { client, turns, item, brain } = await askedByTalker();
+    tap(client, item, 'Cuma');
+    await vi.waitFor(() => expect(turns).toHaveLength(2));
+    turns[1].resolve({ status: 'slow' });
+    await vi.waitFor(() => expect(brain.sent.join()).toContain('"Rapor hazırla" dedi'));
+  });
+
   it('comes back when the app opens again and after a restart', async () => {
     const { broker, item, dir } = await askedByBrain();
     const again = new Client();

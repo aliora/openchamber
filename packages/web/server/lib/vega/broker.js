@@ -1630,11 +1630,15 @@ export function createBroker({
     const { utterance, task } = heldTask;
     heldTask = null;
     handedOver = task;
-    forwardUserTurn(task, { utterance, task: withOwnWords(task, utterance.text) });
+    forwardUserTurn(task, { utterance, task: withTalkBefore(utterance, withOwnWords(task, utterance.text)) });
   };
 
   /** The fast model rewrites the request and may add a machine or a detail; the brain also gets what the user said. */
   const withOwnWords = (task, said) => (normalizeSpoken(task) === normalizeSpoken(said) ? task : `${task}\n${OWN_WORDS} "${said}"`);
+
+  /** The brain hears nothing of a question the fast model asked, so an answer alone would reach it without its request. */
+  const withTalkBefore = ({ talkBefore = [] }, task) =>
+    [...talkBefore.map(({ said, asked }) => `[Bundan önce kullanıcı "${said}" dedi, sen "${asked}" diye sordun.]`), task].join('\n');
 
   /**
    * The user hears something from here on, so the work may start. A sentence said after the answer began is a new
@@ -1686,7 +1690,10 @@ export function createBroker({
   const maskQuestion = (question) => JSON.parse(JSON.stringify(question, (_, value) => (isString(value) ? maskSecrets(value) : value)));
 
   const openTalkerQuestion = (turn) => {
-    if (turn.question) openQuestions.open(chats?.activeId, { id: turn.askId, source: 'talker', turn: turn.id, question: maskQuestion(turn.question) });
+    if (turn.question) {
+      const talkBefore = [...(turn.talkBefore ?? []), { said: turn.text, asked: turn.question.text }];
+      openQuestions.open(chats?.activeId, { id: turn.askId, source: 'talker', turn: turn.id, ...maskQuestion({ question: turn.question, talkBefore }) });
+    }
     turn.question = null;
   };
 
@@ -3076,7 +3083,8 @@ export function createBroker({
     if (utterance.joined) return;
     if (obeyChatCommand(utterance.text, { withdraw: () => withdrawLine(line), write: () => transcript('user', utterance.text, true, line) })) return;
     conversationLog.write('user', { text: utterance.text });
-    const { labels, close, answer } = answersWhatWasRead(text, startedAt) && lastRead?.kind !== 'form' ? {} : takeAsAnswer(utterance.text, startedAt, { utterance, before: joins ? before : null });
+    const { labels, close, answer, talkBefore } = answersWhatWasRead(text, startedAt) && lastRead?.kind !== 'form' ? {} : takeAsAnswer(utterance.text, startedAt, { utterance, before: joins ? before : null });
+    utterance.talkBefore = talkBefore ?? (joins ? before.talkBefore : undefined);
     transcript('user', utterance.text, true, line, labels);
     close?.();
     if (answer) {
@@ -3132,6 +3140,7 @@ export function createBroker({
     const pairs = answeredPairs(questions, answers);
     return {
       labels: option ? replyLabel(asked.id, questions, answers) : {},
+      talkBefore: asked.talkBefore,
       close: () => {
         showUnsaidQuestion(asked.id);
         openQuestions.close(chatId, asked.id);
@@ -3181,7 +3190,7 @@ export function createBroker({
       const delivered = await replyToBrainForm(asked, answers).then(() => true, () => false);
       if (delivered) return undefined;
     }
-    if (asked.source === 'talker' && clients.get(ws)?.hears) void talk({ id: nextId('typed'), text: task, endedAt: now() });
+    if (asked.source === 'talker' && clients.get(ws)?.hears) void talk({ id: nextId('typed'), text: task, talkBefore: asked.talkBefore, endedAt: now() });
     else forwardUserTurn(`${pairs[0].question} ${pairs[0].answer}`, { task });
     return undefined;
   };
@@ -3231,11 +3240,11 @@ export function createBroker({
     if (obeyChatCommand(text, { write: () => transcript('user', text, true) })) return;
     conversationLog.write('user', { text, typed: true });
     if (brain) {
-      const { labels, close, answer } = takeAsAnswer(text, now(), { typed: true });
+      const { labels, close, answer, talkBefore } = takeAsAnswer(text, now(), { typed: true });
       transcript('user', text, true, undefined, labels);
       close?.();
       if (answer) await answer();
-      else if (clients.get(ws)?.hears) void talk({ id: nextId('typed'), text, endedAt: now() });
+      else if (clients.get(ws)?.hears) void talk({ id: nextId('typed'), text, talkBefore, endedAt: now() });
       else forwardUserTurn(text);
       return;
     }
