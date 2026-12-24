@@ -55,8 +55,8 @@ export function questionHead(text) {
 }
 
 export const questionItem = (id, question) => ({
+  id,
   jobId: 'vega',
-  itemId: id,
   kind: 'form',
   title: question.text,
   detail: question.detail,

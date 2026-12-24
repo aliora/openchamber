@@ -1196,7 +1196,7 @@ describe('a question Vega asks', () => {
 
   const card = (client) => client.of('question').at(-1)?.item ?? null;
   const lines = (client, role) => client.of('transcript').filter((line) => line.role === role && line.final);
-  const tap = (client, item, value) => client.say({ type: 'answer', jobId: item.jobId, itemId: item.itemId, answer: String(value), answers: { answer: value } });
+  const tap = (client, item, value) => client.say({ type: 'answer', jobId: item.jobId, itemId: item.id, answer: String(value), answers: { answer: value } });
 
   const brainSays = (env, text) => {
     env.hosts.execute.mockImplementation(async (_host, action) => (action === 'session.messages' ? { messages: [{ text }] } : { projects: [] }));
@@ -1223,7 +1223,7 @@ describe('a question Vega asks', () => {
     const { client, voice, item } = await askedByBrain();
     expect(item).toMatchObject({ jobId: 'vega', kind: 'form', title: QUESTION.text, detail: QUESTION.detail });
     expect(item.questions).toEqual([{ key: 'answer', text: QUESTION.text, options: QUESTION.options, multiple: false, custom: true }]);
-    await vi.waitFor(() => expect(lines(client, 'vega').at(-1)).toMatchObject({ text: QUESTION.text, asks: item.itemId }));
+    await vi.waitFor(() => expect(lines(client, 'vega').at(-1)).toMatchObject({ text: QUESTION.text, asks: item.id }));
     expect(voice.spoken.filter((text) => text.includes(QUESTION.text))).toHaveLength(1);
   });
 
@@ -1247,7 +1247,7 @@ describe('a question Vega asks', () => {
     tap(client, item, 'Evet');
     await vi.waitFor(() => expect(brain.sent.join('\n')).toContain('"Taslağı açayım mı?" sorusuna cevabım: Evet'));
     expect(card(client)).toBeNull();
-    expect(lines(client, 'user').at(-1)).toMatchObject({ text: 'Evet', reply: { id: item.itemId, questions: [{ question: QUESTION.text, answer: 'Evet' }] } });
+    expect(lines(client, 'user').at(-1)).toMatchObject({ text: 'Evet', reply: { id: item.id, questions: [{ question: QUESTION.text, answer: 'Evet' }] } });
     tap(client, item, 'Hayır');
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(lines(client, 'user')).toHaveLength(1);
@@ -1259,7 +1259,7 @@ describe('a question Vega asks', () => {
     tap(client, item, 'Hayır');
     await vi.waitFor(() => expect(card(client)).toBeNull());
     expect(voice.stopped).toBeGreaterThan(stopped);
-    expect(lines(client, 'vega').filter(({ asks }) => asks === item.itemId)).toHaveLength(1);
+    expect(lines(client, 'vega').filter(({ asks }) => asks === item.id)).toHaveLength(1);
   });
 
   it('never lets a tap approve what waits for permission', async () => {
@@ -1278,7 +1278,7 @@ describe('a question Vega asks', () => {
     client.say({ type: 'utterance', id: 'u5', text: 'evet', final: true, startedAgoMs: 0 });
     await vi.waitFor(() => expect(brain.sent.join('\n')).toContain('sorusuna cevabım: Evet'));
     expect(card(client)).toBeNull();
-    expect(lines(client, 'user').at(-1).reply.id).toBe(item.itemId);
+    expect(lines(client, 'user').at(-1).reply.id).toBe(item.id);
   });
 
   it('goes when the talk moves on', async () => {
@@ -1303,7 +1303,7 @@ describe('a question Vega asks', () => {
     const again = new Client();
     broker.attachClient(again);
     again.say({ type: 'hello', clientId: 'again', platform: 'ios', capabilities: APP });
-    await vi.waitFor(() => expect(card(again)?.itemId).toBe(item.itemId));
+    await vi.waitFor(() => expect(card(again)?.id).toBe(item.id));
     const restarted = await setup({ capabilities: APP, dir, awake: false });
     await vi.waitFor(() => expect(card(restarted.client)).toEqual(item));
   });
@@ -1311,7 +1311,7 @@ describe('a question Vega asks', () => {
   it('refuses an empty answer and keeps the card', async () => {
     const { client, item } = await askedByBrain();
     tap(client, item, ' ');
-    await vi.waitFor(() => expect(client.of('error').at(-1)).toMatchObject({ itemId: item.itemId, message: 'Cevap boş.' }));
+    await vi.waitFor(() => expect(client.of('error').at(-1)).toMatchObject({ itemId: item.id, message: 'Cevap boş.' }));
     expect(card(client)).toEqual(item);
   });
 
@@ -1324,7 +1324,7 @@ describe('a question Vega asks', () => {
     const env = await setup({ capabilities: APP });
     const job = env.jobs.add({ hostId: 'local', hostLabel: 'Mac', sessionId: 'ses_job', title: 'Site', directory: '/tmp' });
     env.emit({ type: 'form.created', data: { form: { id: 'f-1', sessionID: 'ses_job', title: '', fields } } });
-    await vi.waitFor(() => expect(env.client.of('pending').at(-1)?.item?.itemId ?? env.client.of('pending').at(-1)?.item?.id).toBe('f-1'));
+    await vi.waitFor(() => expect(env.client.of('pending').at(-1)?.item?.id).toBe('f-1'));
     return { ...env, job, item: env.client.of('pending').at(-1).item };
   };
 
@@ -1348,7 +1348,7 @@ describe('a question Vega asks', () => {
     const env = await setup({ capabilities: APP });
     env.emit({ type: 'form.created', data: { form: { id: 'f-2', sessionID: 'ses_b', title: '', fields: FIELDS.slice(0, 1) } } });
     await vi.waitFor(() => expect(card(env.client)?.questions).toHaveLength(1));
-    env.client.say({ type: 'answer', jobId: 'vega', itemId: card(env.client).itemId, answer: 'red', answers: { color: 'red' } });
+    env.client.say({ type: 'answer', jobId: 'vega', itemId: card(env.client).id, answer: 'red', answers: { color: 'red' } });
     await vi.waitFor(() => expect(env.hosts.replyForm).toHaveBeenCalledWith('local', 'ses_b', 'f-2', { color: 'red' }));
     expect(card(env.client)).toBeNull();
   });
