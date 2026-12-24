@@ -44,6 +44,12 @@ final class Conversation {
     private(set) var micLevel: Float = 0
     private(set) var voiceLevel: Float = 0
     private(set) var hosts: [SessionHost] = []
+    /// The session opened in the list.
+    private(set) var panel: SessionPanel?
+    /// Counts the answers that arrived from an opened session.
+    private(set) var answeredInPanel = 0
+    /// False with a host that cannot open a session yet.
+    private(set) var canOpenSessions = false
     /// What a job asks.
     private(set) var question: PendingItem?
     /// What Vega itself asks in this chat.
@@ -206,6 +212,7 @@ final class Conversation {
         connection.stop()
         ChatStore.forget()
         ownQuestion = nil
+        panel = nil
         phone.forget()
         player.stop()
         outbox.clear()
@@ -250,6 +257,34 @@ final class Conversation {
         guard answeredId != item.id, answers.isComplete(for: item.asked) else { return }
         interrupt()
         if send(.answer(item, answers)) { answeredId = item.id }
+    }
+
+    // MARK: - The sessions
+
+    /// False when the session can only be opened in OpenChamber.
+    func openSession(_ place: SessionPlace) -> Bool {
+        guard canOpenSessions else { return false }
+        panel = SessionPanel(place: place, row: row(place), approval: approval.another()) { [weak self] in self?.send($0) ?? false }
+        return true
+    }
+
+    func closeSession() { panel = nil }
+
+    /// Like its card in the chat, it silences Vega.
+    func answerInPanel(_ item: PendingItem, _ answers: QuestionAnswers) {
+        interrupt()
+        panel?.answer(item, answers)
+    }
+
+    private func row(_ place: SessionPlace) -> SessionRow? {
+        hosts.first { $0.id == place.hostId }?.sessions.first { $0.id == place.sessionId }
+    }
+
+    private func sessionsChanged(_ hosts: [SessionHost]) {
+        let before = panel.flatMap { row($0.place) }
+        self.hosts = hosts
+        guard let panel, let now = row(panel.place) else { return }
+        if now.status != before?.status || now.updatedAt != before?.updatedAt { panel.refresh() }
     }
 
     // MARK: - The chats
@@ -431,6 +466,7 @@ final class Conversation {
         chat.dropUnfinished()
         mustResend = true
         outbox.cameOnline()
+        panel?.lineCameBack()
     }
 
     func receive(_ frame: SocketFrame) {
@@ -464,7 +500,10 @@ final class Conversation {
         case .workWithdrawn(let id):
             chat.withdraw(id)
         case .sessions(let hosts):
-            self.hosts = hosts
+            sessionsChanged(hosts)
+        case .session(let detail):
+            panel?.receive(detail)
+            if panel?.isDone == true { (panel, answeredInPanel) = (nil, answeredInPanel + 1) }
         case .chats(let activeId, let chats):
             chatsChanged(chats, activeId: activeId)
         case .chatNotice(let notice):
@@ -507,6 +546,7 @@ final class Conversation {
         voice = state.state
         voiceStages = state.voiceStages
         canSendFiles = state.files == true
+        canOpenSessions = state.sessionPanel == true
         if nap == nil, state.nap != nil {
             micLevel = 0
             // A sentence that began before the nap may have paused Vega's last words.

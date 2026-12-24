@@ -72,6 +72,8 @@ struct JobStep: Decodable, Equatable {
 
 struct Job: Decodable, Equatable, Identifiable {
     let id: String
+    /// Absent from an older server.
+    var hostId: String?
     let hostLabel: String
     let sessionId: String
     let title: String
@@ -119,13 +121,15 @@ struct StateMessage: Decodable {
     let reason: String?
     /// Whether the user can send files; absent from an older server.
     var files: Bool?
+    /// Whether a session can be opened and answered here; absent from an older server.
+    var sessionPanel: Bool?
     let nap: Nap?
     /// False with a server that does not know the nap and leaves the field out.
     let canNap: Bool
     /// Absent from a server that cannot have speech heard for the phone.
     let voiceStages: VoiceStages?
 
-    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, nap, voiceStages }
+    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, sessionPanel, nap, voiceStages }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -133,6 +137,7 @@ struct StateMessage: Decodable {
         voiceAvailable = try fields.decode(Bool.self, forKey: .voiceAvailable)
         reason = try fields.decodeIfPresent(String.self, forKey: .reason)
         files = try fields.decodeIfPresent(Bool.self, forKey: .files)
+        sessionPanel = try fields.decodeIfPresent(Bool.self, forKey: .sessionPanel)
         nap = try fields.decodeIfPresent(Nap.self, forKey: .nap)
         canNap = fields.contains(.nap)
         voiceStages = try? fields.decodeIfPresent(VoiceStages.self, forKey: .voiceStages)
@@ -258,6 +263,8 @@ enum ServerMessage {
     case workCard(WorkCard)
     case workWithdrawn(String)
     case sessions([SessionHost])
+    /// The session the user opened, or what became of the answer given there.
+    case session(SessionDetail)
     /// Every chat, the most recently used first; before the history of the active one.
     case chats(activeId: String, [ChatRow])
     case chatNotice(ChatNotice)
@@ -313,6 +320,7 @@ enum ServerMessage {
         case "work.card": body(Changed.self).map { .workCard($0.card) }
             ?? body(Withdrawn.self).flatMap { $0.card.status == "withdrawn" ? .workWithdrawn($0.card.id) : nil }
         case "sessions": body(Sessions.self).map { .sessions($0.hosts) }
+        case "session": body(SessionDetail.self).map(Self.session)
         case "chats": body(Chats.self).map { .chats(activeId: $0.activeId, $0.chats.items) }
         case "chat.notice": body(ChatNotice.self).map(Self.chatNotice)
         case "pending": body(Pending.self).map { .pending($0.item) }
@@ -346,7 +354,7 @@ enum ApprovalScope: String {
     case once, today, always
 }
 
-enum ClientMessage {
+indirect enum ClientMessage {
     /// What the app understands beyond plain lines.
     static let capabilities = ["utterance", "work", "media", "nap", "confirm", "phone", "chats", "questions"]
 
@@ -378,9 +386,17 @@ enum ClientMessage {
     case resetChat
     case renameChat(String, name: String)
     case archiveChat(String, Bool)
+    case openSession(SessionPlace)
+    /// An answer as its card gives it, for what this session waits for.
+    case replyInSession(SessionPlace, ClientMessage)
 
     var json: String {
-        let body: [String: Any] = switch self {
+        let data = (try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys)) ?? Data()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private var body: [String: Any] {
+        switch self {
         case .hello(let clientId, let device, let capabilities):
             ["type": "hello", "clientId": clientId, "platform": "ios", "capabilities": capabilities].merging(device.map { ["device": $0] } ?? [:]) { $1 }
         case .wake(let rejoin):
@@ -430,8 +446,11 @@ enum ClientMessage {
             ["type": "chat.rename", "id": id, "name": name]
         case .archiveChat(let id, let archived):
             ["type": "chat.archive", "id": id, "archived": archived]
+        case .openSession(let place):
+            ["type": "session.open", "hostId": place.hostId, "sessionId": place.sessionId]
+        case .replyInSession(let place, let answer):
+            answer.body.filter { $0.key != "jobId" }
+                .merging(["type": "session.reply", "hostId": place.hostId, "sessionId": place.sessionId]) { $1 }
         }
-        let data = (try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys)) ?? Data()
-        return String(decoding: data, as: UTF8.self)
     }
 }

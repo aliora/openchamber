@@ -111,6 +111,13 @@ struct SessionListTests {
         #expect(host.tree.map(\.depth) == [0, 0, 1, 0, 0])
     }
 
+    @Test func onlyOneWaitingSessionOpensByItself() {
+        #expect([host].onlyWaiting == SessionPlace(hostId: "h", sessionId: "ask"))
+        #expect([host, host].onlyWaiting == nil)
+        #expect([SessionHost(id: "h", label: "Ev", online: true, sessions: [session("root", .waiting), session("child", .waiting, parent: "root")])].onlyWaiting?.sessionId == "child")
+        #expect([SessionHost]().onlyWaiting == nil)
+    }
+
     @Test func countsTheWorkGoingOn() {
         #expect(WorkCount(cards: [], hosts: [host]) == WorkCount(active: 3, waiting: 1))
         #expect(WorkCount(cards: [card("w")], hosts: []) == WorkCount(active: 1, waiting: 0))

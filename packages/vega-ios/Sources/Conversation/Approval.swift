@@ -34,6 +34,9 @@ final class Approval {
         self.isOnScreen = isOnScreen
     }
 
+    /// For a request shown elsewhere, with the same check of who approves.
+    func another() -> Approval { Approval(identify: identify, isOnScreen: isOnScreen) }
+
     func pendingChanged(_ pending: PendingItem?) {
         waiting = pending
         let next = pending.flatMap { $0.isPermission && !answered.contains($0.id) ? $0 : nil }

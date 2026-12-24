@@ -221,6 +221,9 @@ final class VegaUITests: XCTestCase {
         try show("sub")
         shoot("alt-oturum")
         app.buttons["1 iş seni bekliyor"].tap()
+        // One waiting session opens by itself; the list is behind it.
+        XCTAssert(app.navigationBars["Haftalık rapor"].waitForExistence(timeout: 15))
+        app.navigationBars.buttons["Oturumlar"].tap()
         XCTAssert(app.navigationBars["Oturumlar"].waitForExistence(timeout: 15))
         app.collectionViews.firstMatch.swipeUp()
         sleep(1)
@@ -514,6 +517,77 @@ final class VegaUITests: XCTestCase {
     }
 
     /// The scripted host listens for this and shows the face to the simulator.
+    /// What a session of the list waits for is answered in the same sheet. The shots carry `VEGA_SHOT_PREFIX`.
+    func testSessionPanel() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "acik"
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        continueAfterFailure = false
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        let list = app.navigationBars["Oturumlar"]
+        let send = app.buttons["send-answers"]
+
+        try show("sessionQuestion")
+        app.buttons["1 iş seni bekliyor"].tap()
+        XCTAssert(send.waitForExistence(timeout: 10))
+        XCTAssert(app.navigationBars["Ödeme ekranı düzeni"].exists)
+        XCTAssertFalse(send.isEnabled)
+        sleep(1)
+        shoot("\(name)-panel-soru")
+        reach(app.buttons["Turuncu, Beyaz zeminde daha okunaklı"])
+        for page in ["Ödeme", "Ayarlar"] { reach(app.buttons[page]) }
+        shoot("\(name)-panel-soru-secili")
+        reach(send)
+        XCTAssert(list.waitForExistence(timeout: 10))
+        XCTAssert(row("Ödeme ekranı düzeni, Çalışıyor").waitForExistence(timeout: 5))
+        sleep(1)
+        shoot("\(name)-panel-sonra")
+
+        row("Test yardımcısı").tap()
+        XCTAssert(app.staticTexts["Üç dosya değişti, testlerin hepsi geçti."].waitForExistence(timeout: 10))
+        XCTAssert(app.buttons["OpenChamber'da aç"].exists)
+        sleep(1)
+        shoot("\(name)-panel-bitmis")
+        app.buttons["Kapat"].tap()
+        XCTAssert(list.waitForNonExistence(timeout: 5))
+
+        try show("sessionPermission")
+        app.buttons["1 iş seni bekliyor"].tap()
+        XCTAssert(app.staticTexts["Geri alınamaz"].waitForExistence(timeout: 10))
+        sleep(1)
+        shoot("\(name)-panel-izin")
+        reach(app.buttons["Reddet"])
+        XCTAssert(row("Ödeme ekranı düzeni, Çalışıyor").waitForExistence(timeout: 10))
+        app.buttons["Kapat"].tap()
+
+        try show("sessionTwo")
+        app.buttons["2 iş seni bekliyor"].tap()
+        XCTAssert(list.waitForExistence(timeout: 10))
+        shoot("\(name)-panel-iki")
+        row("Ödeme ekranı düzeni, Seni bekliyor").tap()
+        XCTAssert(app.buttons["Yarın sabah, Saat dokuzda"].waitForExistence(timeout: 10))
+        try show("sessionSettled")
+        XCTAssert(line("Bu istek artık beklemiyor").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Yarın sabah, Saat dokuzda"].exists)
+        shoot("\(name)-panel-baska-cihaz")
+        try show("sessionAway")
+        XCTAssert(line("Deneme bilgisayarı şu an cevap vermiyor").waitForExistence(timeout: 10))
+        shoot("\(name)-panel-ulasilamiyor")
+        app.navigationBars.buttons["Oturumlar"].tap()
+        XCTAssert(row("Eski yedekler, Seni bekliyor").waitForExistence(timeout: 5))
+        app.buttons["Kapat"].tap()
+        try show("talk")
+    }
+
+    private func reach(_ button: XCUIElement) {
+        for _ in 0..<6 where !button.isHittable { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
+        button.tap()
+    }
+
     private func faceID(_ result: String) {
         sleep(2)
         try? show("face-\(result)")

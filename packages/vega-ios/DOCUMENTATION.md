@@ -30,6 +30,8 @@ TEST_RUNNER_VEGA_PAIRING_LINK="$(cat /tmp/vega-link)" xcodebuild -project Vega.x
 
 The folder holds the sample files of the media scenes; without it they show files that are gone.
 
+`testSessionPanel` answers from the list of sessions, dark or large with the same prefix.
+
 `testQuestionCards` shows every kind of question card and what is left of it, dark or large with the same prefix.
 
 `testApprovalCard` also answers Face ID when the scripted computer runs with `VEGA_SIMULATOR=<device id>` and the test with
@@ -140,6 +142,11 @@ are listed in the script; `story` plays a whole piece of work from the question 
   Outside a call the microphone is closed, so only the button wakes Vega.
   No service hears anything during a nap, from the tap on "Uyut" and before the host confirms it: dictation alone listens
   for the order. After a reconnect the services wait until the host has said whether Vega naps.
+- A session of the list opens in the same sheet, with its last words and what it waits for. It is answered there with the
+  cards of the chat: `SessionPanel` holds an `Approval` of its own, so Face ID and the irreversible kind work alike. The
+  server reads the machine again before it takes an answer. The sheet goes back to the list only when it says `sent`; a
+  request answered elsewhere is told as such. The pill over the chat opens the session itself when only one waits.
+  With a server that leaves `sessionPanel` out of its state, a tap opens the OpenChamber app as before.
 - A nap belongs to the server, so it outlives a dropped connection and a restarted app. With a server that leaves `nap`
   out of its state the app does not offer one.
 - A nap in a call keeps the microphone on, and dictation runs whenever somebody near it talks, so

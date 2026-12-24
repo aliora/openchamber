@@ -15,6 +15,7 @@ type Question = { key: string; title?: string; text: string; options: { value: s
 type Step = { id: string; text: string; status: string; steps?: Step[] };
 type Card = { id: string; title: string; status: string; startedAt: number; endedAt?: number; steps: Step[] };
 type Session = { id: string; title: string; status: string; parentID?: string; step?: string; updatedAt: number };
+type Opened = { lines: string[]; pending?: Item; failed?: 'unreachable'; message?: string };
 type SessionHost = { id: string; label: string; online: boolean; sessions: Session[] };
 type Chat = { id: string; name: string; lastLine: string; usedAt: number; archived: boolean; empty: boolean; state: string };
 type Outgoing =
@@ -23,15 +24,16 @@ type Outgoing =
   | { type: 'work'; cards: Card[] }
   | { type: 'work.card'; card: Card }
   | { type: 'sessions'; hosts: SessionHost[] }
+  | { type: 'session'; hostId: string; sessionId: string; hostLabel?: string; title?: string; status?: string; pending: Item | null; lines: string[]; failed?: string; message?: string; answer?: { itemId: string; result: string } }
   | { type: 'history'; lines: Line[] }
   | { type: 'jobs'; jobs: typeof jobs }
   | { type: 'pending'; item: Item | null }
   | { type: 'question'; item: Item | null }
   | { type: 'approve.request'; itemId: string }
-  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; nap: Nap | null }
+  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; sessionPanel: true; nap: Nap | null }
   | ({ type: 'transcript' } & Line);
 type Nap = { since: number; until?: number };
-type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; itemId?: string; name?: string; archived?: boolean };
+type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; itemId?: string; name?: string; archived?: boolean; hostId?: string; sessionId?: string };
 
 const port = Number(process.argv[2] ?? 3104);
 const LABEL = 'Deneme bilgisayarı';
@@ -136,7 +138,7 @@ let voiceState = 'asleep';
 let nap: Nap | null = null;
 const stateMessage = (name: string): Outgoing => {
   voiceState = name;
-  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, nap };
+  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, nap };
 };
 const setState = (name: string) => show(stateMessage(name));
 const setNap = (next: Nap | null) => {
@@ -166,6 +168,32 @@ const sessionHosts = (): SessionHost[] => [
   { id: 'b', label: 'Ev sunucusu', online: true, sessions: [] },
   { id: 'c', label: 'Oyun bilgisayarı', online: false, sessions: [] },
 ];
+// The sessions that open on the phone; one that is not here has only its last words.
+const opened = new Map<string, Opened>();
+let hosts: SessionHost[] = [];
+const showSessions = (next: SessionHost[]) => {
+  hosts = next;
+  show({ type: 'sessions', hosts });
+};
+const waitsFor = (items: Item[], others: Session[] = []) => {
+  reset();
+  opened.clear();
+  show({ type: 'work', cards: [] });
+  const waiting = items.map((item, index): Session => ({ id: `wait_${index}`, title: ['Ödeme ekranı düzeni', 'Eski yedekler'][index], status: 'waiting', step: item.kind === 'permission' ? 'İznini bekliyor' : 'Cevabını bekliyor', updatedAt: Date.now() }));
+  waiting.forEach(({ id }, index) => opened.set(id, { lines: ['Ekranı küçük telefonda ölçtüm.', 'Düğme iki renkte de okunuyor, seçimi sana bırakıyorum.'], pending: items[index] }));
+  showSessions([{ id: 'a', label: LABEL, online: true, sessions: [...waiting, ...others] }, { id: 'b', label: 'Ev sunucusu', online: true, sessions: [] }, { id: 'c', label: 'Oyun bilgisayarı', online: false, sessions: [] }]);
+};
+const sessionMessage = (hostId: string, sessionId: string, answer?: { itemId: string; result: string }): Outgoing => {
+  const host = hosts.find(({ id }) => id === hostId);
+  const row = host?.sessions.find(({ id }) => id === sessionId);
+  const { pending: item = null, ...rest } = opened.get(sessionId) ?? { lines: ['Üç dosya değişti, testlerin hepsi geçti.'] };
+  return { type: 'session', hostId, sessionId, hostLabel: host?.label, title: row?.title, status: row?.status, pending: item, ...rest, answer };
+};
+const settle = (sessionId: string) => {
+  const session = opened.get(sessionId);
+  if (session) session.pending = undefined;
+  showSessions(hosts.map((host) => ({ ...host, sessions: host.sessions.map((row) => (row.id === sessionId ? { ...row, status: 'running', step: 'Cevabınla sürdürüyor', updatedAt: Date.now() } : row)) })));
+};
 const talk = [
   { id: 'k1', role: 'user', text: 'Pi5 yedeği alınmış mı?', final: true, at: Date.now() - 200_000 },
   { id: 'k2', role: 'vega', source: 'ack', text: 'Bakıyorum.', final: true, at: Date.now() - 190_000 },
@@ -244,12 +272,20 @@ const scenes = {
   empty: () => { show({ type: 'jobs', jobs: [] }); show({ type: 'work', cards: [] }); show({ type: 'sessions', hosts: [] }); show({ type: 'history', lines: [] }); },
   talk: () => { reset(); show({ type: 'work', cards: [] }); },
   work: () => { reset(); show({ type: 'work', cards: [card()] }); show({ type: 'sessions', hosts: sessionHosts().slice(1) }); },
-  sub: () => { reset(); show({ type: 'work', cards: [subSessions()] }); show({ type: 'sessions', hosts: sessionHosts() }); },
+  sub: () => { reset(); show({ type: 'work', cards: [subSessions()] }); showSessions(sessionHosts()); },
   longWork: () => { reset(); show({ type: 'work', cards: [card({ title: 'Küçük telefonlarda iki satıra sığmayan ödeme açıklamasını kısalt, satır aralığını aç ve öteki ekranlara da uygula', steps: [...steps, running('s4', 'Bütün ekranların küçük telefon ölçüsündeki görüntülerini tek tek karşılaştırıyor')] })] }); },
   error: () => { reset(); show({ type: 'work', cards: [card({ status: 'error', endedAt: Date.now(), steps: [...steps.slice(0, 2), { id: 's3', text: 'Makineye ulaşılamadı', status: 'error' }] })] }); },
   yesNo: () => askOwn('yes-no'),
   choice: () => askOwn('choice'),
   openQuestion: () => askOwn('open-question'),
+  sessionQuestion: () => waitsFor([{ ...form, jobId: 'wait_0' }], sessionHosts()[0].sessions.slice(2, 3)),
+  sessionPermission: () => waitsFor([{ ...pending.get('izin')!, jobId: 'wait_0', approvalType: undefined }]),
+  sessionTwo: () => waitsFor([questions.get('choice')!, { ...pending.get('izin')!, jobId: 'wait_1', approvalType: undefined }]),
+  sessionSettled: () => settle('wait_0'),
+  sessionAway: () => {
+    opened.set('wait_0', { lines: [], failed: 'unreachable', message: `${LABEL} şu an cevap vermiyor.` });
+    showSessions(hosts.map((host) => ({ ...host, sessions: host.sessions.map((row) => ({ ...row, updatedAt: Date.now() })) })));
+  },
   form: () => { reset(); show({ type: 'work', cards: [] }); show({ type: 'pending', item: form }); },
   waiting: () => { reset(); show({ type: 'work', cards: [card({ status: 'waiting', steps: [...steps, { id: 's4', text: 'Onayını bekliyor', status: 'waiting' }] })] }); show({ type: 'pending', item: pending.get('soru')! }); },
   mail: () => { reset(); show({ type: 'work', cards: [] }); mailId = `g${Date.now()}`; show({ type: 'pending', item: { ...pending.get('mail')!, id: mailId } }); },
@@ -269,7 +305,7 @@ const scenes = {
   'face-match': () => face('match'),
   'face-nomatch': () => face('nomatch'),
   done: () => { reset(); show({ type: 'work', cards: [finished()] }); show({ type: 'history', lines: [...talk, { id: 'k3', role: 'vega', source: 'manager', text: RESULT, final: true, at: Date.now() }] }); },
-  sessions: () => show({ type: 'sessions', hosts: sessionHosts() }),
+  sessions: () => showSessions(sessionHosts()),
   listening: () => setState('listening'),
   thinking: () => setState('thinking'),
   speaking: async () => sayResult(await voice()),
@@ -362,6 +398,14 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
     case 'approve':
       ask(null);
       return say('narrator', message.decision === 'approve' ? `Onayın geldi, iş sürüyor. ${message.scope ?? 'once'} ${message.method}` : 'Reddettin, iş durdu.');
+    case 'session.open':
+      return send(sessionMessage(message.hostId ?? '', message.sessionId ?? ''));
+    case 'session.reply': {
+      const { hostId = '', sessionId = '', itemId = '' } = message;
+      const isWaiting = opened.get(sessionId)?.pending?.id === itemId;
+      if (isWaiting) settle(sessionId);
+      return send(sessionMessage(hostId, sessionId, { itemId, result: isWaiting ? 'sent' : 'gone' }));
+    }
     case 'answer':
       answered(message);
       ask(null);

@@ -3,14 +3,23 @@ import SwiftUI
 /// What goes on right now: Vega's own work, then the sessions of every machine.
 struct SessionsSheet: View {
     let conversation: Conversation
-    @State private var isMissingApp = false
-    @Environment(\.openURL) private var openURL
+    @State private var elsewhere: String?
+    @State private var detent: PresentationDetent
     @Environment(\.dismiss) private var dismiss
+
+    init(conversation: Conversation) {
+        self.conversation = conversation
+        _detent = State(initialValue: conversation.panel == nil ? .medium : .large)
+    }
+
+    private var path: Binding<[SessionPanel]> {
+        Binding { conversation.panel.map { [$0] } ?? [] } set: { if $0.isEmpty { conversation.closeSession() } }
+    }
 
     private var work: [WorkCard] { (conversation.chat.cards ?? []).filter { $0.status.isActive || $0.status == .queued } }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: path) {
             List {
                 if !work.isEmpty {
                     Section("Vega") {
@@ -23,11 +32,21 @@ struct SessionsSheet: View {
             }
             .navigationTitle("Oturumlar")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Kapat", systemImage: "xmark", role: .close) { dismiss() } }
+            .toolbar { close }
+            .navigationDestination(for: SessionPanel.self) { panel in
+                SessionPanelView(panel: panel, isOnline: conversation.isOnline, onAnswer: conversation.answerInPanel) { elsewhere = panel.place.sessionId }
+                    .toolbar { close }
+            }
         }
-        .presentationDetents([.medium, .large])
-        .alert("OpenChamber bu telefonda kurulu değil.", isPresented: $isMissingApp) {}
+        .presentationDetents([.medium, .large], selection: $detent)
+        .onChange(of: conversation.panel?.place) { _, place in withAnimation { detent = place == nil ? .medium : .large } }
+        .sensoryFeedback(.success, trigger: conversation.answeredInPanel)
+        .onChange(of: conversation.answeredInPanel) { AccessibilityNotification.Announcement("Cevabın iletildi").post() }
+        .onDisappear(perform: conversation.closeSession)
+        .opensInOpenChamber($elsewhere)
     }
+
+    private var close: some View { Button("Kapat", systemImage: "xmark", role: .close) { dismiss() } }
 
     @ViewBuilder private func rows(_ host: SessionHost) -> some View {
         if !host.online {
@@ -36,19 +55,18 @@ struct SessionsSheet: View {
             Text("Şu an iş yok").foregroundStyle(.secondary)
         } else {
             ForEach(host.tree) { place in
-                Button { open(place.row.id) } label: {
+                Button { open(SessionPlace(hostId: host.id, sessionId: place.row.id)) } label: {
                     SessionLine(title: place.row.title, status: place.row.status, step: place.row.step)
                 }
                 .tint(.primary)
                 .padding(.leading, CGFloat(place.depth) * 23)
-                .accessibilityHint("Oturumu OpenChamber'da açar")
+                .accessibilityHint("Oturumu açar")
             }
         }
     }
 
-    private func open(_ sessionId: String) {
-        guard let session = URL(string: "openchamber://session/\(sessionId)") else { return }
-        openURL(session) { opened in isMissingApp = !opened }
+    private func open(_ place: SessionPlace) {
+        if !conversation.openSession(place) { elsewhere = place.sessionId }
     }
 }
 

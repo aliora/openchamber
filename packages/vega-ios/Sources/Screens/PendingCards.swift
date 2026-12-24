@@ -4,6 +4,7 @@ import SwiftUI
 struct PermissionCard: View {
     let item: PendingItem
     let approval: Approval
+    var asker = "Vega"
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Work that cannot be taken back stands out from work that can, or that the owner may stop being asked about.
@@ -13,7 +14,7 @@ struct PermissionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Label(isGrave ? "Geri alınamaz" : "Vega izin istiyor",
+                Label(isGrave ? "Geri alınamaz" : "\(asker) izin istiyor",
                       systemImage: isGrave ? "exclamationmark.triangle.fill" : "hand.raised.fill")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(isGrave ? .red : .orange)

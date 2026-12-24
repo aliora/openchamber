@@ -3,6 +3,7 @@ import SwiftUI
 /// The lines and the work in time order, then whatever waits for the user. It follows the end until the user scrolls up.
 struct Transcript: View {
     let conversation: Conversation
+    let onSession: () -> Void
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isFollowing = true
     @State private var isTouched = false
@@ -21,7 +22,11 @@ struct Transcript: View {
                     switch entry {
                     case .line(let line):
                         if conversation.chat.isShown(line, waiting: waiting) { LineRow(line: line, conversation: conversation) }
-                    case .job(let job): JobRow(job: job)
+                    case .job(let job): JobRow(job: job) { place in
+                        guard conversation.openSession(place) else { return false }
+                        onSession()
+                        return true
+                    }
                     case .work(let card): WorkCardView(card: card).transition(.blurReplace)
                     case .phone(let card): PhoneCardView(card: card) { conversation.undo(card) }.transition(.blurReplace)
                     }
@@ -175,11 +180,11 @@ private struct ResetLine: View {
     private var rule: some View { Rectangle().fill(.quaternary).frame(minWidth: 16, maxWidth: .infinity, maxHeight: 1) }
 }
 
-/// One line per job. Its session opens in the OpenChamber app.
+/// One line per job. A tap opens its session, in the OpenChamber app when the computer cannot show it here.
 private struct JobRow: View {
     let job: Job
-    @State private var isMissingApp = false
-    @Environment(\.openURL) private var openURL
+    let onOpen: (SessionPlace) -> Bool
+    @State private var elsewhere: String?
 
     var body: some View {
         Button(action: open) {
@@ -196,8 +201,8 @@ private struct JobRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Oturumu OpenChamber'da açar")
-        .alert("OpenChamber bu telefonda kurulu değil.", isPresented: $isMissingApp) {}
+        .accessibilityHint("Oturumu açar")
+        .opensInOpenChamber($elsewhere)
     }
 
     @ViewBuilder private var symbol: some View {
@@ -219,8 +224,8 @@ private struct JobRow: View {
     }
 
     private func open() {
-        guard let session = URL(string: "openchamber://session/\(job.sessionId)") else { return }
-        openURL(session) { opened in isMissingApp = !opened }
+        if let hostId = job.hostId, onOpen(SessionPlace(hostId: hostId, sessionId: job.sessionId)) { return }
+        elsewhere = job.sessionId
     }
 }
 

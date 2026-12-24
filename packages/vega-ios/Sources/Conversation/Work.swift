@@ -93,6 +93,50 @@ struct SessionHost: Decodable, Equatable, Identifiable {
     }
 }
 
+/// Where a session runs, which is all it takes to open it.
+struct SessionPlace: Hashable {
+    let hostId: String
+    let sessionId: String
+}
+
+/// One session as its own machine tells it.
+struct SessionDetail: Decodable, Equatable {
+    struct Answer: Decodable, Equatable {
+        enum Result: String, Decodable { case sent, gone, failed }
+
+        let itemId: String
+        let result: Result
+        var message: String?
+    }
+
+    let hostId: String
+    let sessionId: String
+    var hostLabel: String?
+    var title: String?
+    var status: WorkStatus?
+    var pending: PendingItem?
+    var lines: [String]?
+    /// Why there is nothing to show; `missing` when the session is gone.
+    var failed: String?
+    var message: String?
+    /// What became of the answer this phone sent.
+    var answer: Answer?
+
+    var place: SessionPlace { SessionPlace(hostId: hostId, sessionId: sessionId) }
+}
+
+extension [SessionHost] {
+    /// The only session that waits, or nil when there is none or a choice. A session that waits for its sub-session is not one.
+    var onlyWaiting: SessionPlace? {
+        let waiting = flatMap { host in
+            let rows = host.sessions.filter { $0.status == .waiting }
+            let parents = Set(rows.compactMap(\.parentID))
+            return rows.filter { !parents.contains($0.id) }.map { SessionPlace(hostId: host.id, sessionId: $0.id) }
+        }
+        return waiting.count == 1 ? waiting[0] : nil
+    }
+}
+
 struct WorkCount: Equatable {
     let active: Int
     let waiting: Int
