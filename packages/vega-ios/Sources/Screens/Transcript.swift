@@ -32,6 +32,7 @@ struct Transcript: View {
                     PermissionCard(item: permission, approval: conversation.approval).id(permission.id)
                 }
             }
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
             // The cards of a conversation being opened are simply there; moving them in left the screen empty for a moment.
