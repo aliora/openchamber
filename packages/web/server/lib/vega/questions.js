@@ -54,6 +54,9 @@ export function questionHead(text) {
   return match ? plain(match[1]) || null : null;
 }
 
+/** For an app without question cards, which would otherwise not learn the options. */
+export const questionInWords = ({ text, options }) => (options.length > 0 ? `${text} Seçenekler: ${options.map(({ label }) => label).join(', ')}.` : text);
+
 export const questionItem = (id, question) => ({
   id,
   jobId: 'vega',

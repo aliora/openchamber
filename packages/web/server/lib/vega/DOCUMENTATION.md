@@ -283,12 +283,19 @@ capability ends the nap, because its call button is the only one it has.
 ## Invariants
 
 - A question card comes only from a `<soru>` block of the brain or the fast session
-  (`questions.js`) or from the form of a job; a question mark in the text makes none.
+  (`questions.js`) or from the form of a job or of the brain; a question mark in the
+  text makes none.
   The first line of the block is the question, `- label | description` lines are its
   options and other lines its context. A question without options stays open.
 - `open-questions.js` keeps at most one open question per chat, in the conversation
   log, so it survives a restart. Any answer, spoken, written or tapped, closes it, as do a new
   subject, a context reset and twelve hours. During a nap it is held back.
+- The brain is told to ask with the block, but an engine may still open a form
+  (`AskUserQuestion`). `askBrainForm` shows it as the same card and the answer returns to
+  the form, so the brain goes on where it stopped; the narrator says nothing meanwhile.
+  A form is held only while the owner is in the talk. At the end of the call, a nap, a
+  change of chat or new work the brain is stopped, so a form nobody answers never blocks
+  it. The card stays, and its answer then starts a turn with the question in it.
 - An answer to the fast session that ends up with the brain carries the question and the
   request before it (`withTalkBefore`), since the brain saw neither.
 - An app that came back and said nothing yet may answer a question, unless another

@@ -18,6 +18,11 @@ export function createOpenQuestions({ save, saved, publish, now = Date.now }) {
       save(chatId, { ...question, open: true });
       publish();
     },
+    withoutForm(chatId) {
+      const { form, ...question } = current(chatId);
+      byChat.set(chatId, question);
+      save(chatId, { ...question, open: true });
+    },
     close(chatId, id = current(chatId)?.id) {
       if (!id || current(chatId)?.id !== id) return;
       byChat.set(chatId, null);

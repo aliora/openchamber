@@ -79,6 +79,7 @@ const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, t
     getJson: vi.fn(async () => ({ sessions: [] })),
     replyPermission: vi.fn(async () => {}),
     replyForm: vi.fn(async () => {}),
+    cancelForm: vi.fn(async () => {}),
     interruptSession: vi.fn(async () => {}),
     subscribe: (_host, listener) => {
       hub = listener;
@@ -1196,7 +1197,7 @@ describe('a question Vega asks', () => {
 
   const card = (client) => client.of('question').at(-1)?.item ?? null;
   const lines = (client, role) => client.of('transcript').filter((line) => line.role === role && line.final);
-  const tap = (client, item, value) => client.say({ type: 'answer', jobId: item.jobId, itemId: item.id, answer: String(value), answers: { answer: value } });
+  const tap = (client, item, value) => client.say({ type: 'answer', jobId: item.jobId, itemId: item.id, answer: String(value), answers: { [item.questions[0].key]: value } });
 
   const brainSays = (env, text) => {
     env.hosts.execute.mockImplementation(async (_host, action) => (action === 'session.messages' ? { messages: [{ text }] } : { projects: [] }));
@@ -1376,6 +1377,75 @@ describe('a question Vega asks', () => {
     env.client.say({ type: 'answer', jobId: 'vega', itemId: card(env.client).id, answer: 'red', answers: { color: 'red' } });
     await vi.waitFor(() => expect(env.hosts.replyForm).toHaveBeenCalledWith('local', 'ses_b', 'f-2', { color: 'red' }));
     expect(card(env.client)).toBeNull();
+  });
+
+  const askedWithForm = async (fields = FIELDS.slice(0, 1), options = {}) => {
+    const env = await setup({ capabilities: APP, ...options });
+    (await env.hear('u1', 'Şıkları olan bir soru sor.')).resolve({ status: 'slow' });
+    await vi.waitFor(() => expect(env.brain.sent).toHaveLength(1));
+    env.emit({ type: 'session.execution.started', data: { sessionID: 'ses_b' } });
+    env.emit({ type: 'form.created', data: { form: { id: 'f-2', sessionID: 'ses_b', title: '', fields } } });
+    return env;
+  };
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('of a brain that waits on its form makes Vega listen, not say that the work goes on', async () => {
+    const env = await askedWithForm();
+    await vi.waitFor(() => expect(env.client.of('state').at(-1).state).toBe('listening'));
+    const said = env.voice.spoken.length;
+    await wait(1200);
+    expect(env.voice.spoken.slice(said)).toEqual([]);
+    expect(env.client.of('state').at(-1).state).toBe('listening');
+    tap(env.client, card(env.client), 'red');
+    await vi.waitFor(() => expect(env.hosts.replyForm).toHaveBeenCalledWith('local', 'ses_b', 'f-2', { color: 'red' }));
+    env.emit({ type: 'form.replied', data: { id: 'f-2', sessionID: 'ses_b' } });
+    await vi.waitFor(() => expect(env.client.of('state').at(-1).state).toBe('thinking'));
+    expect(env.hosts.interruptSession).not.toHaveBeenCalled();
+    expect(env.brain.sent).toHaveLength(1);
+  });
+
+  it('of a brain that waits on its form lets the brain go when the call ends, and stays', async () => {
+    const env = await askedWithForm();
+    await vi.waitFor(() => expect(card(env.client)).not.toBeNull());
+    const { id } = card(env.client);
+    env.client.say({ type: 'sleep' });
+    await vi.waitFor(() => expect(env.hosts.interruptSession).toHaveBeenCalledWith('local', 'ses_b'));
+    expect(card(env.client).id).toBe(id);
+    tap(env.client, card(env.client), 'blue');
+    await vi.waitFor(() => expect(env.brain.sent.at(-1)).toBe('"Hangi renk?" sorusuna cevabım: Mavi'));
+    expect(env.hosts.replyForm).not.toHaveBeenCalled();
+  });
+
+  it('of a brain nobody talks to any more does not hold it', async () => {
+    const env = await setup({ capabilities: APP });
+    env.client.say({ type: 'sleep' });
+    await vi.waitFor(() => expect(env.client.of('state').at(-1).state).toBe('asleep'));
+    env.emit({ type: 'form.created', data: { form: { id: 'f-2', sessionID: 'ses_b', title: '', fields: FIELDS } } });
+    await vi.waitFor(() => expect(env.hosts.interruptSession).toHaveBeenCalledWith('local', 'ses_b'));
+    expect(card(env.client).questions).toHaveLength(2);
+  });
+
+  it('with several parts takes a spoken answer as a new turn', async () => {
+    const env = await askedWithForm(FIELDS);
+    await vi.waitFor(() => expect(env.client.of('state').at(-1).state).toBe('listening'));
+    env.client.say({ type: 'utterance', id: 'u8', text: 'Kırmızı, ana sayfa', final: true, startedAgoMs: 0 });
+    await vi.waitFor(() => expect(env.brain.sent.at(-1)).toBe('"Hangi renk? Sayfalar" sorusuna cevabım: Kırmızı, ana sayfa'));
+    expect(env.hosts.interruptSession).toHaveBeenCalledTimes(1);
+    expect(card(env.client)).toBeNull();
+  });
+
+  it('whose form is gone is answered in a new turn', async () => {
+    const env = await askedWithForm();
+    await vi.waitFor(() => expect(card(env.client)).not.toBeNull());
+    env.hosts.replyForm.mockRejectedValueOnce(new Error('Form request not found'));
+    tap(env.client, card(env.client), 'blue');
+    await vi.waitFor(() => expect(env.brain.sent.at(-1)).toContain('sorusuna cevabım: Mavi'));
+    expect(env.hosts.interruptSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('asked with a form is read with its options to an app without cards', async () => {
+    const env = await askedWithForm(undefined, { capabilities: ['utterance'] });
+    await vi.waitFor(() => expect(env.voice.spoken).toContain('Hangi renk? Seçenekler: Kırmızı, Mavi.'));
   });
 
   it('is cleared with the history', async () => {
