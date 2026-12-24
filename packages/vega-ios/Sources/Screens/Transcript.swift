@@ -125,6 +125,7 @@ struct Transcript: View {
             guard settlingQuestion == question.id else { return }
             follow(animated: false)
             settlingQuestion = nil
+            isFollowing = frame.height <= visibleHeight
         }
     }
 
