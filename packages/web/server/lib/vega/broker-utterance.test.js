@@ -59,8 +59,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, todayFile, grantAllowed = true, device, createVoice } = {}) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-utterance-'));
+const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, todayFile, grantAllowed = true, device, createVoice, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-utterance-')) } = {}) => {
   const voice = createVoice?.() ?? new Voice();
   const turns = [];
   const talker = {
@@ -79,6 +78,7 @@ const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, t
     execute: vi.fn(async (_host, action) => (action === 'session.messages' ? { messages: [{ text: 'Diskte iki yüz gigabayt boş.' }] } : { projects: [{ label: 'Orman Feneri' }] })),
     getJson: vi.fn(async () => ({ sessions: [] })),
     replyPermission: vi.fn(async () => {}),
+    replyForm: vi.fn(async () => {}),
     interruptSession: vi.fn(async () => {}),
     subscribe: (_host, listener) => {
       hub = listener;
@@ -86,6 +86,7 @@ const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, t
     },
   };
   const conversationLog = createConversationLog({ dir: path.join(dir, 'log') });
+  const jobs = createJobStore({ persistPath: path.join(dir, 'jobs.json') });
   const broker = createBroker({
     conversationLog,
     todayApprovals: createTodayApprovals({ file: todayFile ?? path.join(dir, 'today.json') }),
@@ -97,7 +98,7 @@ const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, t
     brain,
     talker,
     speechOut: { warm: async () => {} },
-    jobs: createJobStore({ persistPath: path.join(dir, 'jobs.json') }),
+    jobs,
     hosts,
     manager: { summarize: async () => '' },
     settings: () => ({ silenceTimeoutSec: 90, voiceApprovable: [], criticalPatterns: [], knownNames }),
@@ -125,7 +126,7 @@ const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, t
     await vi.waitFor(() => expect(turns.length).toBe(before + 1));
     return turns.at(-1);
   };
-  return { broker, client, voice, talker, hosts, brain, turns, hear, conversationLog, emit: (event) => hub(event) };
+  return { broker, client, voice, talker, hosts, brain, turns, hear, conversationLog, jobs, dir, emit: (event) => hub(event) };
 };
 
 describe('sentences the client heard itself', () => {
@@ -1185,5 +1186,176 @@ describe('the first sound of a line, long before its end', () => {
     turn.resolve({ status: 'done', text: '', handoff: 'Loglara bak' });
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(brain.sent).toEqual([]);
+  });
+});
+
+describe('a question Vega asks', () => {
+  const APP = ['utterance', 'questions'];
+  const QUESTION = { text: 'Taslağı açayım mı?', detail: 'Henüz cevap gelmemiş.', options: [{ value: 'Evet', label: 'Evet' }, { value: 'Hayır', label: 'Hayır' }], multiple: false };
+  const ASKED = 'Baktım. <soru>Taslağı açayım mı?\nHenüz cevap gelmemiş.\n- Evet\n- Hayır\n</soru>';
+
+  const card = (client) => client.of('question').at(-1)?.item ?? null;
+  const lines = (client, role) => client.of('transcript').filter((line) => line.role === role && line.final);
+  const tap = (client, item, value) => client.say({ type: 'answer', jobId: item.jobId, itemId: item.itemId, answer: String(value), answers: { answer: value } });
+
+  const brainSays = (env, text) => {
+    env.hosts.execute.mockImplementation(async (_host, action) => (action === 'session.messages' ? { messages: [{ text }] } : { projects: [] }));
+    env.emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_b' } });
+  };
+
+  const askedByBrain = async (options) => {
+    const env = await setup({ capabilities: APP, ...options });
+    brainSays(env, ASKED);
+    await vi.waitFor(() => expect(card(env.client)).not.toBeNull());
+    return { ...env, item: card(env.client) };
+  };
+
+  const askedByTalker = async () => {
+    const env = await setup({ capabilities: APP });
+    const turn = await env.hear('u1', 'Rapor hazırla');
+    turn.onSentence('Hangi gün için?', { asks: true });
+    turn.resolve({ status: 'done', text: 'Hangi gün için?', handoff: null, question: { text: 'Hangi gün için?', detail: '', options: [], multiple: false } });
+    await vi.waitFor(() => expect(card(env.client)).not.toBeNull());
+    return { ...env, item: card(env.client) };
+  };
+
+  it('from the brain is a card, said once, and its line names the card', async () => {
+    const { client, voice, item } = await askedByBrain();
+    expect(item).toMatchObject({ jobId: 'vega', kind: 'form', title: QUESTION.text, detail: QUESTION.detail });
+    expect(item.questions).toEqual([{ key: 'answer', text: QUESTION.text, options: QUESTION.options, multiple: false, custom: true }]);
+    await vi.waitFor(() => expect(lines(client, 'vega').at(-1)).toMatchObject({ text: QUESTION.text, asks: item.itemId }));
+    expect(voice.spoken.filter((text) => text.includes(QUESTION.text))).toHaveLength(1);
+  });
+
+  it('that ends an answer without asking for one makes no card', async () => {
+    const env = await setup({ capabilities: APP });
+    brainSays(env, 'Bitti. Başka bir şey var mı?');
+    await vi.waitFor(() => expect(env.voice.spoken.join(' ')).toContain('Başka bir şey'));
+    expect(card(env.client)).toBeNull();
+  });
+
+  it('is only a line for an app that does not know cards', async () => {
+    const env = await setup();
+    brainSays(env, ASKED);
+    await vi.waitFor(() => expect(env.voice.spoken).toContain(QUESTION.text));
+    expect(env.client.of('question')).toEqual([]);
+    expect(env.voice.spoken.join(' ')).not.toContain('Hayır');
+  });
+
+  it('is answered with a tap, in the words of the user, to the brain', async () => {
+    const { client, brain, item } = await askedByBrain();
+    tap(client, item, 'Evet');
+    await vi.waitFor(() => expect(brain.sent.join('\n')).toContain('"Taslağı açayım mı?" sorusuna cevabım: Evet'));
+    expect(card(client)).toBeNull();
+    expect(lines(client, 'user').at(-1)).toMatchObject({ text: 'Evet', reply: { id: item.itemId, questions: [{ question: QUESTION.text, answer: 'Evet' }] } });
+    tap(client, item, 'Hayır');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(lines(client, 'user')).toHaveLength(1);
+  });
+
+  it('is answered while it is read, and Vega falls silent', async () => {
+    const { client, voice, item } = await askedByBrain({ createVoice: () => Object.assign(new Voice(), { speak(text) { this.spoken.push(text); this.emit('outputTranscript', { text }); } }) });
+    const stopped = voice.stopped;
+    tap(client, item, 'Hayır');
+    await vi.waitFor(() => expect(card(client)).toBeNull());
+    expect(voice.stopped).toBeGreaterThan(stopped);
+    expect(lines(client, 'vega').filter(({ asks }) => asks === item.itemId)).toHaveLength(1);
+  });
+
+  it('never lets a tap approve what waits for permission', async () => {
+    const env = await askedByBrain();
+    env.emit({ type: 'permission.asked', data: { sessionID: 'ses_b', id: 'g-1', action: 'mcp__mail__send_message', metadata: { guard: 'send-outside', input: { to: 'a@example.com', subject: 'Merhaba' } } } });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    tap(env.client, env.item, 'Evet');
+    await vi.waitFor(() => expect(lines(env.client, 'user')).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(env.hosts.replyPermission.mock.calls.filter((call) => call.includes('once') || call.includes('always'))).toEqual([]);
+  });
+
+  it('is answered by voice', async () => {
+    const { client, brain, item } = await askedByBrain();
+    await vi.waitFor(() => expect(client.of('state').at(-1).state).toBe('listening'));
+    client.say({ type: 'utterance', id: 'u5', text: 'evet', final: true, startedAgoMs: 0 });
+    await vi.waitFor(() => expect(brain.sent.join('\n')).toContain('sorusuna cevabım: Evet'));
+    expect(card(client)).toBeNull();
+    expect(lines(client, 'user').at(-1).reply.id).toBe(item.itemId);
+  });
+
+  it('goes when the talk moves on', async () => {
+    const { client, hear } = await askedByBrain();
+    await vi.waitFor(() => expect(client.of('state').at(-1).state).toBe('listening'));
+    await hear('u6', 'Hava nasıl olacak?', { startedAgoMs: 0 });
+    expect(card(client)).toBeNull();
+    expect(lines(client, 'user').at(-1).reply).toBeUndefined();
+  });
+
+  it('from the fast model is answered by the fast model', async () => {
+    const { client, turns, item, brain } = await askedByTalker();
+    expect(item.questions[0].options).toEqual([]);
+    tap(client, item, 'Cuma');
+    await vi.waitFor(() => expect(turns).toHaveLength(2));
+    expect(turns[1].text).toContain('"Hangi gün için?" sorusuna cevabım: Cuma');
+    expect(brain.sent).toEqual([]);
+  });
+
+  it('comes back when the app opens again and after a restart', async () => {
+    const { broker, item, dir } = await askedByBrain();
+    const again = new Client();
+    broker.attachClient(again);
+    again.say({ type: 'hello', clientId: 'again', platform: 'ios', capabilities: APP });
+    await vi.waitFor(() => expect(card(again)?.itemId).toBe(item.itemId));
+    const restarted = await setup({ capabilities: APP, dir, awake: false });
+    await vi.waitFor(() => expect(card(restarted.client)).toEqual(item));
+  });
+
+  it('refuses an empty answer and keeps the card', async () => {
+    const { client, item } = await askedByBrain();
+    tap(client, item, ' ');
+    await vi.waitFor(() => expect(client.of('error').at(-1)).toMatchObject({ itemId: item.itemId, message: 'Cevap boş.' }));
+    expect(card(client)).toEqual(item);
+  });
+
+  const FIELDS = [
+    { key: 'color', type: 'string', title: 'Renk', description: 'Hangi renk?', required: true, custom: true, options: [{ value: 'red', label: 'Kırmızı' }, { value: 'blue', label: 'Mavi' }] },
+    { key: 'pages', type: 'multiselect', title: 'Sayfalar', options: [{ value: 'home', label: 'Ana sayfa' }, { value: 'about', label: 'Hakkında' }] },
+  ];
+
+  const askedByJob = async (fields) => {
+    const env = await setup({ capabilities: APP });
+    const job = env.jobs.add({ hostId: 'local', hostLabel: 'Mac', sessionId: 'ses_job', title: 'Site', directory: '/tmp' });
+    env.emit({ type: 'form.created', data: { form: { id: 'f-1', sessionID: 'ses_job', title: '', fields } } });
+    await vi.waitFor(() => expect(env.client.of('pending').at(-1)?.item?.itemId ?? env.client.of('pending').at(-1)?.item?.id).toBe('f-1'));
+    return { ...env, job, item: env.client.of('pending').at(-1).item };
+  };
+
+  it('of a job reaches the app with its options and takes several answers', async () => {
+    const { client, hosts, job, item } = await askedByJob(FIELDS);
+    expect(item.questions.map(({ options, multiple }) => [options.length, multiple])).toEqual([[2, false], [2, true]]);
+    client.say({ type: 'answer', jobId: job.id, itemId: 'f-1', answer: 'Mavi', answers: { color: 'blue', pages: ['home', 'about'] } });
+    await vi.waitFor(() => expect(hosts.replyForm).toHaveBeenCalledWith('local', 'ses_job', 'f-1', { color: 'blue', pages: ['home', 'about'] }));
+    await vi.waitFor(() => expect(lines(client, 'user').at(-1).reply).toEqual({ id: 'f-1', questions: [{ question: 'Hangi renk?', answer: 'Mavi' }, { question: 'Sayfalar', answer: 'Ana sayfa, Hakkında' }] }));
+  });
+
+  it('of a job takes an option said aloud', async () => {
+    const { client, hosts, voice } = await askedByJob(FIELDS.slice(0, 1));
+    await vi.waitFor(() => expect(voice.spoken.join(' ')).toContain('Hangi renk?'));
+    await vi.waitFor(() => expect(client.of('state').slice(-2).map(({ state }) => state)).toEqual(['speaking', 'listening']));
+    client.say({ type: 'utterance', id: 'u7', text: 'mavi', final: true, startedAgoMs: 0 });
+    await vi.waitFor(() => expect(hosts.replyForm).toHaveBeenCalledWith('local', 'ses_job', 'f-1', { color: 'blue' }));
+  });
+
+  it('asked by the brain with a form goes back to that form', async () => {
+    const env = await setup({ capabilities: APP });
+    env.emit({ type: 'form.created', data: { form: { id: 'f-2', sessionID: 'ses_b', title: '', fields: FIELDS.slice(0, 1) } } });
+    await vi.waitFor(() => expect(card(env.client)?.questions).toHaveLength(1));
+    env.client.say({ type: 'answer', jobId: 'vega', itemId: card(env.client).itemId, answer: 'red', answers: { color: 'red' } });
+    await vi.waitFor(() => expect(env.hosts.replyForm).toHaveBeenCalledWith('local', 'ses_b', 'f-2', { color: 'red' }));
+    expect(card(env.client)).toBeNull();
+  });
+
+  it('is cleared with the history', async () => {
+    const { client, broker } = await askedByBrain();
+    await broker.clearHistory();
+    await vi.waitFor(() => expect(card(client)).toBeNull());
   });
 });

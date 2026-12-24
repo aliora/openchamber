@@ -54,6 +54,7 @@ export const foldHistory = (files, { maxLines = HISTORY_LINES, tailBytes = HISTO
   const phone = new Map();
   let summary = null;
   let resetAt;
+  let question;
   for (const file of files) {
     const events = readTail(file, tailBytes).split('\n').map(parseLine).filter(Boolean).reverse();
     for (const event of events) {
@@ -62,12 +63,14 @@ export const foldHistory = (files, { maxLines = HISTORY_LINES, tailBytes = HISTO
       if (event.type === 'work' && !work.has(event.card.id)) work.set(event.card.id, event.card);
       if (event.type === 'phone' && !phone.has(event.card.id)) phone.set(event.card.id, event.card);
       if (event.type === 'line' && event.mark === 'reset') resetAt ??= event.at;
+      // What was asked before a reset belongs to a talk that is over.
+      if (event.type === 'question') question ??= event.question.open && !resetAt ? event.question : null;
       if (event.type === 'line' && !withdrawn.has(event.id) && lines.length < maxLines) lines.push(event);
     }
     if (lines.length >= maxLines && summary) break;
   }
   const cards = [...work.values()].filter((card) => card.status !== 'withdrawn').slice(0, HISTORY_WORK).reverse();
-  return { lines: lines.reverse(), summary, resetAt, work: cards, phone: [...phone.values()].slice(0, HISTORY_WORK).reverse() };
+  return { lines: lines.reverse(), summary, resetAt, question: question ?? undefined, work: cards, phone: [...phone.values()].slice(0, HISTORY_WORK).reverse() };
 };
 
 const localDate = (ms) => {
