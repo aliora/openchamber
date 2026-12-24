@@ -1265,6 +1265,7 @@ export function createBroker({
     if (state === 'asleep') bindBrain();
     else startConversation();
     if (brain && desk.cards.isSessionBusy) brainRequestId = nextId('brain');
+    narrateOpenWork();
     phoneBridge.loadCards(savedPhoneCards());
     desk.publish();
     broadcast(historyMessage() ?? { type: 'history', lines: [] });
@@ -1378,6 +1379,7 @@ export function createBroker({
     nap.start(until);
     unsaid.forEach(keepForWaking);
     startHeldTask();
+    if (brainRequestId && ownerHears()) narrator.cancel(brainRequestId);
     sessionWatch.sleep();
     bufferedAudio = [];
     unansweredUserText = '';
@@ -1410,6 +1412,7 @@ export function createBroker({
     const summary = wakeSummary(ended, { cards: desk.allCards(), news: news ?? [], approvalOpen: Boolean(actionCard ?? ownerAsks.current()) });
     userTurnEndedAt = now();
     injectText(summary, { role: 'vega', source: 'system', kind: 'start' });
+    narrateOpenWork();
     if (clients.size === 0) notify('Vega', summary);
     if (ownerHears()) warmTalker();
     if (owner) armSleep();
@@ -1707,6 +1710,13 @@ export function createBroker({
     dropUnheardWaitLines();
     if (brainTurn) Object.assign(brainTurn, { answered: true, filled: true });
     brainTurn = null;
+  };
+
+  /** The user is back at work that went on without them, after a nap or in another chat. */
+  const narrateOpenWork = () => {
+    const startedAt = desk.cardsOf(chats?.activeId).openSince();
+    if (nap.current() || state === 'asleep' || !brainRequestId || !startedAt) return;
+    if (ownerHears() && ownerTurn(chats?.activeId).isOwners) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true, startedAt });
   };
 
   /** In order, so that work taken back is stopped before the work that takes its place is sent. */
@@ -2011,7 +2021,7 @@ export function createBroker({
         // A second task waits in the session until the first is done, and that end closed the request.
         if (ownerHears() && !brainRequestId) {
           brainRequestId = nextId('brain');
-          if (ownerTurn().isOwners) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true });
+          if (ownerTurn().isOwners && !nap.current()) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true });
         }
         settleState();
         return;
@@ -2752,7 +2762,7 @@ export function createBroker({
     const id = String(message.id ?? '');
     if (!hearing || !id) return;
     if (message.type === 'hearing.end') void hearing.end(id);
-    else if (message.type === 'hearing.cancel') hearing.drop();
+    else if (message.type === 'hearing.cancel') hearing.cancel(id);
     else if (nap.current()) return;
     else if (message.type === 'hearing.token') void hearing.token(id);
     else hearing.start(id);
@@ -3189,7 +3199,7 @@ export function createBroker({
     micMuted = muted;
     if (!muted) return;
     bufferedAudio = [];
-    if (!voiceLive()) return;
+    if (!voiceLive() || nap.current()) return;
     if (!voice.discardInput) {
       // Gemini cannot take back audio it has, and a microphone cut mid-sentence leaves it no pause to end the turn on.
       voice.sendAudio(MUTE_SILENCE);

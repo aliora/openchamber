@@ -11,23 +11,27 @@ const MAX_SENTENCE_BYTES = 30 * 32000;
  */
 export function createPhoneHearing({ ticket, openGoogle, send }) {
   let sentence = null;
+  const finishing = new Set();
+  let drops = 0;
 
   const refuse = (type, id, error) => send({ type, id, error: { account: Boolean(error.account), reason: error.reason ?? null } });
-  const drop = () => {
+  const dropOpen = () => {
     sentence?.ear?.cancel();
     sentence = null;
   };
 
   return {
     async token(id) {
+      const askedAfter = drops;
       try {
-        send({ type: 'hearing.token', id, url: await ticket() });
+        const url = await ticket();
+        if (drops === askedAfter) send({ type: 'hearing.token', id, url });
       } catch (error) {
-        refuse('hearing.token', id, error);
+        if (drops === askedAfter) refuse('hearing.token', id, error);
       }
     },
     start(id) {
-      drop();
+      dropOpen();
       const started = { id, bytes: 0, ear: null };
       sentence = started;
       try {
@@ -48,19 +52,37 @@ export function createPhoneHearing({ ticket, openGoogle, send }) {
     audio(pcm) {
       if (!sentence) return;
       sentence.bytes += pcm.length;
-      if (sentence.bytes > MAX_SENTENCE_BYTES) drop();
+      if (sentence.bytes > MAX_SENTENCE_BYTES) dropOpen();
       else sentence.ear.push(pcm);
     },
     async end(id) {
       if (sentence?.id !== id) return;
-      const { ear } = sentence;
+      const ended = sentence;
       sentence = null;
+      finishing.add(ended);
       try {
-        send({ type: 'hearing.text', id, text: await ear.finish() });
+        const text = await ended.ear.finish();
+        if (finishing.has(ended)) send({ type: 'hearing.text', id, text });
       } catch (error) {
-        refuse('hearing.text', id, error);
+        if (finishing.has(ended)) refuse('hearing.text', id, error);
+      } finally {
+        finishing.delete(ended);
       }
     },
-    drop,
+    cancel(id) {
+      if (sentence?.id === id) dropOpen();
+      for (const ended of finishing) {
+        if (ended.id !== id) continue;
+        finishing.delete(ended);
+        ended.ear.cancel();
+      }
+    },
+    /** Nothing more goes out and nothing comes back: open and ended sentences, and an address still being asked for. */
+    drop() {
+      drops += 1;
+      dropOpen();
+      for (const { ear } of finishing) ear.cancel();
+      finishing.clear();
+    },
   };
 }

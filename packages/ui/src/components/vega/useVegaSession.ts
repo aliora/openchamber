@@ -46,6 +46,8 @@ export type VegaShowRequest = { jobId: string; sessionId: string; hostId: string
 export type VegaSessionState = {
   connection: VegaConnection;
   voiceState: VegaVoiceState;
+  /** Vega naps, on every device alike: no sound of the user leaves this one. */
+  napping: boolean;
   voiceAvailable: boolean;
   voiceEngine: VegaVoiceEngine;
   /** Which services hear and speak; null with an older server. */
@@ -84,6 +86,7 @@ const ACTIVITY_LIMIT = 4;
 export const INITIAL_VEGA_SESSION: VegaSessionState = {
   connection: 'closed',
   voiceState: 'asleep',
+  napping: false,
   voiceAvailable: true,
   voiceEngine: 'gemini',
   voiceStages: null,
@@ -165,6 +168,7 @@ const applyServerMessage = (state: VegaSessionState, message: VegaServerMessage)
       return {
         ...state,
         voiceState: message.state,
+        napping: Boolean(message.nap),
         voiceAvailable: message.voiceAvailable,
         voiceEngine: message.voiceEngine ?? state.voiceEngine,
         voiceStages: message.voiceStages ?? null,
@@ -289,17 +293,20 @@ export const useVegaSession = () => {
   }, [dispatch]);
 
   const voiceState = useVegaSessionStore((state) => state.voiceState);
+  const napping = useVegaSessionStore((state) => state.napping);
   React.useEffect(() => {
-    if (!isListening(voiceState)) return;
+    if (!isListening(voiceState) && !napping) return;
     wakingRef.current = false;
-    for (const segment of preRollRef.current.drain()) clientRef.current?.sendAudio(segment);
-  }, [voiceState]);
+    const preRoll = preRollRef.current.drain();
+    if (!napping) for (const segment of preRoll) clientRef.current?.sendAudio(segment);
+  }, [voiceState, napping]);
 
   const handleSegment = React.useCallback((pcm: Int16Array) => {
     const client = clientRef.current;
     // The recorder still delivers audio while it stops.
     if (!client || !micOnRef.current) return;
-    const current = useVegaSessionStore.getState().voiceState;
+    const { voiceState: current, napping } = useVegaSessionStore.getState();
+    if (napping) return;
     // The server's state flips back to listening before the queued voice has finished playing, so the
     // speaker itself decides: its echo must not reach Gemini as the user cutting in.
     const vegaAudible = current === 'speaking' || (playerRef.current?.isPlaying() ?? false);

@@ -35,6 +35,19 @@ struct NapEarTests {
         #expect(ear.hear(.ended(id: "b", text: "evde konuşulan")) == .keptHere)
     }
 
+    /// A state that left the host before the order still says that Vega is awake.
+    @Test mutating func anOrderedNapHoldsUntilTheHostConfirmsIt() {
+        ear.isOrdered = true
+        ear.isNapping = false
+        #expect(!ear.isAwake)
+        #expect(ear.hear(.began(id: "a", startedAt: Date())) == .keptHere)
+        #expect(ear.hear(.ended(id: "a", text: "Bunu kimse duymasın")) == .keptHere)
+        ear.isNapping = true
+        #expect(!ear.isAwake)
+        ear.isNapping = false
+        #expect(ear.isAwake)
+    }
+
     /// The sentences of `nap-words.test.js`.
     @Test(arguments: [
         "Uyan", "uyan.", "UYAN!", "Vega uyan", "Vega, uyan.", "Uyan Vega", "Hey Vega uyan", "Hadi uyan", "Hadi uyan artık Vega", "Uyan uyan",

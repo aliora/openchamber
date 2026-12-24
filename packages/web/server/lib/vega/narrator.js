@@ -106,7 +106,7 @@ export function createNarrator({
   const elapsed = (request) => now() - request.startedAt;
 
   const limitSilence = (request) => {
-    const heardAt = Math.max(request.startedAt, lastLineAt, lastHeardAt());
+    const heardAt = Math.max(request.followedSince, lastLineAt, lastHeardAt());
     const { silenceMs } = SILENCE_LIMITS.find(({ untilMs }) => heardAt - request.startedAt < untilMs);
     const leftMs = heardAt + silenceMs - now();
     if (leftMs <= 0 && isQuiet()) {
@@ -158,11 +158,14 @@ export function createNarrator({
     /**
      * `acknowledged`: the caller already said its own start line, so the narrator keeps only the later ones.
      * `ownWork`: Vega's own work for a client that shows it; only real steps, long work and its duration are said.
+     * `startedAt`: the work began then and the user only comes back to it, so nothing is said about it right away.
      */
-    requestStarted(requestId, { awaitingManager = false, acknowledged = false, ownWork = false } = {}) {
+    requestStarted(requestId, { awaitingManager = false, acknowledged = false, ownWork = false, startedAt } = {}) {
       cancel(requestId);
+      const isResumed = startedAt !== undefined;
       const request = {
-        startedAt: now(),
+        startedAt: startedAt ?? now(),
+        followedSince: now(),
         ownWork,
         phrases: ownWork ? OWN_WORK_PHRASES : PHRASES,
         limits: ownWork ? ownWorkLimits : limits,
@@ -173,15 +176,17 @@ export function createNarrator({
         lastProgressCluster: null,
         progressCount: 0,
         steps: 0,
-        lastMilestoneAt: -Infinity,
+        lastMilestoneAt: isResumed ? now() : -Infinity,
       };
       requests.set(requestId, request);
       if (!acknowledged) speakFrom('start', 'start');
-      later(request, request.limits.progressMs, () => sayProgress(request, null));
-      later(request, request.limits.longMs, () => {
-        if (ownWork) sayOwnLong(request);
-        else whenQuiet(request, () => sayLong(request));
-      });
+      if (!isResumed) {
+        later(request, request.limits.progressMs, () => sayProgress(request, null));
+        later(request, request.limits.longMs, () => {
+          if (ownWork) sayOwnLong(request);
+          else whenQuiet(request, () => sayLong(request));
+        });
+      }
       if (ownWork) limitSilence(request);
     },
 

@@ -176,7 +176,7 @@ const said = (id: string, name: string, ago: number, texts: string[], change: Pa
   const lines = texts.map((text, index): Line => ({ id: `${id}-${index}`, role: index % 2 ? 'vega' : 'user', source: 'manager', text, final: true, at: usedAt - (texts.length - index) * 1000 }));
   chats.set(id, { id, name, lastLine: texts.at(-1) ?? '', usedAt, archived: false, empty: !texts.length, state: 'idle', ...change, lines });
 };
-const chatList = (): Outgoing => ({ type: 'chats', activeId: activeChat, chats: [...chats.values()].sort((a, b) => b.usedAt - a.usedAt).map(({ lines, ...chat }) => chat) });
+const chatList = (): Outgoing => ({ type: 'chats', activeId: activeChat, chats: [...chats.values()].sort((a, b) => b.usedAt - a.usedAt).map(({ lines: _lines, ...chat }) => chat) });
 const enterChat = (id: string) => {
   activeChat = id;
   show(chatList());
@@ -215,7 +215,7 @@ const scenes = {
   talk: () => { reset(); show({ type: 'work', cards: [] }); },
   work: () => { reset(); show({ type: 'work', cards: [card()] }); show({ type: 'sessions', hosts: sessionHosts().slice(1) }); },
   sub: () => { reset(); show({ type: 'work', cards: [subSessions()] }); show({ type: 'sessions', hosts: sessionHosts() }); },
-  long: () => { reset(); show({ type: 'work', cards: [card({ title: 'Küçük telefonlarda iki satıra sığmayan ödeme açıklamasını kısalt, satır aralığını aç ve öteki ekranlara da uygula', steps: [...steps, running('s4', 'Bütün ekranların küçük telefon ölçüsündeki görüntülerini tek tek karşılaştırıyor')] })] }); },
+  longWork: () => { reset(); show({ type: 'work', cards: [card({ title: 'Küçük telefonlarda iki satıra sığmayan ödeme açıklamasını kısalt, satır aralığını aç ve öteki ekranlara da uygula', steps: [...steps, running('s4', 'Bütün ekranların küçük telefon ölçüsündeki görüntülerini tek tek karşılaştırıyor')] })] }); },
   error: () => { reset(); show({ type: 'work', cards: [card({ status: 'error', endedAt: Date.now(), steps: [...steps.slice(0, 2), { id: 's3', text: 'Makineye ulaşılamadı', status: 'error' }] })] }); },
   waiting: () => { reset(); show({ type: 'work', cards: [card({ status: 'waiting', steps: [...steps, { id: 's4', text: 'Onayını bekliyor', status: 'waiting' }] })] }); show({ type: 'pending', item: pending.get('soru')! }); },
   mail: () => { reset(); show({ type: 'work', cards: [] }); mailId = `g${Date.now()}`; show({ type: 'pending', item: { ...pending.get('mail')!, id: mailId } }); },

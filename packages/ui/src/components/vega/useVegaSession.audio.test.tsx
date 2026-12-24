@@ -128,6 +128,50 @@ describe('useVegaSession microphone', () => {
     act(() => root.unmount());
   });
 
+  test('sends no sound during a nap, not even what was said before it is known after a reconnect', async () => {
+    micAllowed = true;
+    const { useVegaSession } = await import('./useVegaSession');
+    const { createRoot } = await import('react-dom/client');
+    let session: ReturnType<typeof useVegaSession> | null = null;
+    const Probe = () => {
+      session = useVegaSession();
+      session.subscribeLevel(() => undefined);
+      return null;
+    };
+    const setNap = (nap: { since: number } | null) => act(async () => clientOptions!.onMessage({ type: 'state', state: 'listening', voiceAvailable: true, nap }));
+    const loud = new Int16Array(1600).fill(12000);
+    const root = createRoot(document.createElement('div'));
+    await act(async () => root.render(<Probe />));
+    await act(async () => session!.pressMic());
+    await setNap(null);
+    audioSent = 0;
+    onPcmSegment(loud);
+    expect(audioSent).toBe(1);
+
+    await setNap({ since: 1 });
+    for (let i = 0; i < 5; i += 1) onPcmSegment(loud);
+    await act(async () => clientOptions!.onConnection('connecting'));
+    for (let i = 0; i < 5; i += 1) onPcmSegment(loud);
+    await act(async () => clientOptions!.onConnection('open'));
+    await setNap({ since: 1 });
+    for (let i = 0; i < 5; i += 1) onPcmSegment(loud);
+    expect(audioSent).toBe(1);
+
+    await setNap(null);
+    expect(audioSent).toBe(1);
+    onPcmSegment(loud);
+    expect(audioSent).toBe(2);
+
+    // Another device begins the nap while this one is out of reach and somebody speaks.
+    await act(async () => clientOptions!.onConnection('connecting'));
+    for (let i = 0; i < 5; i += 1) onPcmSegment(loud);
+    await act(async () => clientOptions!.onConnection('open'));
+    await setNap({ since: 2 });
+    await setNap(null);
+    expect(audioSent).toBe(2);
+    act(() => root.unmount());
+  });
+
   test('sends no audio and no wake once muted, not even while the recorder is still stopping', async () => {
     micAllowed = true;
     const { useVegaSession } = await import('./useVegaSession');

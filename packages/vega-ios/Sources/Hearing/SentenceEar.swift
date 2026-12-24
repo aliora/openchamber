@@ -34,6 +34,8 @@ final class ScribeEar: SentenceEar {
     init(address: @escaping () async throws -> URL) {
         work = Task { [weak self] in
             do {
+                // A nap may have begun before this ran; not even an address is fetched then.
+                try Task.checkCancellation()
                 let url = try await address()
                 try Task.checkCancellation()
                 let socket = Self.session.webSocketTask(with: url)
@@ -61,6 +63,7 @@ final class ScribeEar: SentenceEar {
         work?.cancel()
         watchdog?.cancel()
         socket?.cancel(with: .normalClosure, reason: nil)
+        (socket, waiting) = (nil, [])
     }
 
     private func send(_ sound: Data, commit: Bool) {

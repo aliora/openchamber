@@ -43,9 +43,13 @@ export function createStagedHearing({ voiceStages, ears, localStage, close = () 
     let stage = null;
     let ear = null;
     let pushedAt = now();
+    let cancelled = false;
+    let stopWaiting;
+    const cancellation = new Promise((resolve) => (stopWaiting = resolve));
 
     const openNext = (preferred) => {
       ear = null;
+      if (cancelled) return;
       stage = preferred ?? voiceStages.pick(tried);
       if (!stage) return;
       const opened = stage;
@@ -53,6 +57,7 @@ export function createStagedHearing({ voiceStages, ears, localStage, close = () 
       ear = ears[opened.id].open({
         onPartial: (text) => onPartial(spokenWords(text)),
         onFail(error) {
+          if (cancelled) return;
           if (now() - pushedAt > STALLED_MS) {
             tried.delete(opened.id);
             ear = null;
@@ -71,28 +76,36 @@ export function createStagedHearing({ voiceStages, ears, localStage, close = () 
         return Boolean(ear?.live);
       },
       push(pcm) {
+        if (cancelled) return;
         pushedAt = now();
         chunks.push(pcm);
         if (ear) ear.push(pcm);
         else openNext();
       },
+      /** From here on no service gets anything of the sentence, not even the part another one failed on. */
       cancel() {
+        cancelled = true;
+        chunks.length = 0;
         ear?.cancel();
         ear = null;
+        stopWaiting('');
       },
-      /** The sentence's words; '' when nobody could hear it. */
+      /** The sentence's words; '' when nobody could hear it or it was cancelled. */
       async finish() {
         while (ear) {
           const heardBy = stage;
           try {
-            const text = await ear.finish();
+            const text = await Promise.race([ear.finish(), cancellation]);
+            if (cancelled) return '';
             voiceStages.worked(heardBy.id);
             return spokenWords(text);
           } catch (error) {
+            if (cancelled) return '';
             failed(heardBy, error);
             openNext(tried.has(localStage) ? undefined : voiceStages.find(localStage));
           }
         }
+        if (cancelled) return '';
         logger.warn('[vega] no speech recognition left');
         if (!warned) {
           warned = true;

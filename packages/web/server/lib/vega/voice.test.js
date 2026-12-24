@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { heardBytes, startFakeVoiceServices } from './fake-voice-services.js';
 import { createPhoneHearing } from './phone-hearing.js';
+import { ACK_LINES } from './spoken-reply.js';
 import { TEXT_MODE_LINE } from './stt.js';
 import { createVegaVoice } from './voice.js';
 
@@ -37,7 +38,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-const setup = async ({ behaviour = {}, settings = {}, elevenKey = 'eleven-secret', googleKey = 'google-secret', local = null, fetchImpl } = {}) => {
+const setup = async ({ behaviour = {}, settings = {}, elevenKey = 'eleven-secret', googleKey = 'google-secret', local = null, fetchImpl, speakLocally = async () => LOCAL_SOUND } = {}) => {
   const fake = await startFakeVoiceServices(behaviour);
   const env = { fake, googleLines: [], changes: 0, elevenKey, googleKey, warnings: [] };
   env.settings = { geminiEndpoint: 'vertex', vertexProject: 'p', sttPrimary: 'gemini-3.5-flash', sttFallback: local ? 'whisper-base' : 'text', elevenVoice: 'voiceOne1', ...settings };
@@ -47,7 +48,7 @@ const setup = async ({ behaviour = {}, settings = {}, elevenKey = 'eleven-secret
     googleKey: () => env.googleKey,
     names: () => ['Orman Feneri'],
     dictationService: local ?? undefined,
-    speakLocally: async () => LOCAL_SOUND,
+    speakLocally,
     elevenLabsUrl: fake.url,
     googleUrl: fake.googleUrl,
     onChange: () => (env.changes += 1),
@@ -248,6 +249,15 @@ describe('speaking through the stages', () => {
     expect(Date.now() - startedAt).toBeLessThan(1500);
   });
 
+  it('has the acknowledgements ready in the local voice', async () => {
+    const speakLocally = vi.fn(async () => LOCAL_SOUND);
+    const env = await setup({ elevenKey: null, googleKey: null, speakLocally });
+    await env.voice.speechOut.warm(ACK_LINES);
+    expect(speakLocally).toHaveBeenCalledTimes(ACK_LINES.length);
+    expect(ACK_LINES.map((line) => env.voice.speechOut.speak(line))).toEqual(ACK_LINES.map(() => LOCAL_SOUND));
+    expect(speakLocally).toHaveBeenCalledTimes(ACK_LINES.length);
+  });
+
   it('does not start a half-read line again in another voice', async () => {
     const env = await setup({ behaviour: { dialogue: { dropAfterSound: true } } });
     expect((await env.speak('Bir.')).length).toBe(4800);
@@ -283,6 +293,51 @@ describe('the fallback engine, for private topics', () => {
   });
 });
 
+describe('a sentence dropped by a nap', () => {
+  const after = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const heardBy = (env) => [env.fake.seen.scribe, env.fake.seen.google].flat().map(heardBytes);
+
+  it('goes to no other service while it is being said, though its own fails and sound still comes', async () => {
+    const env = await setup({ behaviour: { scribe: { text: 'x', dropAfter: 4 }, google: { text: 'Sızdı.' } } });
+    const call = await env.call();
+    for (let i = 0; i < 3; i += 1) call.session.sendAudio(loud());
+    await vi.waitFor(() => expect(env.fake.seen.scribe[0]?.audio.length).toBe(3));
+    call.session.discardInput();
+    await after(200);
+    expect(heardBy(env)).toEqual([3 * 3200]);
+    expect(env.fake.seen.google).toHaveLength(0);
+    // What stays open is the speech, which carries no sound of the user.
+    expect(env.fake.seen.scribe[0].closed).toBe(true);
+    expect(env.fake.seen.dialogue.filter(({ closed }) => !closed)).toHaveLength(env.fake.seen.open);
+  });
+
+  it('sends nothing that waited for a connection still being made', async () => {
+    const env = await setup({ behaviour: { scribe: { text: 'x' }, google: { text: 'Sızdı.' } } });
+    const call = await env.call();
+    for (let i = 0; i < 6; i += 1) call.session.sendAudio(loud());
+    call.session.discardInput();
+    await after(300);
+    expect(heardBy(env).reduce((sum, bytes) => sum + bytes, 0)).toBe(0);
+    expect(env.fake.seen.google).toHaveLength(0);
+  });
+
+  it('is not handed on when its final words fail to come, and does not hold up the next line', async () => {
+    const env = await setup({ behaviour: { scribe: { text: 'x', noAnswer: true }, google: { text: 'Sızdı.' } } });
+    const call = await env.call();
+    for (let i = 0; i < 6; i += 1) call.session.sendAudio(loud());
+    for (let i = 0; i < 8; i += 1) call.session.sendAudio(quiet());
+    await vi.waitFor(() => expect(env.fake.seen.scribe[0]?.committed).toBe(true));
+    call.session.discardInput();
+    call.session.speak('Tamam, uyuyorum.');
+    await vi.waitFor(() => expect(call.lines).toEqual(['Tamam, uyuyorum.']));
+    await after(1300);
+    expect(env.fake.seen.google).toHaveLength(0);
+    expect(call.words).toEqual([]);
+    env.fake.behaviour.scribe = { text: 'Buradayım.' };
+    expect((await call.say()).text).toBe('Buradayım.');
+  });
+});
+
 describe('hearing for a phone', () => {
   const phone = async (options) => {
     const env = await setup(options);
@@ -314,6 +369,34 @@ describe('hearing for a phone', () => {
     await hearing.end('b');
     expect(sent).toEqual([{ type: 'hearing.text', id: 'b', text: 'Telefondan.' }]);
     expect(fake.seen.scribe).toHaveLength(0);
+  });
+
+  it('gives no address that was still being fetched when everything was dropped', async () => {
+    const { hearing, sent } = await phone();
+    const asked = hearing.token('t1');
+    hearing.drop();
+    await asked;
+    expect(sent).toEqual([]);
+    await hearing.token('t2');
+    expect(sent).toEqual([expect.objectContaining({ id: 't2', url: expect.any(String) })]);
+  });
+
+  it('drops the sentence Google still works on, and only a new one does not', async () => {
+    const { hearing, sent, fake } = await phone({ behaviour: { google: { text: 'Telefondan.', noAnswer: true } } });
+    hearing.start('a');
+    hearing.audio(loud());
+    void hearing.end('a');
+    await vi.waitFor(() => expect(fake.seen.google[0]?.audio).toHaveLength(1));
+    hearing.drop();
+    await vi.waitFor(() => expect(fake.seen.open).toBe(0));
+    fake.behaviour.google = { text: 'Telefondan.' };
+    hearing.start('b');
+    hearing.audio(loud());
+    const ended = hearing.end('b');
+    hearing.start('c');
+    await ended;
+    expect(sent).toEqual([{ type: 'hearing.text', id: 'b', text: 'Telefondan.' }]);
+    hearing.drop();
   });
 
   it('reports a Google failure once', async () => {

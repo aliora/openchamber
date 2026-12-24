@@ -6,10 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createBroker } from './broker.js';
 import { createConversationLog } from './conversation-log.js';
+import { startFakeVoiceServices } from './fake-voice-services.js';
 import { createJobStore } from './jobs.js';
 import { OWN_WORK_PHRASES, PHRASES } from './narrator-phrases.js';
 import { ACK_LINES } from './spoken-reply.js';
 import { createTodayApprovals } from './today-approvals.js';
+import { createVegaVoice } from './voice.js';
 
 class Client extends EventEmitter {
   readyState = 1;
@@ -57,9 +59,9 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, todayFile, grantAllowed = true, device } = {}) => {
+const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, todayFile, grantAllowed = true, device, createVoice } = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-utterance-'));
-  const voice = new Voice();
+  const voice = createVoice?.() ?? new Voice();
   const turns = [];
   const talker = {
     sessionId: 'ses_t',
@@ -978,6 +980,30 @@ describe('what is heard while handed-over work runs', () => {
     expect(texts().slice(asked.length)).toEqual([expect.stringMatching(/sürüyor/)]);
   });
 
+  it('has no line in between during a nap of hours, and tells the true duration well after waking', async () => {
+    const { work, client, tool, texts, heard, wait } = await start();
+    await work();
+    tool('Bash', { command: './yedek.sh' });
+    await wait(12000);
+    client.say({ type: 'nap', on: true });
+    await wait(3000);
+    const before = texts().length;
+    expect(texts().at(-1)).toBe('Tamam, uyuyorum.');
+    await wait(3 * 60 * 60 * 1000);
+    tool('Bash', { command: 'npm test' });
+    await wait(60000);
+    expect(texts()).toHaveLength(before);
+    client.say({ type: 'nap', on: false });
+    const wokenAt = Date.now();
+    await wait(60000);
+    expect(texts()).toHaveLength(before + 1);
+    expect(texts().at(-1)).not.toMatch(/dakikadır|saattir/);
+    await wait(40000);
+    expect(texts()).toHaveLength(before + 2);
+    expect(texts().at(-1)).toMatch(/^Testleri çalıştırıyorum; iş .*sürüyor\.$/);
+    expect(heard.at(-1).at - wokenAt).toBeGreaterThan(80000);
+  });
+
   it('has nothing about work that was taken back or that the user silenced', async () => {
     const { work, hear, client, texts, wait } = await start();
     await work();
@@ -1103,5 +1129,61 @@ describe('a client that shows the work', () => {
     await giveWork(app);
     tool(app.emit, 't1', 'Bash', { command: 'npm test' });
     expect(app.client.messages.filter(({ type }) => ['work', 'work.card', 'sessions'].includes(type))).toEqual([]);
+  });
+});
+
+describe('the first sound of a line, long before its end', () => {
+  /** One piece of sound, and then a stream that stays open. */
+  const endlessGoogleSpeech = (lines) => async (_url, { body }) => {
+    lines.push(JSON.parse(body).contents[0].parts[0].text);
+    const event = { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/l16; rate=24000', data: Buffer.alloc(4800, 2).toString('base64') } }] } }] };
+    return new Response(new ReadableStream({ start: (stream) => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\r\n\r\n`)) }));
+  };
+
+  const start = async (dialogue) => {
+    const fake = await startFakeVoiceServices({ dialogue });
+    const googleLines = [];
+    const voice = createVegaVoice({
+      settings: () => ({ geminiEndpoint: 'vertex', vertexProject: 'p', sttPrimary: 'gemini-3.5-flash', sttFallback: 'text', elevenVoice: 'voiceOne1' }),
+      elevenLabsKey: () => 'eleven-secret',
+      googleKey: () => 'google-secret',
+      names: () => [],
+      speakLocally: async () => Buffer.alloc(960, 3),
+      elevenLabsUrl: fake.url,
+      googleUrl: fake.googleUrl,
+      onChange: () => {},
+      fetchImpl: endlessGoogleSpeech(googleLines),
+      logger: { info() {}, warn() {} },
+    });
+    const env = await setup({ createVoice: () => voice.createSession() });
+    cleanups.push(async () => {
+      voice.close();
+      await fake.close();
+    });
+    return { ...env, googleLines, elevenLines: () => fake.seen.dialogue.flatMap(({ lines }) => lines) };
+  };
+
+  it.each([
+    ['ElevenLabs', { slow: true }, []],
+    ['Google, after ElevenLabs refused the line', { refuse: { status: 401, body: '{"detail":{"status":"quota_exceeded"}}' } }, ['Loglara bakıyorum.']],
+    ['Google, after ElevenLabs stayed silent', { mute: true }, ['Loglara bakıyorum.']],
+  ])('counts as heard with %s: the work starts and no acknowledgement follows', async (_voice, dialogue, google) => {
+    const { hear, brain, googleLines, elevenLines } = await start(dialogue);
+    const turn = await hear('u1', 'Loglara bak');
+    turn.onSentence('Loglara bakıyorum.');
+    turn.resolve({ status: 'done', text: '', handoff: 'Loglara bak' });
+    await vi.waitFor(() => expect(brain.sent).toEqual(['Loglara bak']), { timeout: 3500 });
+    await new Promise((resolve) => setTimeout(resolve, 4500));
+    expect(googleLines).toEqual(google);
+    expect(elevenLines()).toEqual(google.length > 0 && dialogue.refuse ? [] : ['Loglara bakıyorum.']);
+  }, 12_000);
+
+  it('starts no work while neither voice has made a sound', async () => {
+    const { hear, brain } = await start({ mute: true });
+    const turn = await hear('u1', 'Loglara bak');
+    turn.onSentence('Loglara bakıyorum.');
+    turn.resolve({ status: 'done', text: '', handoff: 'Loglara bak' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(brain.sent).toEqual([]);
   });
 });

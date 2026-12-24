@@ -459,6 +459,74 @@ describe('hearing for a phone', () => {
     expect(client.of('hearing.text')).toEqual([]);
   });
 
+  it('gives no address that was asked for just before the nap', async () => {
+    const { client, phoneVoice, napping } = await setup();
+    let give;
+    phoneVoice.ticket.mockImplementationOnce(() => new Promise((resolve) => (give = resolve)));
+    client.say({ type: 'hearing.token', id: 't1' });
+    await napping();
+    give('wss://hearing.example/one-use');
+    await settle();
+    expect(client.of('hearing.token')).toEqual([]);
+  });
+
+  it('hears nothing from a phone that comes back during the nap, and hears again after it', async () => {
+    const { client, join, google, phoneVoice, napping } = await setup();
+    await napping();
+    client.emit('close');
+    const again = join('phone');
+    expect(again.of('state').at(-1).nap).toEqual({ since: expect.any(Number) });
+    again.say({ type: 'wake', rejoin: true });
+    again.say({ type: 'hearing.token', id: 't1' });
+    again.say({ type: 'hearing.start', id: 's1' });
+    again.sound();
+    await settle();
+    expect(google).toHaveLength(0);
+    expect(phoneVoice.ticket).not.toHaveBeenCalled();
+    again.say({ type: 'nap', on: false });
+    again.say({ type: 'hearing.start', id: 's2' });
+    again.sound();
+    await vi.waitFor(() => expect(google[0]?.heard).toBe(1));
+  });
+
+  it('passes the sound of a browser to no service during a nap, muted, unmuted or connected anew', async () => {
+    const { join, voice, client } = await setup();
+    const heard = vi.spyOn(voice, 'sendAudio');
+    client.emit('close');
+    const browser = join('tab', []);
+    browser.say({ type: 'wake' });
+    browser.sound();
+    expect(heard).toHaveBeenCalledTimes(1);
+    browser.say({ type: 'nap', on: true });
+    await vi.waitFor(() => expect(browser.of('state').at(-1).nap).not.toBeNull());
+    expect(voice.discarded).toBe(1);
+    browser.sound();
+    browser.say({ type: 'mic', on: false });
+    browser.say({ type: 'mic', on: true });
+    browser.sound();
+    browser.emit('close');
+    const again = join('tab', []);
+    again.sound();
+    again.say({ type: 'wake', rejoin: true });
+    again.sound();
+    await settle();
+    expect(heard).toHaveBeenCalledTimes(1);
+    again.say({ type: 'nap', on: false });
+    await vi.waitFor(() => expect(again.of('state').at(-1).nap).toBeNull());
+    again.sound();
+    // Nothing of the nap was kept and sent afterwards.
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the microphone of Gemini still during a nap', async () => {
+    const { client, voice, napping } = await setup();
+    await napping();
+    voice.discardInput = undefined;
+    const heard = vi.spyOn(voice, 'sendAudio');
+    client.say({ type: 'mic', on: false });
+    expect(heard).not.toHaveBeenCalled();
+  });
+
   it('lets go of the sentence when the phone is gone', async () => {
     const { client, google } = await setup();
     client.say({ type: 'hearing.start', id: 's1' });

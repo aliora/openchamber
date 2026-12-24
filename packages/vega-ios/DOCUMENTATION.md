@@ -117,7 +117,8 @@ are listed in the script; `story` plays a whole piece of work from the question 
   during the nap is neither sent nor kept (`NapEar`). Only the order to wake is looked for, with the same words as
   `nap-words.js`. The order, the button on the island and the button of the live notification all send `nap` off.
   Outside a call the microphone is closed, so only the button wakes Vega.
-  No service hears anything during a nap: dictation alone listens for the order.
+  No service hears anything during a nap, from the tap on "Uyut" and before the host confirms it: dictation alone listens
+  for the order. After a reconnect the services wait until the host has said whether Vega naps.
 - A nap belongs to the server, so it outlives a dropped connection and a restarted app. With a server that leaves `nap`
   out of its state the app does not offer one.
 - A nap in a call keeps the microphone and the echo canceller on, and dictation runs whenever somebody near it talks, so

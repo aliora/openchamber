@@ -81,7 +81,17 @@ const APP = ['utterance', 'work', 'media', 'nap', 'confirm', 'phone', 'chats'];
 /** What build 4 of the app told about itself. */
 const OLD_APP = ['utterance', 'work'];
 
-const setup = async ({ createVoice, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-broker-chats-')), capabilities = ['work', 'confirm', 'chats'] } = {}) => {
+/** A fast model that leaves everything to the brain. */
+const handingTalker = () => ({
+  sessionId: 'ses_t',
+  warm: async () => {},
+  cancel: async () => {},
+  forget: async () => {},
+  onEvent() {},
+  say: async ({ text }) => ({ status: 'done', text: '', handoff: text }),
+});
+
+const setup = async ({ createVoice, talker, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-broker-chats-')), capabilities = ['work', 'confirm', 'chats'] } = {}) => {
   const voice = createVoice?.() ?? new Voice();
   let hub;
   const sent = [];
@@ -136,6 +146,7 @@ const setup = async ({ createVoice, dir = fs.mkdtempSync(path.join(os.tmpdir(), 
     },
     createFallback: () => voice,
     brain,
+    talker,
     speechOut: { warm: async () => {} },
     jobs,
     hosts,
@@ -147,6 +158,7 @@ const setup = async ({ createVoice, dir = fs.mkdtempSync(path.join(os.tmpdir(), 
     napPath: path.join(dir, 'nap.json'),
     phoneQueueFile: path.join(dir, 'phone-queue.json'),
     logger: silent,
+    now: () => Date.now(),
   });
   let stopped = false;
   const stop = async () => {
@@ -492,6 +504,29 @@ describe('work of a chat that is not on the screen', () => {
     expect(voice.spoken).toHaveLength(said);
     expect(client.screen()).toEqual([]);
   }, 10_000);
+
+  it('has no line in between until the user is back in its chat', async () => {
+    const { ask, call, move, event, voice, chats } = await setup({ capabilities: APP, talker: handingTalker() });
+    await call();
+    const first = chats.activeId;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      await ask('Raporu gönder');
+      event('session.execution.started', 'ses_1');
+      event('session.tool.input.started', 'ses_1', { id: 't1', name: 'Bash' });
+      event('session.tool.called', 'ses_1', { id: 't1', input: { command: './yedek.sh' } });
+      await vi.advanceTimersByTimeAsync(5000);
+      await move('chat.new');
+      const said = voice.spoken.length;
+      await vi.advanceTimersByTimeAsync(80_000);
+      expect(voice.spoken).toHaveLength(said);
+      await move('chat.open', { id: first });
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect(voice.spoken.slice(said)).toEqual([expect.stringContaining('dakikadır sürüyor')]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('writes the answer of the phone into the chat that asked for it', async () => {
     const { ask, move, event, broker, client, chats } = await setup({ capabilities: APP });

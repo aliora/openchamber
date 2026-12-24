@@ -66,7 +66,7 @@ final class Conversation {
     private(set) var nap: Nap? {
         didSet {
             napEar.isNapping = nap != nil
-            if nap != nil { listener.services?.cancel() }
+            if nap != nil { keepSoundHere() }
         }
     }
     /// False with a host that does not know the nap yet.
@@ -122,7 +122,13 @@ final class Conversation {
     }
 
     /// The host has none when it is set to hear on its own machine only.
-    private var mayUseServices: Bool { nap == nil && isOnline && voiceStages?.hearing != nil }
+    private var mayUseServices: Bool { napEar.isAwake && isOnline && voiceStages?.hearing != nil }
+    /// Nothing more of what is being said goes to a service, and none is made ready.
+    private func keepSoundHere() {
+        listener.services?.cancel()
+        hearingAddress.stop()
+    }
+
     private var isWorking: Bool { voice == .thinking || chat.currentWork != nil || (chat.cards == nil && chat.jobs.contains { $0.status == "running" }) }
     private var isWaiting: Bool { question != nil || approval.item != nil || chat.currentWork?.status == .waiting }
     var isVegaAudible: Bool { audio.player.isAudible }
@@ -314,7 +320,11 @@ final class Conversation {
 
     /// Awake at once here, so that what is said right after the order is already heard.
     func setNap(_ on: Bool) {
-        if send(.nap(on: on)), !on { nap = nil }
+        guard send(.nap(on: on)) else { return }
+        napEar.isOrdered = on
+        if on { return keepSoundHere() }
+        nap = nil
+        if isInCall, mayUseServices { hearingAddress.renew() }
     }
 
     func interrupt() {
@@ -385,6 +395,10 @@ final class Conversation {
     // MARK: - The host
 
     private func opened() {
+        // Another device may have begun a nap meanwhile, so the services wait for the host's word.
+        voiceStages = nil
+        napEar.isOrdered = false
+        keepSoundHere()
         if isInCall {
             connection.send(.wake(rejoin: isAwake))
             isAwake = false
@@ -460,6 +474,7 @@ final class Conversation {
     }
 
     private func stateChanged(_ state: StateMessage) {
+        let couldUseServices = mayUseServices
         voice = state.state
         voiceStages = state.voiceStages
         canSendFiles = state.files == true
@@ -469,6 +484,7 @@ final class Conversation {
             audio.player.resume()
         }
         (nap, canNap) = (state.nap, state.canNap)
+        if isInCall, !couldUseServices, mayUseServices { hearingAddress.renew() }
         voiceProblem = state.voiceAvailable ? nil : state.reason ?? "Ses şu an kapalı."
         if mustResend {
             mustResend = false

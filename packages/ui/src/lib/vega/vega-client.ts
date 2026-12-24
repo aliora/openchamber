@@ -102,6 +102,7 @@ const serverMessageSchema = z.discriminatedUnion('type', [
     voiceAvailable: z.boolean(),
     voiceEngine: voiceEngineSchema.optional(),
     voiceStages: voiceStagesSchema.optional().catch(undefined),
+    nap: z.object({ since: z.number() }).nullish(),
     reason: z.string().optional(),
     grantAvailable: z.boolean().optional(),
     autoApprove: z.boolean().optional(),

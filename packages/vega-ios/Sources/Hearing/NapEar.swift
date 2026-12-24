@@ -5,14 +5,21 @@ struct NapEar {
     enum Verdict: Equatable { case forVega, keptHere, wakes }
 
     var isNapping = false {
-        didSet { if isNapping { keepsSentence = true } }
+        didSet { if isNapping { (keepsSentence, isOrdered) = (true, false) } }
+    }
+    /// The owner sent Vega to sleep and the host has not confirmed it yet. An older state may still say it is awake.
+    var isOrdered = false {
+        didSet { if isOrdered { keepsSentence = true } }
     }
     private var keepsSentence = false
 
+    /// Sound may go to a service only then.
+    var isAwake: Bool { !isNapping && !isOrdered }
+
     mutating func hear(_ event: Listener.Event) -> Verdict {
-        if case .began = event { keepsSentence = isNapping }
+        if case .began = event { keepsSentence = !isAwake }
         guard keepsSentence else { return .forVega }
-        if isNapping, case .ended(_, let text) = event, WakeWord.isHeard(in: text) { return .wakes }
+        if !isAwake, case .ended(_, let text) = event, WakeWord.isHeard(in: text) { return .wakes }
         return .keptHere
     }
 }

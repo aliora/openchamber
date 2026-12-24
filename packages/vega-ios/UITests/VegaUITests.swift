@@ -226,7 +226,7 @@ final class VegaUITests: XCTestCase {
         sleep(1)
         shoot("oturumlar")
         app.buttons["Kapat"].tap()
-        for (scene, name) in [("long", "uzun-baslik"), ("error", "hata"), ("waiting", "seni-bekliyor"), ("done", "bitti-kapali")] {
+        for (scene, name) in [("longWork", "uzun-baslik"), ("error", "hata"), ("waiting", "seni-bekliyor"), ("done", "bitti-kapali")] {
             try show(scene)
             shoot(name)
         }

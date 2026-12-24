@@ -161,6 +161,11 @@ export function createWorkCards({ publish, save, saved = [], now = Date.now }) {
       return [...running.values()].at(-1)?.text ?? null;
     },
 
+    /** When the work that goes on was given, null without any. */
+    openSince() {
+      return (active ?? queue[0])?.startedAt ?? null;
+    },
+
     /** `id` closes work that failed before it began. */
     workEnded(status, id) {
       const card = id ? cards.get(id) : active;
