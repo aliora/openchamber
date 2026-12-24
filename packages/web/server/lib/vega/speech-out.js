@@ -40,7 +40,7 @@ const readAhead = (source, stop) => {
 
 /**
  * Speech for Vega's lines through the voices in their order: a voice that fails before its first sound hands the line
- * to the next one. Only the lines warmed up front (the acknowledgements) are cached, so brain replies do not grow memory.
+ * to the next one. Only the lines warmed up front (the acknowledgements) are cached, each voice's own apart, so brain replies do not grow memory.
  *
  * @param {{ voiceStages: ReturnType<typeof import('./voice-stages.js').createVoiceStages>,
  *   voices: Record<string, { speak: (text: string, signal: AbortSignal) => AsyncIterable<Buffer>, warms?: boolean, firstSoundMs?: number }>,
@@ -99,6 +99,16 @@ export function createSpeechOut({ voiceStages, voices, logger = console }) {
     }
   };
 
+  const warmWith = async (stage, lines) => {
+    for (const line of lines) {
+      if (cached(stage, line)) continue;
+      const pieces = [];
+      for await (const piece of speakWith(voices[stage.id], line, new AbortController().signal)) pieces.push(piece);
+      voiceStages.worked(stage.id);
+      cache.set(cacheKey(stage, line), Buffer.concat(pieces));
+    }
+  };
+
   return {
     /** The line's sound: a Buffer when it is cached, otherwise its pieces as they are made. */
     speak(text) {
@@ -108,20 +118,22 @@ export function createSpeechOut({ voiceStages, voices, logger = console }) {
       const stop = new AbortController();
       return readAhead(streamed(text, stop.signal), () => stop.abort());
     },
+    /** A voice that fails leaves the lines to the next one, so they are ready in the voice that speaks from here on. */
     async warm(lines) {
-      const stage = voiceStages.pick();
-      if (!stage || !voices[stage.id].warms) return;
-      for (const line of lines) {
-        if (cached(stage, line)) continue;
-        const pieces = [];
+      const tried = new Set();
+      let failure = null;
+      for (;;) {
+        const stage = voiceStages.pick(tried);
+        if (!stage) throw failure ?? new Error('no voice can speak');
+        if (!voices[stage.id].warms) return;
+        tried.add(stage.id);
         try {
-          for await (const piece of speakWith(voices[stage.id], line, new AbortController().signal)) pieces.push(piece);
+          await warmWith(stage, lines);
+          return;
         } catch (error) {
           voiceStages.failed(stage.id, error);
-          throw error;
+          failure = error;
         }
-        voiceStages.worked(stage.id);
-        cache.set(cacheKey(stage, line), Buffer.concat(pieces));
       }
     },
   };

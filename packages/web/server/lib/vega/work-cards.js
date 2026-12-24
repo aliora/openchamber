@@ -156,6 +156,11 @@ export function createWorkCards({ publish, save, saved = [], now = Date.now }) {
       if (active && finishAll(running)) settle(active);
     },
 
+    /** What the work does right now, null between two steps. */
+    runningStep() {
+      return [...running.values()].at(-1)?.text ?? null;
+    },
+
     /** `id` closes work that failed before it began. */
     workEnded(status, id) {
       const card = id ? cards.get(id) : active;

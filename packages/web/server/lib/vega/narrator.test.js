@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createNarrator, clusterForTool } from './narrator.js';
-import { BANNED_PATTERNS, PHRASES, formatPermission } from './narrator-phrases.js';
+import { BANNED_PATTERNS, OWN_WORK_PHRASES, PHRASES, formatPermission, formatWait } from './narrator-phrases.js';
 
 const setup = ({ quiet = () => true } = {}) => {
   const spoken = [];
@@ -20,7 +20,7 @@ const LOG_READ = { type: 'tool', toolName: 'bash', input: { command: 'tail -n 50
 
 describe('narrator phrases', () => {
   it('contain no banned honesty patterns', () => {
-    for (const line of Object.values(PHRASES).flat()) {
+    for (const line of [PHRASES, OWN_WORK_PHRASES].flatMap((phrases) => Object.values(phrases).flat())) {
       for (const pattern of BANNED_PATTERNS) {
         expect(line).not.toMatch(pattern);
       }
@@ -28,9 +28,35 @@ describe('narrator phrases', () => {
   });
 
   it('keep the long-job line free of time estimates', () => {
-    for (const line of PHRASES.long) {
+    for (const line of [...PHRASES.long, ...OWN_WORK_PHRASES.long]) {
       expect(line).not.toMatch(/\d|saniye|dakika/i);
     }
+  });
+});
+
+describe('formatWait', () => {
+  const MINUTE = 60000;
+  it.each([
+    [0.7, 'yarım dakikadır'],
+    [1.1, 'bir dakikadır'],
+    [1.75, 'bir buçuk dakikadır'],
+    [2, 'iki dakikadır'],
+    [10.9, 'on dakikadır'],
+    [23, 'yirmi üç dakikadır'],
+    [60, 'bir saattir'],
+    [135, 'iki saat on beş dakikadır'],
+  ])('says %s minutes as "%s"', (minutes, words) => {
+    expect(formatWait({ step: null, elapsedMs: minutes * MINUTE })).toBe(`İş ${words} sürüyor; bitince söylerim.`);
+  });
+
+  it.each([
+    ['Disk alanına bakıyor', 'Disk alanına bakıyorum; iş bir dakikadır sürüyor.'],
+    ['Komut çalıştırıyor', 'Komutun bitmesini bekliyorum; iş bir dakikadır sürüyor.'],
+    ['Yardımcı çalıştırıyor: audit the log', 'Yardımcı çalıştırıyorum; iş bir dakikadır sürüyor.'],
+    ['Araç kullanıyor', 'İş bir dakikadır sürüyor; bitince söylerim.'],
+    [null, 'İş bir dakikadır sürüyor; bitince söylerim.'],
+  ])('says the step "%s" in the first person', (step, line) => {
+    expect(formatWait({ step, elapsedMs: MINUTE })).toBe(line);
   });
 });
 
@@ -249,5 +275,73 @@ describe('createNarrator', () => {
     narrator.observe('r1', { type: 'form', title: 'x' });
 
     expect(kinds()).toEqual(['start', 'done']);
+  });
+
+  describe('for work of Vega herself', () => {
+    const FILE_READ = { type: 'tool', toolName: 'Read', input: { file_path: '/w/a.js' } };
+    const start = (options) => {
+      const env = setup(options);
+      env.narrator.requestStarted('r1', { acknowledged: true, ownWork: true });
+      return { ...env, since: Date.now() };
+    };
+
+    it('breaks every silence of long work, less often after minutes, and never with the same words', () => {
+      const { narrator, spoken, since } = start();
+      for (let second = 0; second < 600; second += 5) {
+        narrator.observe('r1', { type: 'step' });
+        narrator.observe('r1', { type: 'tool', toolName: 'Bash', input: { command: 'ls' } });
+        vi.advanceTimersByTime(5000);
+      }
+      expect(spoken[0]).toEqual({ text: OWN_WORK_PHRASES.long[0], kind: 'long', at: since + 25000 });
+      expect(spoken.map(({ at }) => (at - since) / 1000)).toEqual([25, 65, 105, 145, 205, 265, 325, 415, 505, 595]);
+      expect(new Set(spoken.map(({ text }) => text)).size).toBe(spoken.length);
+    });
+
+    it('says a real step once early and later only when it changes', () => {
+      const { narrator, spoken, since } = start();
+      const at = [];
+      for (let second = 0; second < 120; second += 2) {
+        narrator.observe('r1', second < 70 ? FILE_READ : LOG_READ);
+        vi.advanceTimersByTime(2000);
+      }
+      for (const line of spoken) at.push([line.kind, (line.at - since) / 1000]);
+      expect(at).toEqual([['progress', 10], ['long', 25], ['long', 65], ['milestone', 96]]);
+      expect(OWN_WORK_PHRASES.files).toContain(spoken[0].text);
+      expect(OWN_WORK_PHRASES.logs).toContain(spoken[3].text);
+    });
+
+    it('names a first real step that comes late', () => {
+      const { narrator, spoken } = start();
+      vi.advanceTimersByTime(15000);
+      narrator.observe('r1', FILE_READ);
+      expect(OWN_WORK_PHRASES.files).toContain(spoken[0]?.text);
+    });
+
+    it('says one line, not two, when both waited for quiet', () => {
+      let quiet = false;
+      const { spoken } = start({ quiet: () => quiet });
+      vi.advanceTimersByTime(60000);
+      quiet = true;
+      vi.advanceTimersByTime(30000);
+      expect(spoken).toHaveLength(1);
+    });
+
+    it('keeps the line for long work until it is quiet, and forgets it when the work ends', () => {
+      let quiet = false;
+      const { narrator, kinds } = start({ quiet: () => quiet });
+      vi.advanceTimersByTime(60000);
+      expect(kinds()).toEqual([]);
+      quiet = true;
+      vi.advanceTimersByTime(500);
+      expect(kinds()).toEqual(['long']);
+      quiet = false;
+      narrator.cancel('r1');
+      narrator.requestStarted('r2', { acknowledged: true, ownWork: true });
+      vi.advanceTimersByTime(60000);
+      narrator.cancel('r2');
+      quiet = true;
+      vi.advanceTimersByTime(60000);
+      expect(kinds()).toEqual(['long']);
+    });
   });
 });

@@ -111,6 +111,7 @@ export function createVegaVoice({ settings, elevenLabsKey, googleKey, names, dic
         },
       },
       [LOCAL]: {
+        warms: true,
         async *speak(text) {
           yield await speakLocally(text);
         },

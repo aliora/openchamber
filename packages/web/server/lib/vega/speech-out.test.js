@@ -12,7 +12,7 @@ const collect = async (sound) => {
   return Buffer.concat(pieces).toString();
 };
 
-const setup = ({ first, warms = true, firstSoundMs }) => {
+const setup = ({ first, warms = true, firstSoundMs, now }) => {
   const speakFirst = vi.fn(first);
   const speakLocal = vi.fn(async function* (text) {
     yield Buffer.from(`local:${text}`);
@@ -21,8 +21,8 @@ const setup = ({ first, warms = true, firstSoundMs }) => {
     { id: 'first', label: 'İlk' },
     { id: 'local', label: 'yerel ses' },
   ];
-  const voiceStages = createVoiceStages({ title: 'Konuşma', stages: () => stages });
-  const speechOut = createSpeechOut({ voiceStages, voices: { first: { speak: speakFirst, warms, firstSoundMs }, local: { speak: speakLocal } }, logger: quiet });
+  const voiceStages = createVoiceStages({ title: 'Konuşma', stages: () => stages, now });
+  const speechOut = createSpeechOut({ voiceStages, voices: { first: { speak: speakFirst, warms, firstSoundMs }, local: { speak: speakLocal, warms: true } }, logger: quiet });
   return { speechOut, speakFirst, speakLocal, voiceStages };
 };
 
@@ -87,7 +87,27 @@ describe('createSpeechOut', () => {
     expect(voiceStages.status().note).toBeNull();
   });
 
-  it('does not warm a voice of this machine', async () => {
+  it('keeps the warmed lines of the local voice for when the first cannot speak, and warms them in the first voice later', async () => {
+    let clock = 0;
+    const { speechOut, speakFirst, speakLocal } = setup({
+      now: () => clock,
+      // eslint-disable-next-line require-yield
+      first: async function* () {
+        throw new Error('no connection');
+      },
+    });
+    await speechOut.warm(ACK_LINES);
+    expect(speakLocal).toHaveBeenCalledTimes(ACK_LINES.length);
+    clock = 5000;
+    expect(speechOut.speak(ACK_LINES[0])).toEqual(Buffer.from(`local:${ACK_LINES[0]}`));
+    expect(speakLocal).toHaveBeenCalledTimes(ACK_LINES.length);
+    clock = 60_000;
+    speakFirst.mockImplementation(says);
+    await speechOut.warm(ACK_LINES);
+    expect(speechOut.speak(ACK_LINES[0])).toEqual(Buffer.from(`first:${ACK_LINES[0]}`));
+  });
+
+  it('does not warm a voice that is not to be warmed', async () => {
     const { speechOut, speakFirst } = setup({ first: says, warms: false });
     await speechOut.warm(ACK_LINES);
     expect(speakFirst).not.toHaveBeenCalled();

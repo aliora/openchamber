@@ -634,10 +634,19 @@ capability ends the nap, because its call button is the only one it has.
 - A line whose cloud voice fails goes to the local voice, and back to the cloud
   when the local one cannot speak, for example while its model downloads. A
   part that got no voice is skipped; the parts after it are still spoken.
-- For these clients a wait is silent and shown by the state `thinking`, which also
-  lasts while the brain works. If nothing at all was heard 4 s after the sentence
-  ended, one `ack` line is said, never a second one in the turn. The narrator's
-  progress lines are not said for work the fast session handed over.
+- For these clients a wait is shown by the state `thinking`, which also lasts while
+  the brain works. One `ack` line is said when nothing at all was heard 4 s after the
+  sentence ended, or at once when the fast session hands work over without a word of
+  its own. A turn has one heard `ack`; one that is withdrawn before its audio
+  starts does not count.
+- While the brain works for such a client, the narrator says few lines
+  (`ownWork`): the step after 10 s when it reads files or logs or connects to a
+  machine, once after 25 s that the work goes on, and later a changed step, 30 s
+  or more after the line before it. When nothing at all was heard for 40 s (60 s once
+  the work is 2 minutes old, 90 s after 5 minutes), `formatWait` says the step running
+  now and how long the work has taken. They wait while the user speaks, while the fast session answers
+  and while a permission or question is open. The end of the work, `interrupt` and
+  work taken back cancel them; one not heard yet is not said before the answer.
 - Handed-over work starts once the answer is heard, or at once when nothing
   announced it. Every sentence from the same client before that joins the one
   before it: the old answer is dropped and all parts are answered as one, on
@@ -800,6 +809,16 @@ A model writing progress lines adds latency and invents causes. Fixed phrase
 pools tied to real events can be tested for honesty (`BANNED_PATTERNS`) and for
 repetition. There is no "found it" cluster: v1 cannot tell whether the job found
 what was asked, so it never claims to.
+
+### Why handed-over work is not silent
+
+The state `thinking` is only visible, and the user of a voice client often does
+not look at the screen: work of a minute or more sounded like a lost connection.
+The lines for other jobs were too many for this. "Çalışıyor." and "Yeni bir adıma
+geçti." say nothing about the work, so `OWN_WORK_PHRASES` has no such lines. One command of
+minutes brings no new step, so the limit on silence counts from the last sound the
+user heard and does not wait for an event. Its line holds only what is known: the step
+the card shows and the time passed, rounded down.
 
 ### Why injection uses `clientContent` with a `realtimeInput.text` fallback
 
