@@ -317,6 +317,8 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.buttons["Görüşmeyi bitir"].waitForExistence(timeout: 10))
         XCTAssertFalse(wake.exists)
         app.buttons["Görüşmeyi bitir"].tap()
+        // The next test starts from the jobs, not from this work.
+        try show("talk")
     }
 
     /// The approval card on every way out. Face ID is answered from outside, see `faceID`.
