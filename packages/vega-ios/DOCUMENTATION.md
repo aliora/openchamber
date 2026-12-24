@@ -119,6 +119,8 @@ are listed in the script; `story` plays a whole piece of work from the question 
 - A notice about another chat leads there. One about a result goes away by itself, one about an approval stays until that
   chat is opened or no longer waits.
 - The top bar is opaque: text that scrolls under it must not mix with its words.
+- A question card taller than the screen opens from its top, not from the end the conversation follows.
+
 - Vega's new lines appear word by word, at the pace of the voice in a call. Lines from the history appear at once.
 - The live notification starts and ends with a call. The app updates it locally, without push. It turns stale 90 seconds
   after the last update, so a killed app does not leave a call on the lock screen.

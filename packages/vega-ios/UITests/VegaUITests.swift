@@ -468,6 +468,8 @@ final class VegaUITests: XCTestCase {
         try show("yesNo")
         XCTAssert(app.buttons["Evet, hazırla"].waitForExistence(timeout: 10))
         XCTAssertFalse(line("Vega: Bugün için").exists)
+        let header = app.staticTexts["Deneme bilgisayarı"]
+        XCTAssertGreaterThan(app.staticTexts["Bugün için kısa bir hatırlatma maili hazırlayayım mı?"].frame.minY, header.frame.maxY)
         shoot("\(name)-evet-hayir")
         app.buttons["Evet, hazırla"].tap()
         XCTAssert(line("Vega: Yanıtın iletildi: Evet, hazırla").waitForExistence(timeout: 5))
@@ -477,6 +479,7 @@ final class VegaUITests: XCTestCase {
 
         try show("choice")
         XCTAssert(app.buttons["Yarın sabah, Saat dokuzda"].waitForExistence(timeout: 10))
+        XCTAssertGreaterThan(app.staticTexts["Raporu ne zaman göndereyim?"].frame.minY, header.frame.maxY)
         shoot("\(name)-secenekli")
         app.buttons["Yarın sabah, Saat dokuzda"].tap()
         XCTAssert(line("Vega: Yanıtın iletildi: Yarın sabah").waitForExistence(timeout: 5))
@@ -494,10 +497,11 @@ final class VegaUITests: XCTestCase {
         try show("form")
         let send = app.buttons["send-answers"]
         XCTAssert(send.waitForExistence(timeout: 10))
+        XCTAssertGreaterThan(app.staticTexts["Hangi renk kullanılsın?"].frame.minY, header.frame.maxY)
         XCTAssertFalse(send.isEnabled)
         shoot("\(name)-cok-sorulu")
         let color = app.buttons["Mavi, Öteki ekranlarla aynı"]
-        while !color.isHittable { app.scrollViews.firstMatch.swipeDown(velocity: .slow) }
+        for _ in 0..<6 where !color.isHittable || color.frame.minY < header.frame.maxY + 12 { app.scrollViews.firstMatch.swipeDown(velocity: .slow) }
         color.tap()
         XCTAssert(app.staticTexts["Koyu temada da mavi mi olsun?"].waitForExistence(timeout: 5))
         for page in ["Ödeme", "Ayarlar"] {
