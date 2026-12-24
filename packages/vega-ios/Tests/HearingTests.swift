@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import Vega
@@ -104,5 +105,35 @@ struct SentenceCutterTests {
     @Test mutating func whatTheEchoCancellerLeavesDoesNotCutVegaOff() {
         #expect(play(0.025, for: 2, vega: true).isEmpty)
         #expect(play(0.1, for: 0.2, vega: true) == [.began])
+    }
+}
+
+@MainActor
+struct ListenerTests {
+    private func chunk(_ level: Float) -> AudioChunk {
+        let buffer = AVAudioPCMBuffer(pcmFormat: AudioChunker.format, frameCapacity: 800)!
+        buffer.frameLength = 800
+        return AudioChunk(buffer: buffer, level: level)
+    }
+
+    @Test func aHalfHeardSentenceEndsWhenTheEarCloses() {
+        let listener = Listener()
+        var events: [Listener.Event] = []
+        listener.onEvent = { events.append($0) }
+        for _ in 0..<20 { listener.feed(chunk(0.001), vegaAudible: false) }
+        for _ in 0..<4 { listener.feed(chunk(0.2), vegaAudible: false) }
+        #expect(events.count == 1)
+        listener.closeEar()
+        guard case .began(let id, _) = events.first else { return #expect(Bool(false), "nobody was heard") }
+        #expect(events.last == .ended(id: id, text: ""))
+        #expect(events.count == 2)
+    }
+
+    @Test func soundWithoutALevelBeginsNothing() {
+        let listener = Listener()
+        var events: [Listener.Event] = []
+        listener.onEvent = { events.append($0) }
+        for _ in 0..<20 { listener.feed(chunk(0.2).silenced, vegaAudible: false) }
+        #expect(events.isEmpty)
     }
 }

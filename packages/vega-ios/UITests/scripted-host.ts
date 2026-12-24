@@ -239,6 +239,11 @@ const scenes = {
   listening: () => setState('listening'),
   thinking: () => setState('thinking'),
   speaking: async () => sayResult(await voice()),
+  longSpeech: async () => {
+    const sentence = await voice();
+    await sayResult(sentence);
+    for (let count = 1; count < 8; count += 1) phones.forEach((phone) => phone.send(sentence));
+  },
   nap: () => setNap({ since: Date.now() }),
   timedNap: () => setNap({ since: Date.now(), until: new Date().setHours(23, 30, 0, 0) }),
   awake: () => setNap(null),
@@ -309,6 +314,8 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
       return state('listening');
     case 'sleep':
       return state('asleep');
+    case 'interrupt':
+      return state('listening');
     case 'approve':
       ask(null);
       return say('narrator', message.decision === 'approve' ? `Onayın geldi, iş sürüyor. ${message.scope ?? 'once'} ${message.method}` : 'Reddettin, iş durdu.');

@@ -38,6 +38,8 @@ final class Conversation {
     private(set) var voice = VoiceState.asleep
     private(set) var isMuted = false
     private(set) var isSpeakerOff = false
+    /// Vega speaks and the microphone would hear only her, so what the user says now is lost.
+    private(set) var isDeaf = false
     private(set) var isMicrophoneDenied = false
     private(set) var micLevel: Float = 0
     private(set) var voiceLevel: Float = 0
@@ -106,6 +108,8 @@ final class Conversation {
         connection.onOpen = { [weak self] in self?.opened() }
         connection.onFrame = { [weak self] in self?.receive($0) }
         audio.onChunk = { [weak self] in self?.hear($0) }
+        audio.isMidTurn = { [weak self] in self.map { $0.voice == .speaking && $0.isOnline && !$0.isSpeakerOff } ?? false }
+        audio.onDeaf = { [weak self] in self?.deafnessChanged($0) }
         audio.player.onLevel = { [weak self] in self?.voiceLevel = $0 }
         let services = ServiceHearing(isAllowed: { [weak self] in self?.mayUseServices ?? false }, open: { [hearingAddress, weak connection] stage, id in
             switch stage {
@@ -117,6 +121,7 @@ final class Conversation {
         listener.services = services
         listener.onEvent = { [weak self] in self?.heard($0) }
         CallButtons.toggleMicrophone = { [weak self] in self?.toggleMute() }
+        CallButtons.silence = { [weak self] in self?.interrupt() }
         CallButtons.end = { [weak self] in self?.endCall() }
         CallButtons.wake = { [weak self] in self?.setNap(false) }
     }
@@ -147,7 +152,7 @@ final class Conversation {
 
     private var notificationState: CallActivity.ContentState {
         if phase == .napping { return CallActivity.ContentState(phase: .napping, isMuted: isMuted, napDetail: napDetail) }
-        return CallActivity.ContentState(phase: phase, isMuted: isMuted, work: chat.currentWork.map {
+        return CallActivity.ContentState(phase: phase, isMuted: isMuted, isDeaf: isDeaf, work: chat.currentWork.map {
             CallActivity.Work(title: CallActivity.publicStep($0.title) ?? "Bir iş sürüyor", step: $0.currentStep.flatMap { CallActivity.publicStep($0.text) },
                               stepCount: $0.stepCount, startedAt: $0.started)
         })
@@ -155,7 +160,7 @@ final class Conversation {
 
     var avatar: AvatarState {
         guard isInCall, connection.status == .online else { return .asleep }
-        if audio.player.isAudible { return .speaking }
+        if audio.player.isAudible || isDeaf { return .speaking }
         if nap != nil { return .napping }
         return switch voice {
         case .asleep, .connecting: .asleep
@@ -331,6 +336,8 @@ final class Conversation {
         guard audio.player.isAudible || voice == .speaking else { return }
         audio.player.flush()
         connection.send(.interrupt)
+        // The host's word for it takes a moment, and the microphone waits for the end of the turn.
+        if voice == .speaking { voice = .listening }
     }
 
     private func stopCall() {
@@ -352,6 +359,13 @@ final class Conversation {
         listener.feed(chunk, vegaAudible: audio.player.isAudible)
     }
 
+    private func deafnessChanged(_ isDeaf: Bool) {
+        self.isDeaf = isDeaf
+        guard isDeaf else { return }
+        micLevel = 0
+        listener.closeEar()
+    }
+
     private func heard(_ event: Listener.Event) {
         let verdict = napEar.hear(event)
         if verdict == .wakes { setNap(false) }
@@ -363,10 +377,12 @@ final class Conversation {
         let message: ClientMessage?
         switch event {
         case .began(let id, let startedAt):
-            audio.player.pause()
+            audio.player.pause(beforehand: audio.takesTurns)
             message = spoken.began(id: id, at: startedAt)
         case .words(let id, let text):
             audio.player.flush()
+            // A late word of hers would close the microphone in the middle of the sentence.
+            if audio.takesTurns { audio.player.pause(beforehand: true) }
             message = spoken.heard(text, id: id)
         case .noise(let id):
             audio.player.resume()

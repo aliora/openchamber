@@ -8,9 +8,17 @@ import UIKit
 final class CallAudio {
     private static let bluetoothPatience = 25
     private static let mostSwitches = 4
+    /// Speakers without a wire play later than they tell.
+    private static let wirelessLatency: TimeInterval = 0.3
 
     let player = VoicePlayer()
     var onChunk: (AudioChunk) -> Void = { _ in }
+    /// Whether the microphone rests because Vega speaks.
+    var onDeaf: (Bool) -> Void = { _ in }
+    /// Whether more of what she says is on its way.
+    var isMidTurn: () -> Bool = { false }
+    /// The microphone would hear Vega, so it rests while she speaks.
+    private(set) var takesTurns = false
 
     private var engine = AVAudioEngine()
     private var plan = SoundPlan()
@@ -20,6 +28,10 @@ final class CallAudio {
     private var arrival: Task<Void, Never>?
     private var switches = 0
     private var loudest: Float = 0
+    private var latency: TimeInterval = 0
+    private var isDeaf = false {
+        didSet { if isDeaf != oldValue { onDeaf(isDeaf) } }
+    }
     private var isRunning = false
     /// The user chose the phone's speaker although headphones are connected.
     private var prefersSpeaker = false
@@ -42,6 +54,7 @@ final class CallAudio {
         observers = []
         player.flush()
         stopEngine()
+        (isDeaf, takesTurns) = (false, false)
         do {
             try session.setActive(false, options: .notifyOthersOnDeactivation)
         } catch {
@@ -71,7 +84,7 @@ final class CallAudio {
 
     private func begin(with output: SoundPlan.Output) throws {
         switches = 0
-        try change(to: plan.setup(on: output, cancelsEcho: canCancelEcho), awaiting: output)
+        try change(to: plan.setup(on: output), awaiting: output)
     }
 
     private func change(to next: SoundPlan.Setup, awaiting device: SoundPlan.Output) throws {
@@ -81,7 +94,7 @@ final class CallAudio {
         stopEngine()
         try configure(next)
         try session.setActive(true)
-        if next == .call, prefersSpeaker { try? session.overrideOutputAudioPort(.speaker) }
+        if prefersSpeaker { try? session.overrideOutputAudioPort(.speaker) }
         guard next == .media, device.isBluetooth, output.kind == .phone else { return try settle() }
         let time = UIApplication.shared.beginBackgroundTask()
         arrival = Task {
@@ -100,7 +113,7 @@ final class CallAudio {
     /// The route is known only once the session is active, and it may ask for the other setup.
     private func settle() throws {
         let output = output
-        let wanted = plan.setup(on: output, cancelsEcho: session.isEchoCancelledInputEnabled)
+        let wanted = plan.setup(on: output)
         guard wanted != setup else { return try startEngine() }
         if switches < Self.mostSwitches { return try change(to: wanted, awaiting: output) }
         plan.cannotPlayMusic(output)
@@ -119,16 +132,21 @@ final class CallAudio {
     private func routeChanged() {
         guard isRunning, arrival == nil, engine.isRunning else { return }
         let output = output
-        let wanted = plan.setup(on: output, cancelsEcho: session.isEchoCancelledInputEnabled)
+        let wanted = plan.setup(on: output)
         guard wanted != setup else {
-            echo = EchoWatch()
+            followOutput()
             return report("route changed")
         }
         switches = 0
         attempt { try change(to: wanted, awaiting: output) }
     }
 
-    private var canCancelEcho: Bool { setup == .media ? session.isEchoCancelledInputAvailable : session.isEchoCancelledInputEnabled }
+    private func followOutput() {
+        let output = output
+        echo = EchoWatch()
+        takesTurns = setup == .media && plan.takesTurns(on: output, cancelsEcho: session.isEchoCancelledInputEnabled)
+        latency = max(session.outputLatency, output.kind == .phone ? 0 : Self.wirelessLatency)
+    }
 
     private func configure(_ next: SoundPlan.Setup) throws {
         setup = next
@@ -166,13 +184,13 @@ final class CallAudio {
         let format = input.outputFormat(forBus: 0)
         if format.sampleRate > 0, format.channelCount > 0, let chunker = AudioChunker(from: format) {
             input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate / 20), format: format,
-                             block: Self.tap(chunker) { [weak self] in self?.hear($0) })
+                             block: Self.tap(chunker) { [weak self] in self?.hear($0, recorded: $1) })
         } else {
             log.error("no microphone input")
         }
         engine.prepare()
         try engine.start()
-        echo = EchoWatch()
+        followOutput()
         player.release()
         report("engine started")
     }
@@ -187,16 +205,23 @@ final class CallAudio {
     }
 
     /// Built outside the main actor, because the engine calls it on the audio thread.
-    private nonisolated static func tap(_ chunker: AudioChunker, deliver: @escaping @MainActor ([AudioChunk]) -> Void) -> AVAudioNodeTapBlock {
+    private nonisolated static func tap(_ chunker: AudioChunker, deliver: @escaping @MainActor ([AudioChunk], TimeInterval) -> Void) -> AVAudioNodeTapBlock {
         { buffer, _ in
+            let recorded = CACurrentMediaTime()
             let chunks = chunker.push(buffer)
-            DispatchQueue.main.async { deliver(chunks) }
+            DispatchQueue.main.async { deliver(chunks, recorded) }
         }
     }
 
-    private func hear(_ chunks: [AudioChunk]) {
+    private func hear(_ chunks: [AudioChunk], recorded: TimeInterval) {
         for (index, chunk) in chunks.enumerated() {
             let age = Double(chunks.count - 1 - index) * chunk.seconds
+            let ear = ear(for: CACurrentMediaTime() - recorded + age + chunk.seconds)
+            isDeaf = ear == .closed
+            if ear != .open {
+                if ear == .settling { onChunk(chunk.silenced) }
+                continue
+            }
             let isAudible = player.isAudible
             guard setup == .media, isAudible else {
                 loudest = max(loudest, isAudible ? 0 : chunk.level)
@@ -206,11 +231,17 @@ final class CallAudio {
             if echo.hearsVega(microphone: chunk.level, vega: player.level(secondsAgo: age)) {
                 log.notice("the microphone hears Vega")
                 plan.echoes(output)
-                return routeChanged()
+                return followOutput()
             }
             // Until it is clear that this output does not echo, Vega's own voice must not cut her off.
-            onChunk(echo.isSure ? chunk : AudioChunk(buffer: chunk.buffer, level: 0))
+            onChunk(echo.isSure ? chunk : chunk.silenced)
         }
+    }
+
+    /// `age`: how long ago the sound began. Who made her pause has the floor.
+    private func ear(for age: TimeInterval) -> TurnTaking.Ear {
+        guard takesTurns, !player.isPaused else { return .open }
+        return TurnTaking.ear(sinceVoice: player.silence - age, isMidTurn: isMidTurn(), latency: latency)
     }
 
     private func restart() {
@@ -233,7 +264,7 @@ final class CallAudio {
         let microphone = route.inputs.first
         let input = engine.inputNode
         let facts = [
-            "setup=\(setup.rawValue)", "mode=\(session.mode.rawValue)",
+            "setup=\(setup.rawValue)", "takesTurns=\(takesTurns)", "latency=\(session.outputLatency)", "mode=\(session.mode.rawValue)",
             "in=\(microphone?.portType.rawValue ?? "none")", "out=\(route.outputs.first?.portType.rawValue ?? "none")",
             "hardware=\(Int(session.sampleRate))", "inputRate=\(Int(input.outputFormat(forBus: 0).sampleRate))",
             "outputRate=\(Int(engine.outputNode.outputFormat(forBus: 0).sampleRate))",
@@ -253,7 +284,9 @@ final class CallAudio {
         }
         on(AVAudioSession.interruptionNotification) { [weak self] note in
             let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            if raw == AVAudioSession.InterruptionType.began.rawValue { self?.player.flush() } else { self?.restart() }
+            guard raw == AVAudioSession.InterruptionType.began.rawValue else { self?.restart(); return }
+            self?.player.flush()
+            self?.isDeaf = false
         }
         on(AVAudioSession.routeChangeNotification) { [weak self] note in
             self?.noteChoice(note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)

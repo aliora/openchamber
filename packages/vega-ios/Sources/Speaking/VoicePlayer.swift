@@ -1,4 +1,5 @@
 import AVFoundation
+import QuartzCore
 
 /// Plays Vega's voice. It starts a little behind the stream and doubles that lead whenever the stream falls behind, so
 /// one gap is heard once. Reads the queue off the audio clock, because completion callbacks arrive late.
@@ -9,6 +10,8 @@ final class VoicePlayer {
     private static let underrunWindow: TimeInterval = 1.5
     /// The speaker's echo outlives the last sample a little.
     private static let tail: TimeInterval = 0.3
+    /// Longer than any pause within a turn.
+    private static let memory: TimeInterval = 3
     /// A buffer this close to the render position may already be late when the next cycle runs.
     private static let renderMargin: TimeInterval = 0.02
 
@@ -41,12 +44,20 @@ final class VoicePlayer {
     private var isHolding = false
     /// The last known place on the player's clock, which cannot be read once the engine has stopped or the node pauses.
     private var position: TimeInterval = 0
+    /// When Vega was cut off, on the clock of the machine.
+    private var cutOff = -TimeInterval.infinity
     private var generation = 0
     private var pendingLevels = 0
 
     var isAudible: Bool {
         guard !isPaused, let queueEnd, let now else { return false }
         return now < queueEnd + Self.tail
+    }
+
+    /// How long Vega has not been heard; zero while she is.
+    var silence: TimeInterval {
+        guard !isPaused, let now, let piece = pieces.last(where: { $0.start <= now }) else { return CACurrentMediaTime() - cutOff }
+        return max(0, now - piece.end)
     }
 
     func enqueue(_ frame: Data) {
@@ -64,16 +75,18 @@ final class VoicePlayer {
         } else {
             start = max(start, now + Self.renderMargin)
         }
-        pieces.removeAll { $0.end < now - 1 }
+        pieces.removeAll { $0.end < now - Self.memory }
         let piece = Piece(start: start, sound: frame)
         pieces.append(piece)
         queueEnd = piece.end
         schedule(buffer, at: start, level: level)
     }
 
-    /// Silence at once, keeping the rest: the sound that caused it may turn out to be a cough.
-    func pause() {
-        guard isAudible else { return }
+    /// Silence at once, keeping the rest: the sound that caused it may turn out to be a cough. `beforehand` also keeps
+    /// what has not begun yet.
+    func pause(beforehand: Bool = false) {
+        guard !isPaused, beforehand || isAudible else { return }
+        cutOff = CACurrentMediaTime() - silence
         position = now ?? position
         isPaused = true
         node.pause()
@@ -83,7 +96,7 @@ final class VoicePlayer {
     func resume() {
         guard isPaused else { return }
         isPaused = false
-        guard !isHolding else { return }
+        guard !isHolding, node.engine?.isRunning == true else { return }
         node.play()
         playHeld()
     }
@@ -130,6 +143,7 @@ final class VoicePlayer {
 
     func flush() {
         generation += 1
+        cutOff = CACurrentMediaTime() - silence
         (queueEnd, isPaused, pieces, held, pendingLevels, position) = (nil, false, [], [], 0, 0)
         if node.engine != nil { node.stop() }
         onLevel(0)

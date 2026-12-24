@@ -1,13 +1,13 @@
 import Foundation
 
-/// Decides how a call sounds on what it plays through. Only the call setup cancels every echo, and it sounds like a
-/// phone call, so it is used only where the microphone would otherwise hear Vega.
+/// Decides how a call sounds on what it plays through, and whether the microphone hears Vega there. It then rests while
+/// she speaks, because cancelling her voice would make everything sound like a phone call.
 struct SoundPlan {
     enum Setup: String {
         /// Sounds like music. Bluetooth plays in A2DP, and the phone's own microphone listens unless the headphones record
         /// in high quality.
         case media
-        /// The voice processor; Bluetooth is limited to the hands-free profile.
+        /// The voice processor and Bluetooth's hands-free profile, for headsets that can do nothing else.
         case call
     }
 
@@ -30,13 +30,16 @@ struct SoundPlan {
     /// Headsets that disappear when they are not allowed to be hands-free.
     private var callOnly: Set<String> = []
 
+    func setup(on output: Output) -> Setup { callOnly.contains(output.id) ? .call : .media }
+
     /// `cancelsEcho`: the phone removes the speaker's echo without the voice processor.
-    func setup(on output: Output, cancelsEcho: Bool) -> Setup {
-        guard !echoing.contains(output.id), !callOnly.contains(output.id) else { return .call }
+    func takesTurns(on output: Output, cancelsEcho: Bool) -> Bool {
+        guard setup(on: output) == .media else { return false }
         return switch output.kind {
-        case .phone: cancelsEcho ? .media : .call
-        case .headphones, .bluetoothMusic, .bluetoothCall: .media
-        case .other: .call
+        case _ where echoing.contains(output.id): true
+        case .phone: !cancelsEcho
+        case .headphones, .bluetoothMusic, .bluetoothCall: false
+        case .other: true
         }
     }
 
