@@ -53,9 +53,16 @@ struct ChatsSheet: View {
 
 extension [ChatRow] {
     func matching(_ search: String) -> [ChatRow] {
-        let search = search.trimmingCharacters(in: .whitespaces)
+        let search = search.trimmingCharacters(in: .whitespaces).searchable
         guard !search.isEmpty else { return self }
-        return filter { chat in [chat.name, chat.lastLine].contains { $0.range(of: search, options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "tr")) != nil } }
+        return filter { $0.name.searchable.contains(search) || $0.lastLine.searchable.contains(search) }
+    }
+}
+
+private extension String {
+    /// "İzin", "ışık" and "IŞIK" are found by what a keyboard without Turkish letters types.
+    var searchable: String {
+        lowercased(with: Locale(identifier: "tr")).folding(options: .diacriticInsensitive, locale: nil).replacingOccurrences(of: "ı", with: "i")
     }
 }
 
