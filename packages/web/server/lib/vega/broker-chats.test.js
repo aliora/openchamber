@@ -354,8 +354,8 @@ describe('chats', () => {
   it('works for an app without chats with the active one', async () => {
     const { client, ask, reply, chats } = await setup({ capabilities: ['work'] });
     await ask('Merhaba');
-    reply('ses_1', 'Merhaba Polat.');
-    await vi.waitFor(() => expect(client.screen()).toEqual(['Merhaba', 'Merhaba Polat.']));
+    reply('ses_1', 'Merhaba Deniz.');
+    await vi.waitFor(() => expect(client.screen()).toEqual(['Merhaba', 'Merhaba Deniz.']));
     expect(client.of('chats')).toEqual([]);
     expect(chats.list()).toHaveLength(1);
   });
