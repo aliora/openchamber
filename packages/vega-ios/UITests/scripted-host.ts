@@ -4,7 +4,7 @@ import type { ServerWebSocket } from 'bun';
 import { existsSync, readdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
 
-type Line = { id: string; role: string; text: string; final: boolean; at: number; source?: string; screen?: string; page?: { html: string; images?: Media[] }; media?: Media[]; napping?: boolean };
+type Line = { id: string; role: string; text: string; final: boolean; at: number; source?: string; mark?: 'reset'; screen?: string; page?: { html: string; images?: Media[] }; media?: Media[]; napping?: boolean };
 type Media = { id: string; kind: string; name: string; mime: string; size: number; width?: number; height?: number; duration?: number };
 type Item = {
   id: string; jobId: string; kind: string; title: string; detail: string;
@@ -15,7 +15,10 @@ type Step = { id: string; text: string; status: string; steps?: Step[] };
 type Card = { id: string; title: string; status: string; startedAt: number; endedAt?: number; steps: Step[] };
 type Session = { id: string; title: string; status: string; parentID?: string; step?: string; updatedAt: number };
 type SessionHost = { id: string; label: string; online: boolean; sessions: Session[] };
+type Chat = { id: string; name: string; lastLine: string; usedAt: number; archived: boolean; empty: boolean; state: string };
 type Outgoing =
+  | { type: 'chats'; activeId: string; chats: Chat[] }
+  | { type: 'chat.notice'; chatId: string; name: string; kind: 'result' | 'approval'; text: string }
   | { type: 'work'; cards: Card[] }
   | { type: 'work.card'; card: Card }
   | { type: 'sessions'; hosts: SessionHost[] }
@@ -26,7 +29,7 @@ type Outgoing =
   | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; nap: Nap | null }
   | ({ type: 'transcript' } & Line);
 type Nap = { since: number; until?: number };
-type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; files?: string[]; on?: boolean };
+type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; files?: string[]; on?: boolean; id?: string; name?: string; archived?: boolean };
 
 const port = Number(process.argv[2] ?? 3104);
 const LABEL = 'Deneme bilgisayarı';
@@ -165,6 +168,46 @@ const face = async (result: 'match' | 'nomatch') => {
   await notify('-p', 'com.apple.BiometricKit.enrollmentChanged');
   await notify('-p', `com.apple.BiometricKit_Sim.pearl.${result}`);
 };
+// The computer has chats only after the scene `chats`; before it, it is one that does not know them.
+let activeChat = '';
+const chats = new Map<string, Chat & { lines: Line[] }>();
+const said = (id: string, name: string, ago: number, texts: string[], change: Partial<Chat> = {}) => {
+  const usedAt = Date.now() - ago;
+  const lines = texts.map((text, index): Line => ({ id: `${id}-${index}`, role: index % 2 ? 'vega' : 'user', source: 'manager', text, final: true, at: usedAt - (texts.length - index) * 1000 }));
+  chats.set(id, { id, name, lastLine: texts.at(-1) ?? '', usedAt, archived: false, empty: !texts.length, state: 'idle', ...change, lines });
+};
+const chatList = (): Outgoing => ({ type: 'chats', activeId: activeChat, chats: [...chats.values()].sort((a, b) => b.usedAt - a.usedAt).map(({ lines, ...chat }) => chat) });
+const enterChat = (id: string) => {
+  activeChat = id;
+  show(chatList());
+  show({ type: 'history', lines: chats.get(id)?.lines ?? [] });
+  show({ type: 'work', cards: [] });
+  show({ type: 'jobs', jobs: [] });
+  show({ type: 'pending', item: chats.get(id)?.state === 'waiting' ? pending.get('izin')! : null });
+};
+const notice = (id: string, kind: 'result' | 'approval', text: string) => show({ type: 'chat.notice', chatId: id, name: chats.get(id)?.name ?? '', kind, text });
+const changeChat = ({ type, id = '', name = '', archived = true }: Incoming) => {
+  const chat = chats.get(id);
+  switch (type) {
+    case 'chat.new': {
+      const next = `c${chats.size + 1}`;
+      said(next, 'Yeni sohbet', 0, []);
+      return enterChat(next);
+    }
+    case 'chat.open':
+      if (chat) chat.archived = false;
+      return enterChat(id);
+    case 'chat.reset':
+      chats.get(activeChat)?.lines.push({ id: `reset${Date.now()}`, role: 'narrator', text: 'Bağlam sıfırlandı', mark: 'reset', final: true, at: Date.now() });
+      return enterChat(activeChat);
+    case 'chat.rename':
+      if (chat) chat.name = name;
+      return show(chatList());
+    case 'chat.archive':
+      if (chat) chat.archived = archived;
+      return show(chatList());
+  }
+};
 // An answered request never comes back, so every showing is a new one.
 let mailId = '';
 const scenes = {
@@ -177,6 +220,17 @@ const scenes = {
   waiting: () => { reset(); show({ type: 'work', cards: [card({ status: 'waiting', steps: [...steps, { id: 's4', text: 'Onayını bekliyor', status: 'waiting' }] })] }); show({ type: 'pending', item: pending.get('soru')! }); },
   mail: () => { reset(); show({ type: 'work', cards: [] }); mailId = `g${Date.now()}`; show({ type: 'pending', item: { ...pending.get('mail')!, id: mailId } }); },
   order: () => { reset(); show({ type: 'work', cards: [] }); show({ type: 'pending', item: pending.get('siparis')! }); },
+  chats: () => {
+    chats.clear();
+    said('c1', 'Ödeme ekranındaki derleme', 60_000, Array.from({ length: 8 }, () => [history[0].text, LONG_ANSWER]).flat());
+    said('c2', 'Pi5 yedeği alınmış mı', 3_600_000, ['Pi5 yedeği alınmış mı?', RESULT], { state: 'running' });
+    said('c3', 'Tatil için otel ve uçak karşılaştırması, haziran ayının ikinci haftası', 86_400_000, ['Otelleri karşılaştır', 'Üç otel buldum, en uygunu denize iki yüz metre uzakta.']);
+    said('c4', 'Eski yedekler', 5 * 86_400_000, ['Eski yedekleri temizle', 'Silmeden önce onayını bekliyorum.']);
+    said('c5', 'Kitap önerileri', 40 * 86_400_000, ['Bir kitap öner', 'Kısa hikâyelerle başlayabilirsin.'], { archived: true });
+    enterChat('c1');
+  },
+  chatResult: () => { chats.get('c2')!.state = 'idle'; show(chatList()); notice('c2', 'result', RESULT); },
+  chatApproval: () => { chats.get('c4')!.state = 'waiting'; show(chatList()); notice('c4', 'approval', 'Eski yedekleri sil'); },
   spokenYes: () => show({ type: 'approve.request', itemId: mailId }),
   'face-match': () => face('match'),
   'face-nomatch': () => face('nomatch'),
@@ -243,6 +297,7 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
   const ask = (item: Item | null) => send({ type: 'pending', item });
   switch (message.type) {
     case 'hello':
+      if (chats.size) return enterChat(activeChat), state('asleep');
       send({ type: 'history', lines: history });
       send({ type: 'jobs', jobs });
       ask(null);
@@ -260,6 +315,12 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
     case 'answer':
       ask(null);
       return say('narrator', `Yanıtın iletildi: ${message.answer}`);
+    case 'chat.new':
+    case 'chat.open':
+    case 'chat.reset':
+    case 'chat.rename':
+    case 'chat.archive':
+      return changeChat(message);
     case 'text': {
       if (nap) return say('user', message.text, { napping: true });
       const media = (message.files ?? []).flatMap((id) => uploads.get(id)?.item ?? []);

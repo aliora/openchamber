@@ -25,6 +25,8 @@ const queueSchema = z.object({
     // Only this phone may have begun it already; its own log keeps the work from running twice.
     clientId: z.string().optional(),
     approved: z.boolean().optional(),
+    /** The chat it was asked in. */
+    chatId: z.string().optional(),
   })),
 });
 
@@ -81,17 +83,24 @@ const queuedDetail = ({ title, start, time, name }) => [title ?? name, (start ??
  * the first answer back and runs once. A write leaves a card; what may not run on Vega's word alone waits in `openAsk`;
  * a write with no phone connected waits in `queueFile` and is asked about when one comes.
  *
+ * With chats, `chatOf()` names the one the running work belongs to and `inChat` runs work in one; cards are kept by chat.
+ *
  * `phones()` lists the connected ones as `{ clientId, name, lastSeen, current, send }`.
  */
-export function createPhoneBridge({ phones, openAsk, forgetAsk, publish, save, saved = [], ownerIsAsking, audit, queueFile, now = Date.now, timers = globalThis, logger = console }) {
+export function createPhoneBridge({ phones, openAsk, forgetAsk, publish, save, saved = [], ownerIsAsking, chatOf = () => undefined, inChat = (chatId, work) => work(), audit, queueFile, now = Date.now, timers = globalThis, logger = console }) {
   const calls = new Map();
   const answers = new Map();
-  const cards = new Map(saved.map((card) => [card.id, card]));
+  const cards = new Map();
+  const loadCards = (list) => {
+    for (const card of list) if (!cards.has(card.id)) cards.set(card.id, { ...card, chatId: chatOf() });
+  };
+  loadCards(saved);
+  const ownCards = () => [...cards.values()].filter((card) => card.chatId === chatOf());
   /** Calls whose card is on the screen, and queued calls being worked on. */
   const onScreen = new Set();
   const draining = new Set();
   let queue = readQueue(queueFile, logger);
-  let writesThisTurn = 0;
+  const writesThisTurn = new Map();
 
   const writeQueue = (next) => {
     queue = next;
@@ -104,13 +113,14 @@ export function createPhoneBridge({ phones, openAsk, forgetAsk, publish, save, s
     if (queue.some((call) => call.id === id)) writeQueue(queue.filter((call) => call.id !== id));
   };
 
-  const publicCard = ({ clientId: _clientId, ...card }) => card;
-  const showCard = (card) => {
+  const publicCard = ({ clientId: _clientId, chatId: _chatId, ...card }) => card;
+  const showCard = (shownCard) => {
+    const card = { ...shownCard, chatId: chatOf() };
     cards.delete(card.id);
     cards.set(card.id, card);
     if (cards.size > MAX_CARDS) cards.delete(cards.keys().next().value);
     publish(publicCard(card));
-    const { detail, ...withoutDetail } = card;
+    const { detail, chatId: _chatId, ...withoutDetail } = card;
     save(phoneAction(card.action)?.personal ? withoutDetail : { ...withoutDetail, detail });
   };
 
@@ -220,7 +230,7 @@ export function createPhoneBridge({ phones, openAsk, forgetAsk, publish, save, s
 
   const enqueue = (call, { clientId, approved } = {}) => {
     if (queue.length >= MAX_QUEUED) throw new PhoneError('Too much already waits for the phone. Ask the user to open Vega on it.');
-    writeQueue([...queue.filter(({ id }) => id !== call.id), { ...call, clientId, approved }]);
+    writeQueue([...queue.filter(({ id }) => id !== call.id), { ...call, clientId, approved, chatId: chatOf() }]);
     showCard({ id: call.id, action: call.action, at: now(), title: 'Telefonda Vega açılınca sorulacak', detail: queuedDetail(call.parameters), state: 'queued', undo: false });
     return { status: 'queued', note: 'No phone is connected. This is not done: it waits up to a day and the user is asked when they open Vega on the phone. Tell them that.' };
   };
@@ -250,10 +260,10 @@ export function createPhoneBridge({ phones, openAsk, forgetAsk, publish, save, s
       throw new PhoneError('No phone with an up-to-date Vega app is connected. Ask the user to open Vega on the phone.', { code: 'offline' });
     }
     const wanted = read.requested && ownerIsAsking();
-    if (definition.kind === 'write') writesThisTurn += 1;
+    if (definition.kind === 'write') writesThisTurn.set(chatOf(), (writesThisTurn.get(chatOf()) ?? 0) + 1);
     const mustAsk = definition.asks === 'always'
       || (definition.asks === 'unless-requested' && (!wanted || definition.asksFor?.(call.parameters)))
-      || (definition.kind === 'write' && writesThisTurn > FREE_WRITES_PER_TURN);
+      || (definition.kind === 'write' && writesThisTurn.get(chatOf()) > FREE_WRITES_PER_TURN);
     audit({ event: 'phone_call', callId: call.id, action: call.action, clientId: phone.clientId, asks: mustAsk });
     try {
       return await (mustAsk ? runAfterYes : run)(definition, call, phone.clientId, { signal });
@@ -268,7 +278,7 @@ export function createPhoneBridge({ phones, openAsk, forgetAsk, publish, save, s
     showCard({ id: call.id, action: call.action, at: now(), title, detail: queuedDetail(call.parameters), state: 'failed', undo: false });
 
   const drainOne = async (queued) => {
-    const { clientId: boundTo, approved, ...call } = queued;
+    const { clientId: boundTo, approved, chatId: _chatId, ...call } = queued;
     const definition = phoneAction(call.action);
     if (!definition || now() - call.issuedAt > QUEUE_MS) {
       unqueue(call.id);
@@ -296,7 +306,7 @@ export function createPhoneBridge({ phones, openAsk, forgetAsk, publish, save, s
   };
 
   const undo = async (cardId, { signal } = {}) => {
-    const card = cardId === undefined ? [...cards.values()].reverse().find((entry) => entry.undo && entry.state === 'done') : cards.get(cardId);
+    const card = cardId === undefined ? ownCards().reverse().find((entry) => entry.undo && entry.state === 'done') : cards.get(cardId);
     if (!card?.undo || card.state !== 'done') throw new PhoneError('There is nothing to take back.', { usage: true });
     if (!line(card.clientId)) throw new PhoneError('The phone this was done on is not connected.', { code: 'offline' });
     const result = await ask(card.clientId, { id: `undo-${card.id}`, action: 'undo', parameters: { id: card.id }, issuedAt: now() }, { signal });
@@ -329,7 +339,7 @@ export function createPhoneBridge({ phones, openAsk, forgetAsk, publish, save, s
     /** A phone said hello: it gets the calls it has not answered, and what waited for it is asked about. */
     connected(clientId) {
       for (const { clientId: target, call } of calls.values()) if (target === clientId) line(clientId)?.send({ type: 'phone.call', call });
-      return Promise.all(queue.map((call) => drainOne(call).catch((error) => logger.warn('[vega] queued phone work failed:', error.message))));
+      return Promise.all(queue.map((call) => inChat(call.chatId, () => drainOne(call)).catch((error) => logger.warn('[vega] queued phone work failed:', error.message))));
     },
     /** An answer counts only from the phone that was asked. */
     result(clientId, message) {
@@ -342,9 +352,11 @@ export function createPhoneBridge({ phones, openAsk, forgetAsk, publish, save, s
       if (entry?.clientId === clientId) entry.answer(parsed.data);
     },
     turnStarted: () => {
-      writesThisTurn = 0;
+      writesThisTurn.delete(chatOf());
     },
-    cards: () => [...cards.values()].map(publicCard),
+    cards: () => ownCards().map(publicCard),
+    /** Adds the saved cards of the chat that is opened. */
+    loadCards,
     clearCards: () => cards.clear(),
     /** What was on its way may have run, so it waits in the queue under its id for the phone to tell. */
     dispose() {

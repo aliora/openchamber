@@ -51,6 +51,12 @@ shows the conversation, the jobs and anything waiting for an answer.
   with its approval rule, and is the only place a new ability is declared on the
   server. `phone-bridge.js` carries the calls of the `phone` tool to the phone:
   ids, time limits, choice of phone, cards, undo and the queue.
+- `chats.js` owns the chats: `$OPENCHAMBER_DATA_DIR/vega/chats/` with one JSONL
+  file per chat, `index.json` (names, the active chat, each one's brain session)
+  and `pages/`. It has the interface of the conversation log and passes every
+  event on to it. `chat-desk.js` keeps the work cards of each chat and builds what
+  a client is told about the chats. `chat-commands.js` reads a said or typed
+  wish about them ("yeni sohbet aç"). The broker only moves between them.
 - `narrator.js` and `narrator-phrases.js` turn agent events into short Turkish
   lines on fixed thresholds. No model is involved.
 - `manager.js`, `manager-prompt.js` and `memory.js` own the manager session,
@@ -108,7 +114,9 @@ Client to server: `hello {clientId, platform, capabilities?}`, `wake {rejoin?}`,
 `text {text, files?: [id]}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
 `approve {jobId, itemId, decision, scope?: 'conversation' | 'today' | 'always', conversationId?, method?}`,
 `answer {jobId, itemId, answer}`, `nap {on}`, `grant {conversationId, method}`, `revoke`,
-`phone.result`, `phone.undo {id}`.
+`phone.result`, `phone.undo {id}`,
+`chat.new`, `chat.open {id}`, `chat.reset`, `chat.rename {id, name}`,
+`chat.archive {id, archived}`.
 
 Server to client: `state {state, voiceAvailable, voiceEngine, files, nap: {since, until?} | null, reason?,
 grantAvailable, autoApprove, conversationId?, autoApproveBy?,
@@ -229,6 +237,18 @@ meaning here (`phone-bridge.js`), any other is passed on in its own words;
 people. A card is `{id, action, at, title, detail?, state, undo}` with state
 `done`, `undone`, `queued`, `failed` or `permission`. An `undo` call has the
 card's id in `parameters.id`. A client without the capability gets none of these.
+
+A client that shows several chats sends `capabilities: ['chats']`. After `hello`,
+before `history`, and at every change it gets `chats {activeId, chats: [{id, name,
+lastLine, usedAt, archived, empty, state}]}`, the most recently used first, with
+state `idle`, `running` or `waiting` (for an answer of the user). What happens in
+a chat that is not on the screen comes as `chat.notice {chatId, name, kind:
+'result' | 'approval', text}`; the line or card itself is there once that chat is
+opened. All clients share the active chat. When it changes every one of them,
+also without the capability, gets `history`, `work`, `phone.cards` and `jobs`
+of the new one, so an older client simply shows the latest chat. A `history`
+line with `mark: 'reset'` is the divider of a context reset; its `text` says so
+for clients that do not know `mark`.
 
 Claude Code drops a tool call after 60 seconds (measured on 2026-12-23), so the
 bridge answers the brain within 45. A change or an open card goes on without it
@@ -594,8 +614,8 @@ capability ends the nap, because its call button is the only one it has.
   answers by voice or text). Only its title is remembered and nothing of it is
   spoken; HTML written into a reply becomes a page too. An empty or too large
   page becomes one short line. The pages of one `history` message stay under
-  600 KB, newest first; an older one keeps its title. Sleep closes the brain; pages,
-  files and words it still brings are written to the conversation, unspoken, until its run and its
+  600 KB, newest first; an older one keeps its title. Without a chat store
+  sleep closes the brain; pages, files and words it still brings are written to the conversation, unspoken, until its run and its
   sub-sessions end (`leftBrains`). The older fallback brain below is removed in G23c.
 - The fast session answers only clients with the `utterance` capability while a
   brain is set. It has no tools and answers from the `DURUM` block sent with
@@ -682,6 +702,35 @@ capability ends the nap, because its call button is the only one it has.
   `vegaFallbackVoice`; an English line gets an installed English `say`
   voice (Samantha, then Daniel, then the first of the locale), or the
   dictation catalog's English model where there is no `say`.
+
+### Chats
+
+- One chat is active for all clients. While a client holds the voice, only that
+  client changes it. A change does not end the call: the talk session is opened
+  again with the new chat's history and the state stays awake.
+- Each chat has its own brain session, kept across sleep and restarts until a
+  reset. A changed `vegaBrain` model therefore starts with the next new chat or
+  reset. When the host says the session is gone (404, not an unreachable host), a
+  new one gets that chat's history and nothing else.
+- A new chat gives the brain nothing of another chat. After a reset it gets
+  nothing from above the divider, a summary written before it included. The
+  permanent memory (`memory.js`) is shared by all chats.
+- Work goes on when its chat leaves the screen. Its lines, cards, jobs, media,
+  pages and phone cards are written to the chat that started it. Nothing of it
+  is spoken in another chat, and its approval is asked and answered only in its
+  own chat; elsewhere there is a `chat.notice`.
+- There is at most one unused empty chat; `chat.new` returns to it.
+- A chat's name comes from the first words of its first request. A name the user
+  gave is never replaced.
+- Nothing deletes a chat except `clearHistory`, which clears all of them.
+  Archiving the active chat opens the latest other one; opening an archived chat
+  takes it out of the archive.
+- The files in `conversations/` become the chat "Önceki konuşma" the first time
+  the chats are opened, when there is no chat file yet. They are copied, not
+  moved. A lost or broken `index.json` is rebuilt from the chat files.
+- A client gets the newest 200 lines of a chat; the file keeps all of them.
+- A sentence that is a wish about the chats and nothing else is obeyed by the
+  broker and leaves no line in a chat. Anything longer goes to the brain.
 
 ## Decisions
 
@@ -933,3 +982,13 @@ stay beside the jobs and take a job in as an indented step.
 reply to a turn still running. Apps already read it as the end of the call and
 stop the microphone. The nap needs both to go on, so it is sent beside
 `state`, and an app that does not know it sees an ordinary quiet call.
+
+### Why a chat scope and not a `chatId` parameter
+
+Work outlives the chat it began in: a tool result, a finished job or an approval
+arrives minutes after the user moved on, through dozens of functions that write
+lines, cards and files. Passing a chat id through all of them would leave the one
+that forgets it writing into the wrong chat without an error. `chats.run` puts the
+work in an `AsyncLocalStorage` scope, and whatever it starts writes to its own
+chat. The price is that something long-lived created inside a scope (the call,
+its timers, a socket) would inherit it, so those are started in `desk.outside`.

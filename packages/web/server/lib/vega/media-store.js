@@ -9,8 +9,6 @@ import { LOCAL_HOST_ID } from './hosts.js';
 import { describeMedia, textProblem } from './media-info.js';
 import { isDeniedPath } from './read-tools.js';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const MAX_AGE_DAYS = 14;
 const MAX_KEPT_BYTES = 1024 * 1024 * 1024;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
 export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
@@ -50,11 +48,11 @@ export const clearMedia = async (dir) => {
 /**
  * The files of the conversation. A client only ever sees an id; which machine and path it stands for is kept in
  * `<dir>/index/<id>.json`. A shown file stays where it is and is read on every request, so one deleted later is
- * reported as gone. What the user sends is kept in `<dir>/in`, what Vega makes only to show in `<dir>/out`; both go
- * after two weeks, or earlier, oldest first, past 1 GB. `locate(hostId, path)` resolves a path inside the folders
+ * reported as gone. What the user sends is kept in `<dir>/in`, what Vega makes only to show in `<dir>/out`; both
+ * stay as long as the chats that show them, and go oldest first only past 1 GB. `locate(hostId, path)` resolves a path inside the folders
  * Vega may read.
  */
-export function createMediaStore({ dir, hosts, locate, now = Date.now, logger = console }) {
+export function createMediaStore({ dir, hosts, locate, maxKeptBytes = MAX_KEPT_BYTES, now = Date.now, logger = console }) {
   const indexDir = path.join(dir, 'index');
   const inDir = path.join(dir, 'in');
   const outDir = path.join(dir, 'out');
@@ -93,14 +91,12 @@ export function createMediaStore({ dir, hosts, locate, now = Date.now, logger = 
   const prune = async () => {
     if (now() - prunedAt < PRUNE_EVERY_MS) return;
     prunedAt = now();
-    const oldest = now() - MAX_AGE_DAYS * DAY_MS;
     const kept = [...(await filesIn(inDir)), ...(await filesIn(outDir))].sort((a, b) => b.at - a.at);
     let total = 0;
-    for (const { file, size, at } of kept) {
+    for (const { file, size } of kept) {
       total += size;
-      if (at < oldest || total > MAX_KEPT_BYTES) await fs.rm(file, { force: true });
+      if (total > maxKeptBytes) await fs.rm(file, { force: true });
     }
-    for (const { file, at } of await filesIn(indexDir)) if (at < oldest) await fs.rm(file, { force: true });
   };
   const pruneQuietly = () => prune().catch((error) => logger.warn('[vega] old media was not removed:', error.message));
 

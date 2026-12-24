@@ -60,7 +60,7 @@ export function createJobStore({ now = Date.now, persistPath } = {}) {
   };
 
   return {
-    add({ hostId, hostLabel, sessionId, title, directory }) {
+    add({ hostId, hostLabel, sessionId, title, directory, chatId }) {
       const job = {
         id: `job-${crypto.randomUUID().slice(0, 8)}`,
         hostId,
@@ -68,6 +68,7 @@ export function createJobStore({ now = Date.now, persistPath } = {}) {
         sessionId,
         title,
         directory,
+        chatId,
         status: 'running',
         startedAt: now(),
       };

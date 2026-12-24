@@ -231,6 +231,16 @@ export function createWorkCards({ publish, save, saved = [], now = Date.now }) {
       return structuredClone([...cards.values()]);
     },
 
+    /** Whether the session these cards belong to works, or has work waiting in it. */
+    get isSessionBusy() {
+      return Boolean(active) || queue.length > 0;
+    },
+
+    /** Whether any work of these cards still goes on. */
+    get isOpen() {
+      return [...cards.values()].some(({ status }) => OPEN.has(status));
+    },
+
     clear() {
       cards.clear();
       children.clear();

@@ -19,6 +19,7 @@ let project;
 let remote;
 let time;
 let store;
+let maxKeptBytes;
 const servers = [];
 
 const listen = async (handler) => {
@@ -42,13 +43,8 @@ const startRemote = async () => {
   return state;
 };
 
-beforeEach(async () => {
-  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vega-store-')));
-  project = path.join(root, 'project');
-  fs.mkdirSync(project);
-  remote = await startRemote();
-  time = Date.now();
-  store = createMediaStore({
+const createStore = () =>
+  createMediaStore({
     dir: path.join(root, 'media'),
     hosts: { openRaw: (_, route, headers) => fetch(`${remote.url}${route}`, { headers }) },
     locate: async (hostId, file) => {
@@ -56,9 +52,19 @@ beforeEach(async () => {
       const real = fs.existsSync(file) ? fs.realpathSync(file) : null;
       return real?.startsWith(`${project}/`) ? { path: real, root: project } : { error: 'izinli klasörlerin dışında' };
     },
+    maxKeptBytes,
     now: () => time,
     logger: quiet,
   });
+
+beforeEach(async () => {
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vega-store-')));
+  project = path.join(root, 'project');
+  fs.mkdirSync(project);
+  remote = await startRemote();
+  time = Date.now();
+  maxKeptBytes = undefined;
+  store = createStore();
   await store.prepare();
 });
 
@@ -118,14 +124,22 @@ describe('shown files', () => {
     await expect(store.open(item.id)).rejects.toMatchObject({ status: 502, code: 'unreachable' });
   });
 
-  it('removes what it keeps after two weeks and leaves shown files where they are', async () => {
+  it('keeps what a chat shows for months and leaves shown files where they are when room runs out', async () => {
     const shown = put('shot.png', PIXEL);
     await store.register('local', shown);
-    const made = put('made.png', PIXEL, store.outDir);
-    time += 15 * 24 * 60 * 60 * 1000;
+    const older = put('older.png', PIXEL, store.outDir);
+    const newer = put('newer.png', PIXEL, store.outDir);
+    fs.utimesSync(older, 1, 1);
+    const { item } = await store.register('local', older);
+    time += 200 * 24 * 60 * 60 * 1000;
     await store.prepare();
-    expect([shown, made].map((file) => fs.existsSync(file))).toEqual([true, false]);
-    expect(fs.readdirSync(path.join(root, 'media', 'index'))).toEqual([]);
+    expect((await bytes(item.id)).length).toBe(PIXEL.length);
+
+    maxKeptBytes = PIXEL.length;
+    store = createStore();
+    await store.prepare();
+    expect([shown, older, newer].map((file) => fs.existsSync(file))).toEqual([true, false, true]);
+    await expect(store.open(item.id)).rejects.toMatchObject({ status: 410, code: 'gone' });
   });
 });
 

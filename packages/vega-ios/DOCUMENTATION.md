@@ -1,7 +1,7 @@
 # Vega for iOS
 
-A native SwiftUI app for talking and writing to Vega. It has one conversation with one paired computer. The server
-protocol is described in `packages/web/server/lib/vega/DOCUMENTATION.md`.
+A native SwiftUI app for talking and writing to Vega. It shows the chats of one paired computer, one at a time. The
+server protocol is described in `packages/web/server/lib/vega/DOCUMENTATION.md`.
 
 ## Requirements
 
@@ -25,6 +25,8 @@ bun UITests/scripted-host.ts 3104 <folder> > /tmp/vega-link
 TEST_RUNNER_VEGA_PAIRING_LINK="$(cat /tmp/vega-link)" xcodebuild -project Vega.xcodeproj -scheme VegaUITests \
   -destination 'platform=iOS Simulator,name=iPhone 17e' test
 ```
+
+`testChats` takes its pictures dark or large with `koyu` or `buyuk` in `TEST_RUNNER_VEGA_SHOT_PREFIX`.
 
 The folder holds the sample files of the media scenes; without it they show files that are gone.
 
@@ -89,6 +91,13 @@ are listed in the script; `story` plays a whole piece of work from the question 
   tapped link.
 - The app sends the `work` capability. Cards then replace the job rows; with an older server it keeps the rows.
 - A card is open while its work goes on or after it failed, and closes to one line when the work is done.
+- The app sends the `chats` capability. The computer keeps the chats and says which one is active; the app shows that one
+  and asks for a change. With an older server there is one chat, and the bar has no name, list or new-chat button.
+- A changed active chat gets a new `Chat`, so nothing half-written comes along and it opens at its end. The first history
+  after the start does not count as a change.
+- A notice about another chat leads there. One about a result goes away by itself, one about an approval stays until that
+  chat is opened or no longer waits.
+- The top bar is opaque: text that scrolls under it must not mix with its words.
 - Vega's new lines appear word by word, at the pace of the voice in a call. Lines from the history appear at once.
 - The live notification starts and ends with a call. The app updates it locally, without push. It turns stale 90 seconds
   after the last update, so a killed app does not leave a call on the lock screen.

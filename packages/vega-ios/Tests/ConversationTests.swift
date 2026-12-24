@@ -196,3 +196,93 @@ struct ProtocolTests {
         #expect((200...400).contains(try #require(body["startedAgoMs"] as? Int)))
     }
 }
+
+struct ChatRowTests {
+    private func parse(_ rows: String) -> [ChatRow]? {
+        guard case .chats(let activeId, let chats)? = ServerMessage(#"{"type":"chats","activeId":"a","chats":[\#(rows)]}"#) else { return nil }
+        return activeId == "a" ? chats : nil
+    }
+
+    private func row(_ id: String, _ name: String, _ lastLine: String = "", state: String = "idle") -> String {
+        #"{"id":"\#(id)","name":"\#(name)","lastLine":"\#(lastLine)","usedAt":1000,"archived":false,"empty":false,"state":"\#(state)"}"#
+    }
+
+    @Test func aRowThatCannotBeReadCostsOnlyItself() throws {
+        let chats = try #require(parse([row("a", "Bir", state: "waiting"), #"{"id":7}"#, row("b", "İki", state: "dreaming")].joined(separator: ",")))
+        #expect(chats.map(\.id) == ["a", "b"])
+        #expect(chats.map(\.state) == [.waiting, .idle])
+        #expect(chats[0].used == Date(timeIntervalSince1970: 1))
+    }
+
+    @Test func searchesNameAndLastLine() throws {
+        let chats = try #require(parse([row("a", "İzin yazısı"), row("b", "Otel", "Üç ışıklı oda"), row("c", "Yedek")].joined(separator: ",")))
+        #expect(chats.matching("izin").map(\.id) == ["a"])
+        #expect(chats.matching(" uc isik").map(\.id) == ["b"])
+        #expect(chats.matching("IŞIK").map(\.id) == ["b"])
+        #expect(chats.matching(" ").count == 3)
+        #expect(chats.matching("yok").isEmpty)
+    }
+
+    @Test func readsANoticeAndTheResetLine() {
+        guard case .chatNotice(let notice)? = ServerMessage(#"{"type":"chat.notice","chatId":"b","name":"İki","kind":"approval","text":"Silinsin mi?"}"#) else {
+            Issue.record("no notice")
+            return
+        }
+        #expect(notice.isApproval && notice.chatId == "b")
+        guard case .history(let lines)? = ServerMessage(#"{"type":"history","lines":[{"id":"r","role":"narrator","text":"Bağlam sıfırlandı","final":true,"mark":"reset"}]}"#) else {
+            Issue.record("no history")
+            return
+        }
+        #expect(lines.first?.mark == "reset")
+    }
+
+    @Test func asksTheHostForAChat() {
+        #expect(ClientMessage.newChat.json == #"{"type":"chat.new"}"#)
+        #expect(ClientMessage.openChat("b").json == #"{"id":"b","type":"chat.open"}"#)
+        #expect(ClientMessage.resetChat.json == #"{"type":"chat.reset"}"#)
+        #expect(ClientMessage.renameChat("b", name: "Ad").json == #"{"id":"b","name":"Ad","type":"chat.rename"}"#)
+        #expect(ClientMessage.archiveChat("b", false).json == #"{"archived":false,"id":"b","type":"chat.archive"}"#)
+        #expect(ClientMessage.capabilities.contains("chats"))
+    }
+}
+
+/// What the host sends, in its order, as the screen shows it.
+@MainActor
+struct ChatSwitchTests {
+    private let conversation = Conversation(host: PairedHost(label: "Deneme", addresses: [], token: ""))
+
+    private func receive(_ messages: String...) {
+        for message in messages { conversation.receive(.text(message)) }
+    }
+
+    private func chats(active: String, waiting: String = "") -> String {
+        let rows = ["a", "b"].map { #"{"id":"\#($0)","name":"\#($0)","lastLine":"","usedAt":1,"archived":false,"empty":false,"state":"\#($0 == waiting ? "waiting" : "idle")"}"# }
+        return #"{"type":"chats","activeId":"\#(active)","chats":[\#(rows.joined(separator: ","))]}"#
+    }
+
+    private func history(_ id: String) -> String { #"{"type":"history","lines":[{"id":"\#(id)","role":"user","text":"x","final":true}]}"# }
+
+    @Test func anotherChatStartsClean() {
+        let opening = conversation.chat.id
+        receive(chats(active: "a"), history("1"))
+        #expect(conversation.chat.id == opening)
+        receive(#"{"type":"transcript","id":"2","role":"vega","text":"yarım","final":false}"#, chats(active: "b"))
+        #expect(conversation.chat.lines.map(\.id) == ["1", "2"])
+        receive(history("3"))
+        #expect(conversation.chat.id != opening)
+        #expect(conversation.chat.lines.map(\.id) == ["3"] && conversation.chat.arriving.isEmpty)
+        let second = conversation.chat.id
+        receive(chats(active: "b"), history("4"))
+        #expect(conversation.chat.id == second)
+    }
+
+    @Test func anApprovalNoticeStaysUntilItsChatIsOpenedOrAnswered() {
+        let notice = #"{"type":"chat.notice","chatId":"b","name":"b","kind":"approval","text":"Silinsin mi?"}"#
+        receive(chats(active: "a"), chats(active: "a", waiting: "b"), notice, chats(active: "a", waiting: "b"))
+        #expect(conversation.chatNotice != nil && conversation.isAnotherChatWaiting)
+        receive(chats(active: "a"))
+        #expect(conversation.chatNotice == nil && !conversation.isAnotherChatWaiting)
+        receive(chats(active: "a", waiting: "b"), notice, chats(active: "b", waiting: "b"))
+        #expect(conversation.chatNotice == nil && !conversation.isAnotherChatWaiting)
+    }
+}

@@ -104,7 +104,9 @@ private struct LineRow: View {
     let conversation: Conversation
 
     var body: some View {
-        if let page = line.page, let html = page.html {
+        if line.mark == "reset" {
+            ResetLine(text: line.text)
+        } else if let page = line.page, let html = page.html {
             PageRow(id: line.id, title: line.text, html: html, images: page.images?.items ?? [], conversation: conversation)
         } else {
             VStack(spacing: 10) {
@@ -146,6 +148,23 @@ private struct LineRow: View {
             .accessibilityLabel("Vega: \(line.text)")
         }
     }
+}
+
+/// Where Vega's memory of the chat begins again.
+private struct ResetLine: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            rule
+            Text(text).font(.footnote.weight(.medium)).foregroundStyle(.secondary).multilineTextAlignment(.center).layoutPriority(1)
+            rule
+        }
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var rule: some View { Rectangle().fill(.quaternary).frame(minWidth: 16, maxWidth: .infinity, maxHeight: 1) }
 }
 
 /// One line per job. Its session opens in the OpenChamber app.

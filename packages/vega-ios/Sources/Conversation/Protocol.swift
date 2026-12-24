@@ -187,6 +187,8 @@ struct Line: Codable, Equatable, Identifiable {
     var media: Lossy<MediaItem>?
     /// Written while Vega napped, so Vega never read it.
     var napping: Bool?
+    /// `reset`: from here on Vega knows nothing of what is above.
+    var mark: String?
 
     var isUser: Bool { role == "user" }
     var files: [MediaItem] { media?.items ?? [] }
@@ -194,6 +196,39 @@ struct Line: Codable, Equatable, Identifiable {
 
     /// The words to show. A line of files alone carries their names for clients that cannot show them.
     var words: String { !files.isEmpty && text == files.map(\.name).joined(separator: ", ") ? "" : text }
+}
+
+/// One of the chats as the list shows it.
+struct ChatRow: Codable, Equatable, Identifiable {
+    enum State: String, Codable {
+        case idle, running, waiting
+
+        init(from decoder: Decoder) throws {
+            self = State(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .idle
+        }
+    }
+
+    let id: String
+    let name: String
+    let lastLine: String
+    /// The server's clock in ms.
+    let usedAt: Double
+    let archived: Bool
+    /// Nothing was said in it yet.
+    let empty: Bool
+    let state: State
+
+    var used: Date { Date(timeIntervalSince1970: usedAt / 1000) }
+}
+
+/// Something happened in a chat that is not on the screen.
+struct ChatNotice: Decodable, Equatable {
+    let chatId: String
+    let name: String
+    let kind: String
+    let text: String
+
+    var isApproval: Bool { kind == "approval" }
 }
 
 enum ServerMessage {
@@ -207,6 +242,9 @@ enum ServerMessage {
     case workCard(WorkCard)
     case workWithdrawn(String)
     case sessions([SessionHost])
+    /// Every chat, the most recently used first; before the history of the active one.
+    case chats(activeId: String, [ChatRow])
+    case chatNotice(ChatNotice)
     case pending(PendingItem?)
     /// The user said yes aloud; the approval still needs Face ID.
     case approveRequest(itemId: String)
@@ -234,6 +272,7 @@ enum ServerMessage {
         let card: Card
     }
     private struct Sessions: Decodable { let hosts: [SessionHost] }
+    private struct Chats: Decodable { let activeId: String, chats: Lossy<ChatRow> }
     private struct Pending: Decodable { let item: PendingItem? }
     private struct SpokenYes: Decodable { let itemId: String }
     private struct Problem: Decodable { let message: String, itemId: String? }
@@ -256,6 +295,8 @@ enum ServerMessage {
         case "work.card": body(Changed.self).map { .workCard($0.card) }
             ?? body(Withdrawn.self).flatMap { $0.card.status == "withdrawn" ? .workWithdrawn($0.card.id) : nil }
         case "sessions": body(Sessions.self).map { .sessions($0.hosts) }
+        case "chats": body(Chats.self).map { .chats(activeId: $0.activeId, $0.chats.items) }
+        case "chat.notice": body(ChatNotice.self).map(Self.chatNotice)
         case "pending": body(Pending.self).map { .pending($0.item) }
         case "approve.request": body(SpokenYes.self).map { .approveRequest(itemId: $0.itemId) }
         case "error": body(Problem.self).map { .error($0.message, itemId: $0.itemId) }
@@ -288,7 +329,7 @@ enum ApprovalScope: String {
 
 enum ClientMessage {
     /// What the app understands beyond plain lines.
-    static let capabilities = ["utterance", "work", "media", "nap", "confirm", "phone"]
+    static let capabilities = ["utterance", "work", "media", "nap", "confirm", "phone", "chats"]
 
     case hello(clientId: String, device: String? = nil, capabilities: [String] = ClientMessage.capabilities)
     /// `rejoin` marks a phone coming back after a drop; it never takes the call from another device.
@@ -312,6 +353,12 @@ enum ClientMessage {
     /// The answer to a `phone.call`, as `PhoneDesk` made it.
     case phoneResult([String: Any])
     case phoneUndo(cardId: String)
+    case newChat
+    case openChat(String)
+    /// Vega forgets what was said in the active chat; the text stays.
+    case resetChat
+    case renameChat(String, name: String)
+    case archiveChat(String, Bool)
 
     var json: String {
         let body: [String: Any] = switch self {
@@ -353,6 +400,16 @@ enum ClientMessage {
             result.merging(["type": "phone.result"]) { $1 }
         case .phoneUndo(let cardId):
             ["type": "phone.undo", "id": cardId]
+        case .newChat:
+            ["type": "chat.new"]
+        case .openChat(let id):
+            ["type": "chat.open", "id": id]
+        case .resetChat:
+            ["type": "chat.reset"]
+        case .renameChat(let id, let name):
+            ["type": "chat.rename", "id": id, "name": name]
+        case .archiveChat(let id, let archived):
+            ["type": "chat.archive", "id": id, "archived": archived]
         }
         let data = (try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys)) ?? Data()
         return String(decoding: data, as: UTF8.self)

@@ -1,6 +1,6 @@
 import Foundation
 
-/// The one conversation: its lines and the work that started in it.
+/// The chat on the screen: its lines and the work that started in it.
 struct Chat {
     enum Entry: Identifiable, Equatable {
         case line(Line)
@@ -34,6 +34,8 @@ struct Chat {
 
     private static let limit = 200
 
+    /// Another one for another chat, which then opens at its own end.
+    let id = UUID()
     private(set) var lines: [Line] = []
     var jobs: [Job] = []
     /// Nil from a host that does not send cards; its jobs are shown instead.

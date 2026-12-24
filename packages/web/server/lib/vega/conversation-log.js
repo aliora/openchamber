@@ -10,8 +10,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_AGE_DAYS = 14;
 const MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 const PRUNE_EVERY_WRITES = 500;
-const LOG_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
-const PAGE_FILE = /^[0-9a-f-]{36}\.html$/;
+export const LOG_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
+export const PAGE_FILE = /^[0-9a-f-]{36}\.html$/;
 const HISTORY_LINES = 200;
 const HISTORY_WORK = 40;
 // A day file read for history is cut to its tail: history needs the newest lines, not a 50 MB parse per client.
@@ -19,18 +19,18 @@ const HISTORY_TAIL_BYTES = 2 * 1024 * 1024;
 const SECRET_KEY = new RegExp(`^\\w*${SECRET_NAME}$|^(?:proxy-)?authorization$`, 'i');
 
 /** Visits every value of a logged event, nested tool arguments included; a field named like a secret is hidden whole. */
-const maskField = (key, value) => {
+export const maskField = (key, value) => {
   if (SECRET_KEY.test(key)) return MASK;
   return value === String(value) ? maskSecrets(value) : value;
 };
 
-const readTail = (file) => {
+const readTail = (file, tailBytes) => {
   const size = fs.statSync(file).size;
-  if (size <= HISTORY_TAIL_BYTES) return fs.readFileSync(file, 'utf8');
+  if (size <= tailBytes) return fs.readFileSync(file, 'utf8');
   const handle = fs.openSync(file, 'r');
   try {
-    const buffer = Buffer.alloc(HISTORY_TAIL_BYTES);
-    fs.readSync(handle, buffer, 0, HISTORY_TAIL_BYTES, size - HISTORY_TAIL_BYTES);
+    const buffer = Buffer.alloc(tailBytes);
+    fs.readSync(handle, buffer, 0, tailBytes, size - tailBytes);
     const text = buffer.toString('utf8');
     return text.slice(text.indexOf('\n') + 1);
   } finally {
@@ -38,12 +38,36 @@ const readTail = (file) => {
   }
 };
 
-const parseLine = (line) => {
+export const parseLine = (line) => {
   try {
     return JSON.parse(line);
   } catch {
     return null;
   }
+};
+
+/** What event files hold to show, the newest file first. `resetAt` is when the brain last started over in it. */
+export const foldHistory = (files, { maxLines = HISTORY_LINES, tailBytes = HISTORY_TAIL_BYTES } = {}) => {
+  const lines = [];
+  const withdrawn = new Set();
+  const work = new Map();
+  const phone = new Map();
+  let summary = null;
+  let resetAt;
+  for (const file of files) {
+    const events = readTail(file, tailBytes).split('\n').map(parseLine).filter(Boolean).reverse();
+    for (const event of events) {
+      if (event.type === 'summary' && !summary) summary = { text: event.text, at: event.at };
+      if (event.type === 'withdrawn') withdrawn.add(event.id);
+      if (event.type === 'work' && !work.has(event.card.id)) work.set(event.card.id, event.card);
+      if (event.type === 'phone' && !phone.has(event.card.id)) phone.set(event.card.id, event.card);
+      if (event.type === 'line' && event.mark === 'reset') resetAt ??= event.at;
+      if (event.type === 'line' && !withdrawn.has(event.id) && lines.length < maxLines) lines.push(event);
+    }
+    if (lines.length >= maxLines && summary) break;
+  }
+  const cards = [...work.values()].filter((card) => card.status !== 'withdrawn').slice(0, HISTORY_WORK).reverse();
+  return { lines: lines.reverse(), summary, resetAt, work: cards, phone: [...phone.values()].slice(0, HISTORY_WORK).reverse() };
 };
 
 const localDate = (ms) => {
@@ -154,24 +178,7 @@ export function createConversationLog({ dir, now = Date.now, logger = console, m
      * `work` and `phone` the newest state of each work card and phone card.
      */
     readHistory({ maxLines = HISTORY_LINES } = {}) {
-      const lines = [];
-      const withdrawn = new Set();
-      const work = new Map();
-      const phone = new Map();
-      let summary = null;
-      for (const file of logFiles().reverse()) {
-        const events = readTail(path.join(dir, file.name)).split('\n').map(parseLine).filter(Boolean).reverse();
-        for (const event of events) {
-          if (event.type === 'summary' && !summary) summary = { text: event.text, at: event.at };
-          if (event.type === 'withdrawn') withdrawn.add(event.id);
-          if (event.type === 'work' && !work.has(event.card.id)) work.set(event.card.id, event.card);
-          if (event.type === 'phone' && !phone.has(event.card.id)) phone.set(event.card.id, event.card);
-          if (event.type === 'line' && !withdrawn.has(event.id) && lines.length < maxLines) lines.push(event);
-        }
-        if (lines.length >= maxLines && summary) break;
-      }
-      const cards = [...work.values()].filter((card) => card.status !== 'withdrawn').slice(0, HISTORY_WORK).reverse();
-      return { lines: lines.reverse(), summary, work: cards, phone: [...phone.values()].slice(0, HISTORY_WORK).reverse() };
+      return foldHistory(logFiles().reverse().map(({ name }) => path.join(dir, name)), { maxLines });
     },
     /** Keeps a page Vega drew and returns the id its line names; null when it could not be written. */
     writePage(html) {
