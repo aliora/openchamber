@@ -2635,11 +2635,16 @@ export function createBroker({
     return undefined;
   };
 
+  const shownLine = (text) => {
+    const { speech, screen } = splitReply(takeQuestion(takePage(takeFiles(text).text).text).text);
+    return maskSecrets(speech || screen).trim();
+  };
+
   const panelFor = (ws) =>
     createSessionPanel({
       hosts,
       rowOf: panelRow,
-      describe: { row: describeRow, pending: panelItem, line: (text) => maskSecrets(takeQuestion(takePage(takeFiles(text).text).text).text).trim() },
+      describe: { row: describeRow, pending: panelItem, line: shownLine },
       reply: (message, pending) => replyFromPanel(ws, message, pending),
     });
 

@@ -1456,7 +1456,8 @@ describe('a question Vega asks', () => {
     const env = await askedWithForm();
     await vi.waitFor(() => expect(card(env.client)).not.toBeNull());
     inPanel(env, { forms: [{ id: 'f-2', sessionID: 'ses_b', title: '', fields: FIELDS.slice(0, 1) }] });
-    expect(await panel(env, { type: 'session.open', sessionId: 'ses_b' })).toMatchObject({ hostLabel: 'Mac', status: 'waiting', pending: { id: 'f-2', jobId: 'vega', kind: 'form', questions: [{ key: 'color' }] } });
+    env.hosts.execute.mockResolvedValue({ messages: [{ text: 'Rengi karttan seç.\n\n<ekran>\n| Renk |\n</ekran>' }, { text: '<ekran>Liste</ekran>' }] });
+    expect(await panel(env, { type: 'session.open', sessionId: 'ses_b' })).toMatchObject({ hostLabel: 'Mac', status: 'waiting', lines: ['Rengi karttan seç.', 'Liste'], pending: { id: 'f-2', jobId: 'vega', kind: 'form', questions: [{ key: 'color' }] } });
     expect(await panel(env, { type: 'session.reply', sessionId: 'ses_b', itemId: 'f-2', answers: { color: 'red' } })).toMatchObject({ pending: null, answer: { result: 'sent' } });
     expect(env.hosts.replyForm).toHaveBeenCalledExactlyOnceWith('local', 'ses_b', 'f-2', { color: 'red' });
     expect(card(env.client)).toBeNull();
