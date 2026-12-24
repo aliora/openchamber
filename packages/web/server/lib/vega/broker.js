@@ -1386,7 +1386,7 @@ export function createBroker({
 
   /** The call ends during the nap: the microphone and the voice stop, the brain and its work do not. */
   const leaveCallNapping = () => {
-    endConversation('sleep');
+    endConversation('nap');
     timers.clearTimeout(sleepTimer);
     timers.clearTimeout(reconnectTimer);
     reconnectAttempt = 0;
@@ -1437,7 +1437,7 @@ export function createBroker({
     return Boolean(order);
   };
 
-  /** With nobody left the call ends after a moment, but not over work that is only now being told. */
+  /** With nobody left the call ends after a moment, but not over a card that waits for the owner. */
   const leaveWhenGone = () => {
     timers.clearTimeout(ownerGoneTimer);
     ownerGoneTimer = timers.setTimeout(() => {
@@ -1876,7 +1876,7 @@ export function createBroker({
       const spoken = sanitizeSpeech(speech);
       // Sleep closes the brain; what it brings after that is only written, so that it does not wake Vega.
       if (left || !brainChat(hostId, sessionId)) {
-        if (spoken.text || screen) transcript('vega', maskSecrets(spoken.text), true, undefined, { source: 'brain', flags: [], screen: screen || undefined });
+        if (spoken.text || screen) showOrKeep('vega', maskSecrets(spoken.text), { source: 'brain', screen: screen || undefined });
         return;
       }
       if (brain.isBrain(hostId, sessionId)) lastBrainResult = speech;
@@ -1979,7 +1979,7 @@ export function createBroker({
         return;
       case 'session.execution.failed':
         finish();
-        void failureLine(data.error?.message ?? '', 'Beyin oturumu hata verdi', hostId).then((line) => transcript('vega', line, true, undefined, { source: 'system', flags: [] }));
+        void failureLine(data.error?.message ?? '', 'Beyin oturumu hata verdi', hostId).then((line) => showOrKeep('vega', line, { source: 'system' }));
         return;
       case 'session.execution.succeeded':
         finish();

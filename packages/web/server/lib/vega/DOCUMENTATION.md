@@ -687,8 +687,8 @@ capability ends the nap, because its call button is the only one it has.
 - A nap does not stop the brain, its sub-sessions or a queued handoff. Their
   lines, files and pages are kept and shown on waking, without a voice. A
   permission or question shows its card and is not read aloud; a spoken yes
-  after waking does not answer it. The summary of a finished job is a model's
-  and is skipped.
+  after waking does not answer it. A card for the owner stays open when the app
+  closes. The summary of a finished job is a model's and is skipped.
 - On waking `wakeSummary` says at most two sentences from the work cards and
   the session watch: what waits, what failed or was cut off, then what is done.
   No model writes it.

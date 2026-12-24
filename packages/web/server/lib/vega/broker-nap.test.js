@@ -366,6 +366,48 @@ describe('nap', () => {
     await vi.waitFor(() => expect(hosts.replyPermission).toHaveBeenCalledWith('local', 'ses_b', 'g-1', 'once'));
   });
 
+  it('keeps a guarded call of the brain waiting for the owner after the app closes', async () => {
+    vi.useFakeTimers(FAKE);
+    const { client, join, hosts, voice, event, napping, startWork } = await setup();
+    await startWork();
+    await napping();
+    event('permission.asked', {
+      id: 'g-1',
+      action: 'mcp__mail__send_message',
+      metadata: { guard: 'send-outside', input: { to: 'a@example.com', subject: 'Merhaba' } },
+    });
+    await vi.waitFor(() => expect(client.of('pending').at(-1)?.item?.id).toBe('g-1'));
+    const said = voice.spoken.length;
+    client.emit('close');
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(hosts.replyPermission).not.toHaveBeenCalled();
+    expect(voice.spoken).toHaveLength(said);
+    const back = join('phone');
+    back.say({ type: 'wake' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(back.of('pending').at(-1)?.item?.id).toBe('g-1');
+    back.say({ type: 'nap', on: false });
+    await vi.waitFor(() => expect(voice.spoken.at(-1)).toContain('bekliyor'));
+  });
+
+  it('holds what the brain of an ended call finishes until waking', async () => {
+    const { client, brain, voice, event, napping, startWork, lines } = await setup();
+    await startWork();
+    brain.isBrain = () => false;
+    client.say({ type: 'sleep' });
+    await vi.waitFor(() => expect(client.of('state').at(-1).state).toBe('asleep'));
+    client.say({ type: 'wake' });
+    await vi.waitFor(() => expect(client.of('state').at(-1).state).toBe('listening'));
+    await napping();
+    const said = voice.spoken.length;
+    event('session.execution.succeeded');
+    await settle();
+    expect(lines().join()).not.toContain('iki yüz');
+    expect(voice.spoken).toHaveLength(said);
+    client.say({ type: 'nap', on: false });
+    await vi.waitFor(() => expect(lines()).toContain('vega: Diskte iki yüz gigabayt boş.'));
+  });
+
   it('has no model summarize a job that ends during it', async () => {
     const { client, jobs, manager, voice, event, napping } = await setup();
     const job = jobs.add({ hostId: 'local', hostLabel: 'Mac', sessionId: 'ses_job', title: 'Rapor yaz', directory: '/tmp' });
