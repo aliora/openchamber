@@ -5,6 +5,7 @@ struct Transcript: View {
     let conversation: Conversation
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isFollowing = true
+    @State private var isNearEnd = true
     @State private var isTouched = false
     @State private var visibleHeight: CGFloat = 0
     @State private var openedQuestion: String?
@@ -55,6 +56,7 @@ struct Transcript: View {
         .defaultScrollAnchor(isFollowing ? .bottom : nil, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.visibleRect.maxY + $0.contentInsets.bottom } action: { _, distance in
+            isNearEnd = distance < Self.endZone
             if settlingQuestion != nil { isFollowing = false } else if distance < Self.endZone { isFollowing = true } else if position.isPositionedByUser { isFollowing = false }
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom } action: { _, height in visibleHeight = height }
@@ -81,14 +83,16 @@ struct Transcript: View {
         .onChange(of: conversation.chat.phoneCards != nil, initial: true) { _, arrived in hasPhoneCards = arrived }
         .overlay { if isEmpty { empty } }
         .overlay(alignment: .bottomTrailing) {
-            if !isFollowing {
+            if hasArrow {
                 RoundButton(title: "En son mesaja in", symbol: "arrow.down", fill: Color(.systemGray5)) { follow() }
                     .padding(12)
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: isFollowing)
+        .animation(.easeInOut(duration: 0.18), value: hasArrow)
     }
+
+    private var hasArrow: Bool { !isFollowing && !isNearEnd && settlingQuestion == nil }
 
     private var waiting: Set<String> { Set(conversation.questions.map(\.id)) }
 
@@ -121,7 +125,6 @@ struct Transcript: View {
             guard settlingQuestion == question.id else { return }
             follow(animated: false)
             settlingQuestion = nil
-            isFollowing = frame.height - visibleHeight < Self.endZone / 2
         }
     }
 

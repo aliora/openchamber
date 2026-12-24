@@ -345,6 +345,7 @@ final class VegaUITests: XCTestCase {
         let question = app.staticTexts["Raporu ne zaman göndereyim?"]
         let option = app.buttons["Yarın sabah, Saat dokuzda"]
         XCTAssert(option.waitForExistence(timeout: 5))
+        sleep(1)
         shoot("\(name)-sustur-kart")
         let end = app.buttons["Görüşmeyi bitir"]
         XCTAssert(silence.isHittable && end.isHittable)
@@ -456,11 +457,13 @@ final class VegaUITests: XCTestCase {
         XCTAssert(line("Vega: Onayın geldi, iş sürüyor. once faceid").waitForExistence(timeout: 15))
     }
 
-    /// Every kind of question card and what is left of it. The shots carry `VEGA_SHOT_PREFIX`; `buyuk` in it draws them large.
+    /// Every kind of question card and what is left of it. The shots carry `VEGA_SHOT_PREFIX`; `buyuk` in it draws them large, `koyu` dark.
     func testQuestionCards() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
         let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "soru"
         if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
         app.launch()
         pair(link)
         XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
