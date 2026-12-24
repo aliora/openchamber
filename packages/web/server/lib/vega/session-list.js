@@ -5,7 +5,12 @@ const RECENT_MS = 3 * 60 * 60 * 1000;
 const MAX_SESSIONS = 30;
 const STATUSES = { running: 'running', 'waiting-input': 'waiting', 'waiting-permission': 'waiting', failed: 'error' };
 const ORDER = ['running', 'waiting', 'error', 'done'];
+const statusOf = (row) => STATUSES[row.state] ?? 'done';
+const titleOf = (row) => cardTitle(row.title) || 'Adsız oturum';
 const CHANGES = /^(?:session\.(?:created|updated|renamed|deleted|execution\.\w+)|(?:permission|form)\.\w+)$/;
+
+/** A session's name and status as every screen of the app shows them. */
+export const describeRow = (row) => ({ title: titleOf(row), status: statusOf(row), updatedAt: row.updatedAt });
 
 /**
  * The sessions of every machine for a client that lists them: those at work, those that wait or failed, what ended
@@ -23,7 +28,6 @@ export function createSessionList({ hosts, publish, isHidden, isWatched, now = D
   const shown = (hostId, rows) => {
     const visible = rows.filter((row) => !isHidden(hostId, row.id));
     const byId = new Map(visible.map((row) => [row.id, row]));
-    const statusOf = (row) => STATUSES[row.state] ?? 'done';
     const rank = (row) => ORDER.indexOf(statusOf(row));
     const picked = visible
       .filter((row) => statusOf(row) !== 'done' || now() - row.updatedAt < RECENT_MS)
@@ -35,7 +39,7 @@ export function createSessionList({ hosts, publish, isHidden, isWatched, now = D
       const status = statusOf(row);
       return {
         id: row.id,
-        title: cardTitle(row.title) || 'Adsız oturum',
+        title: titleOf(row),
         status,
         parentID: byId.has(row.parentID) ? row.parentID : undefined,
         step: status === 'done' ? undefined : steps.get(`${hostId}:${row.id}`),
@@ -86,6 +90,7 @@ export function createSessionList({ hosts, publish, isHidden, isWatched, now = D
 
   return {
     refresh: () => refresh(),
+    refreshHost: (hostId) => refresh(new Set([hostId])),
     hostChanged: schedule,
     current: () => listed,
     onEvent(hostId, { type }) {

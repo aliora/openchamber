@@ -70,7 +70,8 @@ shows the conversation, the jobs and anything waiting for an answer.
   said on waking, `nap-words.js` tells an order to sleep or wake from a sentence
   that only has the word in it,
   `session-list.js` reads the sessions of every host for a client that lists
-  them, `media.js` finds
+  them, `session-panel.js` opens one of them with its last words and answers
+  what it waits for, `media.js` finds
   picture and clip paths, resolves them inside the allowed directories and takes the
   files out of a reply, `media-store.js` gives shown and sent files their ids,
   `media-info.js` reads their type, size and length from their first bytes,
@@ -213,6 +214,20 @@ does itself, and then sends those words as the final `utterance`:
 A client that can check the owner's face sends `capabilities: ['confirm']`. A
 spoken yes to a card of the brain then brings `approve.request {itemId}`: the
 client runs the check and sends `approve` itself, or nothing.
+A server that opens sessions says `sessionPanel: true` in `state`. The client
+sends `session.open {hostId, sessionId}` and gets
+`session {hostId, sessionId, hostLabel, title, status, updatedAt, lines, pending,
+failed?, message?}`. `lines` are the last three replies, `pending` is the same
+item the cards show, and `failed` is `unreachable` or `missing` when there is
+nothing to show. `session.reply {hostId, sessionId, itemId, ...}` answers it, a
+question with `answers` and a permission with `decision`, `method` and `scope`;
+one sent for the other kind is refused. The server reads the machine again before
+and after an answer, and the `session` it sends back carries
+`answer {itemId, result, message?}`: `sent`, `gone` when the session no longer
+waits for it, or `failed`. What Vega holds itself is answered by the same code as
+its card. A permission it does not hold passes only once, never for today or
+always.
+
 A client that draws questions sends `capabilities: ['questions']`. After `hello`,
 on a change of chat and whenever it changes it gets `question {item}`, what Vega
 itself asks in the active chat, or `null`. The item has `jobId: 'vega'`, `kind:

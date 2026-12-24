@@ -29,7 +29,8 @@ import { chatCommand, chatToOpen } from './chat-commands.js';
 import { answeredPairs, formReply, matchOption, questionInWords, questionItem, questionsOfForm, takeQuestion } from './questions.js';
 import { compareReading } from './read-drift.js';
 import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
-import { createSessionList } from './session-list.js';
+import { createSessionList, describeRow } from './session-list.js';
+import { createSessionPanel } from './session-panel.js';
 import { createSessionWatch, formatWatchNews } from './session-watch.js';
 import { createOpenQuestions } from './open-questions.js';
 import { createOwnerAsks } from './owner-asks.js';
@@ -107,6 +108,37 @@ const formField = (form) => form.fields?.[0];
 const permissionDetail = (data) => {
   const input = data.metadata?.input ?? {};
   return String(input.command ?? input.file_path ?? input.filePath ?? input.path ?? input.url ?? data.resources?.[0] ?? '');
+};
+
+const formItem = (form, jobId) => {
+  const field = formField(form);
+  const title = form.title || field?.description || field?.title || 'Bir sorusu var';
+  const detail = field?.description && field.description !== title ? field.description : '';
+  return { id: form.id, jobId, kind: 'form', title, detail, critical: false, questions: questionsOfForm(form, maskSecrets) };
+};
+
+const permissionItem = (data, jobId, tier) => ({
+  id: data.id,
+  jobId,
+  kind: 'permission',
+  title: maskSecrets(data.message || data.action || 'izin'),
+  detail: maskSecrets(permissionDetail(data)),
+  critical: tier !== 'voice',
+  irreversible: tier === 'irreversible',
+});
+
+const guardedItem = (data, rule) => {
+  const card = guardCard({ rule, tool: data.action, input: data.metadata.input });
+  return {
+    id: data.id,
+    jobId: ACTION_CARD_JOB_ID,
+    kind: 'permission',
+    title: card.title,
+    detail: maskSecrets(card.detail),
+    fields: card.fields.map(({ label, value }) => ({ label, value: maskSecrets(value) })),
+    critical: true,
+    irreversible: true,
+  };
 };
 
 const MAX_RULE_EXAMPLE_CHARS = 160;
@@ -286,6 +318,7 @@ export function createBroker({
       state,
       files: Boolean(media),
       nap: nap.current(),
+      sessionPanel: true,
       voiceAvailable,
       voiceEngine: engine,
       grantAvailable: isConversationGrantAllowed(),
@@ -300,6 +333,10 @@ export function createBroker({
       message.autoApproveExpiresInMs = Math.max(0, grant.expiresAt - now());
     }
     return message;
+  };
+  const refuseReply = (ws, message, reason) => {
+    if (typeof message.refuse === 'function') message.refuse(reason);
+    else send(ws, { type: 'error', itemId: message.itemId, message: reason });
   };
   const publishState = () => {
     for (const ws of clients.keys()) send(ws, stateFor(ws));
@@ -673,11 +710,11 @@ export function createBroker({
   /** Saves the rule behind "always approve"; false leaves the card open. As with the grant, the owner check ran on the client. */
   const addAlwaysApproval = (ws, message, { type, title, detail, host }) => {
     if (!isConversationGrantAllowed()) {
-      send(ws, { type: 'error', itemId: message.itemId, message: 'Her zaman onay bu sunucuda kapalı: kimliksiz ağ modu açık.' });
+      refuseReply(ws, message, 'Her zaman onay bu sunucuda kapalı: kimliksiz ağ modu açık.');
       return false;
     }
     if (!type) {
-      send(ws, { type: 'error', itemId: message.itemId, message: 'Bu istek için her zaman onay verilemez.' });
+      refuseReply(ws, message, 'Bu istek için her zaman onay verilemez.');
       return false;
     }
     const client = clients.get(ws) ?? {};
@@ -689,7 +726,7 @@ export function createBroker({
       return true;
     } catch (error) {
       logger.warn('[vega] always-approve rule was not saved:', error.message);
-      send(ws, { type: 'error', itemId: message.itemId, message: 'Her zaman onay kaydedilemedi.' });
+      refuseReply(ws, message, 'Her zaman onay kaydedilemedi.');
       return false;
     }
   };
@@ -2035,19 +2072,11 @@ export function createBroker({
     rememberPermission(data.id);
     const input = data.metadata.input;
     const { rule } = classifyPermission({ tool: data.action, input }, settings());
-    const card = guardCard({ rule, tool: data.action, input });
     const scope = todayScope({ host: hostId, tool: data.action, rule, input });
     const chatId = chats?.here;
     const item = {
-      id: data.id,
+      ...guardedItem(data, rule),
       chatId,
-      jobId: ACTION_CARD_JOB_ID,
-      kind: 'permission',
-      title: card.title,
-      detail: maskSecrets(card.detail),
-      fields: card.fields.map(({ label, value }) => ({ label, value: maskSecrets(value) })),
-      critical: true,
-      irreversible: true,
       today: scope && isConversationGrantAllowed() ? { recipients: scope.recipients } : undefined,
     };
     const settle = async ({ approved, reason, via = 'screen' }) => {
@@ -2427,10 +2456,11 @@ export function createBroker({
     logger,
   });
   const sessionsMessage = (list) => ({ type: 'sessions', hosts: list });
+  const isHiddenSession = (hostId, sessionId) => vegaHome.isHome(hostId, sessionId) || (hostId === LOCAL_HOST_ID && ownSessionIds().includes(sessionId));
   const sessionList = createSessionList({
     hosts,
     publish: (list) => broadcastWork(sessionsMessage(list)),
-    isHidden: (hostId, sessionId) => vegaHome.isHome(hostId, sessionId) || (hostId === LOCAL_HOST_ID && ownSessionIds().includes(sessionId)),
+    isHidden: isHiddenSession,
     isWatched: () => [...clients.values()].some(({ work }) => work),
     now,
     timers,
@@ -2536,6 +2566,89 @@ export function createBroker({
     }
     return { ok: false, reason: `bilinmeyen araç: ${name}` };
   }
+
+  const panelRow = async (hostId, sessionId) => {
+    if (isHiddenSession(hostId, sessionId)) return null;
+    const { sessions = [] } = await hosts.getJson(hostId, '/api/sessions/summary');
+    return sessions.find(({ id }) => id === sessionId) ?? null;
+  };
+
+  /** What this session waits for, when Vega already shows it on a card of its own. */
+  const heldCard = (hostId, sessionId, requestId) => {
+    const asked = openQuestions.current(chats?.activeId);
+    if (asked?.form?.form.id === requestId) return { itemId: asked.id, jobId: ACTION_CARD_JOB_ID };
+    const ask = ownerAsks.get(requestId);
+    if (ask) return { itemId: requestId, jobId: ACTION_CARD_JOB_ID, item: ask.item };
+    const job = jobs.findBySession(hostId, sessionId);
+    return job?.pending?.id === requestId ? { itemId: requestId, jobId: job.id, item: job.pending } : null;
+  };
+
+  const panelItem = (hostId, sessionId, { kind, id, data }) => {
+    const { item } = heldCard(hostId, sessionId, id) ?? {};
+    if (item) return item;
+    if (kind === 'form') return formItem(data, brainChat(hostId, sessionId) ? ACTION_CARD_JOB_ID : sessionId);
+    const { tier, rule } = classifyPermission({ tool: data.action, input: data.metadata?.input }, settings());
+    return data.metadata?.guard ? guardedItem(data, rule) : permissionItem(data, sessionId, tier);
+  };
+
+  /** Resolves to the reason when the answer was refused. */
+  const replyFromPanel = async (ws, message, pending) => {
+    const { hostId, sessionId } = message;
+    const isForm = pending.kind === 'form';
+    if (speakingElsewhere(ws)) return isForm ? 'Soruyu yalnız konuşan cihaz cevaplayabilir.' : 'Onayı yalnız konuşan cihaz verebilir.';
+    const held = heldCard(hostId, sessionId, pending.id);
+    if (held) {
+      let refusal;
+      claimOwner(ws);
+      await handleScreenReply(ws, {
+        ...message,
+        type: isForm ? 'answer' : 'approve',
+        itemId: held.itemId,
+        jobId: held.jobId,
+        refuse: (reason) => {
+          refusal = reason;
+        },
+      });
+      return refusal;
+    }
+    if (isForm) {
+      let answer;
+      try {
+        answer = formReply(pending.data, givenAnswers(message, questionsOfForm(pending.data)));
+      } catch (error) {
+        return error.message;
+      }
+      await hosts.replyForm(hostId, sessionId, pending.id, answer);
+      return undefined;
+    }
+    const decision = message.decision === 'approve' ? 'once' : 'reject';
+    const item = panelItem(hostId, sessionId, pending);
+    const fields = { ...permissionAuditFields({ hostId, sessionId, id: item.jobId }, pending.data), via: 'screen', decision };
+    try {
+      await hosts.replyPermission(hostId, sessionId, pending.id, decision);
+    } catch (error) {
+      audit({ event: 'panel_reply', ...fields, outcome: 'reply_failed' });
+      throw error;
+    }
+    audit({ event: 'panel_reply', ...fields, outcome: 'ok' });
+    logApproval({ hostId, id: item.jobId }, item, 'screen', message.decision === 'approve' ? 'approve' : 'reject');
+    return undefined;
+  };
+
+  const panelFor = (ws) =>
+    createSessionPanel({
+      hosts,
+      rowOf: panelRow,
+      describe: { row: describeRow, pending: panelItem, line: (text) => maskSecrets(takeQuestion(takePage(takeFiles(text).text).text).text).trim() },
+      reply: (message, pending) => replyFromPanel(ws, message, pending),
+    });
+
+  const openSession = async (ws, { hostId, sessionId }) => send(ws, await panelFor(ws).read({ hostId, sessionId }));
+
+  const answerSession = async (ws, message) => {
+    send(ws, await panelFor(ws).answer(message));
+    if (hosts.has(message.hostId)) await sessionList.refreshHost(message.hostId);
+  };
 
   const logApproval = (job, pending, via, decision) => {
     conversationLog.write('approval', { via, decision, host: job.hostId, jobId: job.id, tool: pending.title, target: pending.detail, irreversible: Boolean(pending.irreversible) });
@@ -2826,11 +2939,8 @@ export function createBroker({
       case 'form.created': {
         const form = data.form ?? {};
         formsByJob.set(job.id, form);
-        const field = formField(form);
-        const title = form.title || field?.description || field?.title || 'Bir sorusu var';
-        const detail = field?.description && field.description !== title ? field.description : '';
-        const pending = { id: form.id, jobId: job.id, kind: 'form', title, detail, critical: false, questions: questionsOfForm(form, maskSecrets) };
-        readPendingAloud(job, pending, formatQuestion(title));
+        const pending = formItem(form, job.id);
+        readPendingAloud(job, pending, formatQuestion(pending.title));
         return;
       }
       case 'permission.asked': {
@@ -2839,13 +2949,7 @@ export function createBroker({
         const input = data.metadata?.input;
         const { tier, rule } = classifyPermission({ tool: data.action, input }, settings());
         const pending = {
-          id: data.id,
-          jobId: job.id,
-          kind: 'permission',
-          title: maskSecrets(data.message || data.action || 'izin'),
-          detail: maskSecrets(permissionDetail(data)),
-          critical: tier !== 'voice',
-          irreversible: tier === 'irreversible',
+          ...permissionItem(data, job.id, tier),
           approvalType: permissionType('permission', data.action, { tier, rule }) ?? undefined,
         };
         const spoken = { action: data.action, input };
@@ -3020,6 +3124,12 @@ export function createBroker({
       case 'approve':
       case 'answer':
         void handleScreenReply(ws, message);
+        return;
+      case 'session.open':
+        void openSession(ws, message);
+        return;
+      case 'session.reply':
+        void answerSession(ws, message);
         return;
       case 'chat.new':
       case 'chat.open':
@@ -3224,7 +3334,7 @@ export function createBroker({
 
   const answerOpenQuestion = async (ws, message, asked) => {
     const chatId = chats?.activeId;
-    const refuse = (reason) => send(ws, { type: 'error', itemId: message.itemId, message: reason });
+    const refuse = (reason) => refuseReply(ws, message, reason);
     if (speakingElsewhere(ws)) return refuse('Soruyu yalnız konuşan cihaz cevaplayabilir.');
     if (nap.current()) return refuse('Vega uyuyor, uyanınca cevaplayabilirsin.');
     const { questions } = questionItem(asked.id, asked.question);
@@ -3330,7 +3440,7 @@ export function createBroker({
     const answersQuestion = message.type === 'answer' && cardOfJob?.kind === 'form' && cardOfJob.id === message.itemId;
     if ((answersQuestion || ownerAsks.get(message.itemId)) && !speakingElsewhere(ws)) claimOwner(ws);
     if (!owner || ws !== owner) {
-      send(ws, { type: 'error', itemId: message.itemId, message: 'Onayı yalnız konuşan cihaz verebilir.' });
+      refuseReply(ws, message, 'Onayı yalnız konuşan cihaz verebilir.');
       return;
     }
     if (actionCard && message.itemId === actionCard.id) {
@@ -3338,19 +3448,19 @@ export function createBroker({
       return;
     }
     if (ownerAsks.get(message.itemId)) {
-      handleOwnerAskReply(ws, message);
+      await handleOwnerAskReply(ws, message);
       return;
     }
     const job = jobs.get(message.jobId);
     const pending = job?.pending;
     if (!pending || pending.id !== message.itemId) {
-      send(ws, { type: 'error', itemId: message.itemId, message: 'Bu istek artık geçerli değil.' });
+      refuseReply(ws, message, 'Bu istek artık geçerli değil.');
       return;
     }
     // An irreversible card never opens the grant; its scope is ignored and it is approved once.
     if (message.type === 'approve' && message.scope === 'conversation' && !pending.irreversible) {
       if (message.decision !== 'approve') {
-        send(ws, { type: 'error', itemId: message.itemId, message: 'Konuşma boyunca yalnız onay verilebilir.' });
+        refuseReply(ws, message, 'Konuşma boyunca yalnız onay verilebilir.');
         return;
       }
       if (!grantConversation(ws, message)) return;
@@ -3362,7 +3472,7 @@ export function createBroker({
       ? { answer: String(message.answer ?? ''), answers }
       : { decision: message.decision === 'approve' ? 'once' : 'reject' };
     const result = await desk.run(desk.chatIdOf(job), () => replyToPending(job, pending, reply, 'screen'));
-    if (!result.ok) send(ws, { type: 'error', itemId: message.itemId, message: result.reason });
+    if (!result.ok) refuseReply(ws, message, result.reason);
     else if (answers) {
       stopTalking();
       desk.run(desk.chatIdOf(job), () => {
@@ -3376,7 +3486,7 @@ export function createBroker({
   /** Saves "do not ask again today"; false leaves the card open. The scope is the server's own, never the client's. */
   const addTodayApproval = (ws, message, scope) => {
     const refuse = (reason) => {
-      send(ws, { type: 'error', itemId: message.itemId, message: reason });
+      refuseReply(ws, message, reason);
       return false;
     };
     if (!isConversationGrantAllowed()) return refuse('Bugün için onay bu sunucuda kapalı: kimliksiz ağ modu açık.');
@@ -3393,17 +3503,17 @@ export function createBroker({
     }
   };
 
-  const handleOwnerAskReply = (ws, message) => {
+  const handleOwnerAskReply = async (ws, message) => {
     const { item, scope } = ownerAsks.get(message.itemId);
     if (message.type !== 'approve') return;
     const approved = message.decision === 'approve';
     if (approved && message.scope === 'always') {
-      send(ws, { type: 'error', itemId: message.itemId, message: 'Bu istek için her zaman onay verilemez.' });
+      refuseReply(ws, message, 'Bu istek için her zaman onay verilemez.');
       return;
     }
     const today = approved && message.scope === 'today';
     if (today && !addTodayApproval(ws, message, scope)) return;
-    ownerAsks.answer(item.id, approved);
+    await ownerAsks.answer(item.id, approved);
     if (!today) return;
     // The same work that was already waiting must not ask again either.
     for (const ask of ownerAsks.list()) if (todayHolds(ask.scope)) ownerAsks.answer(ask.item.id, true, 'today');
@@ -3430,7 +3540,7 @@ export function createBroker({
   const handleActionCardReply = async (ws, message) => {
     const card = actionCard;
     if (message.type !== 'approve' || card.conversationId !== conversationId || card.ownerWs !== ws) {
-      send(ws, { type: 'error', itemId: message.itemId, message: 'Bu istek artık geçerli değil.' });
+      refuseReply(ws, message, 'Bu istek artık geçerli değil.');
       return;
     }
     const approved = message.decision === 'approve';

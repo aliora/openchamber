@@ -1434,6 +1434,88 @@ describe('a question Vega asks', () => {
     expect(card(env.client)).toBeNull();
   });
 
+  const inPanel = (env, { forms = [], permissions = [] }) => {
+    env.hosts.has = (id) => id === 'local';
+    env.hosts.getJson.mockImplementation(async (_host, route) => {
+      if (route.startsWith('/api/form')) return { data: forms };
+      if (route.startsWith('/api/permission')) return { data: permissions };
+      return { sessions: ['ses_b', 'ses_job', 'ses_x'].map((id) => ({ id, title: id, directory: '/tmp', state: 'waiting-input', updatedAt: Date.now() })) };
+    });
+    env.hosts.replyForm.mockImplementation(async () => void forms.splice(0));
+    env.hosts.replyPermission.mockImplementation(async () => void permissions.splice(0));
+  };
+  const panel = async (env, message) => {
+    const before = env.client.of('session').length;
+    env.client.say({ hostId: 'local', ...message });
+    await vi.waitFor(() => expect(env.client.of('session')).toHaveLength(before + 1));
+    return env.client.of('session').at(-1);
+  };
+  const deleting = { id: 'p-1', sessionID: 'ses_x', action: 'Bash', resources: ['rm -rf dist'], metadata: { input: { command: 'rm -rf dist' } }, message: 'Bash wants to run' };
+
+  it('is answered from the session list as from its own card', async () => {
+    const env = await askedWithForm();
+    await vi.waitFor(() => expect(card(env.client)).not.toBeNull());
+    inPanel(env, { forms: [{ id: 'f-2', sessionID: 'ses_b', title: '', fields: FIELDS.slice(0, 1) }] });
+    expect(await panel(env, { type: 'session.open', sessionId: 'ses_b' })).toMatchObject({ hostLabel: 'Mac', status: 'waiting', pending: { id: 'f-2', jobId: 'vega', kind: 'form', questions: [{ key: 'color' }] } });
+    expect(await panel(env, { type: 'session.reply', sessionId: 'ses_b', itemId: 'f-2', answers: { color: 'red' } })).toMatchObject({ pending: null, answer: { result: 'sent' } });
+    expect(env.hosts.replyForm).toHaveBeenCalledExactlyOnceWith('local', 'ses_b', 'f-2', { color: 'red' });
+    expect(card(env.client)).toBeNull();
+    expect(lines(env.client, 'user').at(-1).text).toBe('Kırmızı');
+    expect(env.brain.sent).toHaveLength(1);
+  });
+
+  it('of a job is answered from the session list and leaves its card', async () => {
+    const fields = FIELDS.slice(0, 1);
+    const env = await askedByJob(fields);
+    inPanel(env, { forms: [{ id: 'f-1', sessionID: 'ses_job', title: '', fields }] });
+    expect(await panel(env, { type: 'session.reply', sessionId: 'ses_job', itemId: 'f-1', answers: {} })).toMatchObject({ pending: { id: 'f-1' }, answer: { result: 'failed', message: expect.any(String) } });
+    expect(await panel(env, { type: 'session.reply', sessionId: 'ses_job', itemId: 'f-1', answers: { color: 'blue' } })).toMatchObject({ answer: { result: 'sent' } });
+    expect(env.jobs.get(env.job.id).pending).toBeFalsy();
+    expect(env.client.of('error')).toEqual([]);
+  });
+
+  it('of a session Vega did not start is answered there, once', async () => {
+    const env = await setup({ capabilities: APP });
+    inPanel(env, { forms: [{ id: 'f-7', sessionID: 'ses_x', title: 'Renk', fields: FIELDS.slice(0, 1) }] });
+    const reply = { type: 'session.reply', sessionId: 'ses_x', itemId: 'f-7', answers: { color: 'Yeşil' } };
+    expect(await panel(env, reply)).toMatchObject({ answer: { result: 'sent' } });
+    expect(await panel(env, reply)).toMatchObject({ answer: { result: 'gone' } });
+    expect(env.hosts.replyForm).toHaveBeenCalledExactlyOnceWith('local', 'ses_x', 'f-7', { color: 'Yeşil' });
+  });
+
+  it('is not mixed up with a permission in the session list, which keeps its own rules', async () => {
+    const env = await setup({ capabilities: APP });
+    inPanel(env, { permissions: [deleting] });
+    expect((await panel(env, { type: 'session.open', sessionId: 'ses_x' })).pending).toMatchObject({ kind: 'permission', detail: 'rm -rf dist', critical: true, irreversible: true });
+    expect(await panel(env, { type: 'session.reply', sessionId: 'ses_x', itemId: 'p-1', answers: { q: 'evet' } })).toMatchObject({ answer: { result: 'failed' } });
+    expect(env.hosts.replyPermission).not.toHaveBeenCalled();
+    expect(await panel(env, { type: 'session.reply', sessionId: 'ses_x', itemId: 'p-1', decision: 'approve', scope: 'always', method: 'faceid' })).toMatchObject({ answer: { result: 'sent' } });
+    expect(env.hosts.replyPermission).toHaveBeenCalledExactlyOnceWith('local', 'ses_x', 'p-1', 'once');
+  });
+
+  it('that needs the owner is refused in the session list of a device that does not talk', async () => {
+    const env = await setup({ capabilities: APP });
+    inPanel(env, { permissions: [deleting] });
+    const other = new Client();
+    env.broker.attachClient(other);
+    other.say({ type: 'hello', clientId: 'tablet', platform: 'ios', capabilities: APP });
+    other.say({ type: 'session.reply', hostId: 'local', sessionId: 'ses_x', itemId: 'p-1', decision: 'approve', method: 'faceid' });
+    await vi.waitFor(() => expect(other.of('session').at(-1)).toMatchObject({ pending: { id: 'p-1' }, answer: { result: 'failed', message: 'Onayı yalnız konuşan cihaz verebilir.' } }));
+    expect(env.hosts.replyPermission).not.toHaveBeenCalled();
+  });
+
+  it('of the brain for a guarded act shows the same card in the session list, and its yes counts once', async () => {
+    const env = await setup({ capabilities: APP });
+    const input = { to: ['biri@example.com'], subject: 'Deneme' };
+    const guarded = { id: 'p-9', sessionID: 'ses_b', action: 'mcp__mail__send_message', resources: [], metadata: { input, guard: 'irreversible' }, message: 'x' };
+    env.emit({ type: 'permission.asked', data: guarded });
+    inPanel(env, { permissions: [guarded] });
+    const { pending } = await panel(env, { type: 'session.open', sessionId: 'ses_b' });
+    expect(pending).toMatchObject({ id: 'p-9', jobId: 'vega', irreversible: true, fields: expect.any(Array) });
+    expect(await panel(env, { type: 'session.reply', sessionId: 'ses_b', itemId: 'p-9', decision: 'deny' })).toMatchObject({ answer: { result: 'sent' } });
+    expect(env.hosts.replyPermission).toHaveBeenCalledExactlyOnceWith('local', 'ses_b', 'p-9', 'reject');
+  });
+
   it('whose form is gone is answered in a new turn', async () => {
     const env = await askedWithForm();
     await vi.waitFor(() => expect(card(env.client)).not.toBeNull());
