@@ -105,6 +105,7 @@ private struct WorkStrip: View {
 /// the other buttons keep their places when it comes and goes.
 private struct SilenceButton: View {
     let conversation: Conversation
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: conversation.interrupt) {
@@ -117,7 +118,7 @@ private struct SilenceButton: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 Spacer(minLength: 0)
-                Wave(level: conversation.voiceLevel, tint: .white)
+                if !typeSize.isAccessibilitySize { Wave(level: conversation.voiceLevel, tint: .white) }
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 20)

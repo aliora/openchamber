@@ -323,6 +323,47 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.textFields["composer"].waitForExistence(timeout: 15))
     }
 
+    /// A question read out on the phone's speaker: the card is usable beside the silence button, and a tap on an option
+    /// silences Vega and answers. The shots carry `VEGA_SHOT_PREFIX`.
+    func testSpokenQuestion() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "okunan"
+        continueAfterFailure = false
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        try show("talk")
+        call()
+        let silence = app.buttons["Vega'yı sustur"]
+        XCTAssert(silence.waitForNonExistence(timeout: 10))
+
+        try show("spokenQuestion")
+        XCTAssert(silence.waitForExistence(timeout: 5))
+        let question = app.staticTexts["Raporu ne zaman göndereyim?"]
+        let option = app.buttons["Yarın sabah, Saat dokuzda"]
+        XCTAssert(option.waitForExistence(timeout: 5))
+        shoot("\(name)-sustur-kart")
+        let end = app.buttons["Görüşmeyi bitir"]
+        XCTAssert(silence.isHittable && end.isHittable)
+        XCTAssertLessThanOrEqual(silence.frame.maxY, end.frame.minY)
+        XCTAssertLessThanOrEqual(end.frame.maxY, app.frame.maxY)
+        XCTAssertLessThan(question.frame.maxY, silence.frame.minY)
+        for _ in 0..<4 where option.frame.maxY > silence.frame.minY { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
+        XCTAssertLessThanOrEqual(option.frame.maxY, silence.frame.minY)
+        XCTAssert(silence.exists)
+        option.tap()
+        XCTAssert(silence.waitForNonExistence(timeout: 2))
+        XCTAssert(line("Vega: Yanıtın iletildi: Yarın sabah").waitForExistence(timeout: 5))
+        XCTAssertFalse(option.exists)
+        XCTAssertFalse(silence.exists)
+        shoot("\(name)-cevap-susturdu")
+        end.tap()
+        XCTAssert(app.textFields["composer"].waitForExistence(timeout: 15))
+    }
+
     /// Vega put to sleep and woken, outside a call and in one.
     func testNap() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }

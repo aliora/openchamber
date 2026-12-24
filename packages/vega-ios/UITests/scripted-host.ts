@@ -178,6 +178,10 @@ const sayResult = async (audio?: ArrayBuffer) => {
   show({ type: 'transcript', id: `r${Date.now()}`, role: 'vega', source: 'manager', text: RESULT, final: true, at: Date.now() });
 };
 const voice = () => Bun.file(new URL('../Resources/ask-to-repeat.pcm', import.meta.url)).arrayBuffer();
+const speakLong = async () => {
+  const sentence = await voice();
+  for (let count = 0; count < 8; count += 1) phones.forEach((phone) => phone.send(sentence));
+};
 const reset = () => {
   show({ type: 'pending', item: null });
   show({ type: 'question', item: null });
@@ -270,9 +274,13 @@ const scenes = {
   thinking: () => setState('thinking'),
   speaking: async () => sayResult(await voice()),
   longSpeech: async () => {
-    const sentence = await voice();
-    await sayResult(sentence);
-    for (let count = 1; count < 8; count += 1) phones.forEach((phone) => phone.send(sentence));
+    await sayResult();
+    await speakLong();
+  },
+  spokenQuestion: async () => {
+    askOwn('choice');
+    setState('speaking');
+    await speakLong();
   },
   nap: () => setNap({ since: Date.now() }),
   timedNap: () => setNap({ since: Date.now(), until: new Date().setHours(23, 30, 0, 0) }),
