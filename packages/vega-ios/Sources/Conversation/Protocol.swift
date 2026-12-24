@@ -48,6 +48,8 @@ struct PendingItem: Decodable, Equatable, Identifiable {
     var fields: Lossy<Field>?
     /// Absent when the server asks for this kind of work every time.
     var today: Today?
+    /// What to ask, one by one; an older server sends only `title` and `detail`.
+    var questions: Lossy<Question>?
 
     struct Field: Codable, Equatable {
         let label: String
@@ -189,6 +191,20 @@ struct Line: Codable, Equatable, Identifiable {
     var napping: Bool?
     /// `reset`: from here on Vega knows nothing of what is above.
     var mark: String?
+    /// The question this line reads out; its card stands for it while it waits.
+    var asks: String?
+    /// The question this line of the user answers.
+    var reply: Reply?
+
+    struct Reply: Codable, Equatable {
+        struct Pair: Codable, Equatable {
+            let question: String
+            let answer: String
+        }
+
+        let id: String
+        let questions: Lossy<Pair>
+    }
 
     var isUser: Bool { role == "user" }
     var files: [MediaItem] { media?.items ?? [] }
@@ -246,6 +262,8 @@ enum ServerMessage {
     case chats(activeId: String, [ChatRow])
     case chatNotice(ChatNotice)
     case pending(PendingItem?)
+    /// What Vega itself asks in this chat.
+    case question(PendingItem?)
     /// The user said yes aloud; the approval still needs Face ID.
     case approveRequest(itemId: String)
     /// `itemId` names the card whose answer could not be carried out.
@@ -298,6 +316,7 @@ enum ServerMessage {
         case "chats": body(Chats.self).map { .chats(activeId: $0.activeId, $0.chats.items) }
         case "chat.notice": body(ChatNotice.self).map(Self.chatNotice)
         case "pending": body(Pending.self).map { .pending($0.item) }
+        case "question": body(Pending.self).map { .question($0.item) }
         case "approve.request": body(SpokenYes.self).map { .approveRequest(itemId: $0.itemId) }
         case "error": body(Problem.self).map { .error($0.message, itemId: $0.itemId) }
         case "names": body(Names.self).map { .names($0.names) }
@@ -329,7 +348,7 @@ enum ApprovalScope: String {
 
 enum ClientMessage {
     /// What the app understands beyond plain lines.
-    static let capabilities = ["utterance", "work", "media", "nap", "confirm", "phone", "chats"]
+    static let capabilities = ["utterance", "work", "media", "nap", "confirm", "phone", "chats", "questions"]
 
     case hello(clientId: String, device: String? = nil, capabilities: [String] = ClientMessage.capabilities)
     /// `rejoin` marks a phone coming back after a drop; it never takes the call from another device.
@@ -349,7 +368,7 @@ enum ClientMessage {
     case hearingCancel(id: String)
     case approve(PendingItem, ApprovalScope, faceID: Bool)
     case deny(PendingItem)
-    case answer(PendingItem, text: String)
+    case answer(PendingItem, QuestionAnswers)
     /// The answer to a `phone.call`, as `PhoneDesk` made it.
     case phoneResult([String: Any])
     case phoneUndo(cardId: String)
@@ -394,8 +413,9 @@ enum ClientMessage {
              "method": faceID ? "faceid" : "button"].merging(scope == .once ? [:] : ["scope": scope.rawValue]) { $1 }
         case .deny(let item):
             ["type": "approve", "jobId": item.jobId, "itemId": item.id, "decision": "deny"]
-        case .answer(let item, let text):
-            ["type": "answer", "jobId": item.jobId, "itemId": item.id, "answer": text]
+        case .answer(let item, let answers):
+            // An older server reads only `answer`.
+            ["type": "answer", "jobId": item.jobId, "itemId": item.id, "answer": answers.text(of: item.asked), "answers": answers.values(of: item.asked)]
         case .phoneResult(let result):
             result.merging(["type": "phone.result"]) { $1 }
         case .phoneUndo(let cardId):

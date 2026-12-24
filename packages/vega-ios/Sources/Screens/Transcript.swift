@@ -19,14 +19,16 @@ struct Transcript: View {
             VStack(spacing: 12) {
                 ForEach(conversation.chat.entries) { entry in
                     switch entry {
-                    case .line(let line): LineRow(line: line, conversation: conversation)
+                    case .line(let line):
+                        if conversation.chat.isShown(line, waiting: waiting) { LineRow(line: line, conversation: conversation) }
                     case .job(let job): JobRow(job: job)
                     case .work(let card): WorkCardView(card: card).transition(.blurReplace)
                     case .phone(let card): PhoneCardView(card: card) { conversation.undo(card) }.transition(.blurReplace)
                     }
                 }
-                if let question = conversation.question {
-                    QuestionCard(item: question) { conversation.answer(question, text: $0) }.id(question.id)
+                ForEach(conversation.questions) { question in
+                    QuestionCard(item: question, isSent: conversation.answeredId == question.id) { conversation.answer(question, $0) }
+                        .transition(.blurReplace)
                 }
                 if let permission = conversation.approval.item {
                     PermissionCard(item: permission, approval: conversation.approval).id(permission.id)
@@ -37,6 +39,7 @@ struct Transcript: View {
             .padding(.vertical, 12)
             // The cards of a conversation being opened are simply there; moving them in left the screen empty for a moment.
             .animation(reduceMotion || !hasCards ? nil : .spring(duration: 0.45, bounce: 0.12), value: conversation.chat.cards?.count)
+            .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.12), value: waiting)
             .animation(reduceMotion || !hasPhoneCards ? nil : .spring(duration: 0.45, bounce: 0.12), value: conversation.chat.phoneCards?.count)
         }
         .scrollPosition($position)
@@ -56,7 +59,7 @@ struct Transcript: View {
             let shape = context.geometry
             if phase == .idle, isFollowing, shape.contentSize.height - shape.visibleRect.maxY + shape.contentInsets.bottom > Self.endZone { scrollToEnd() }
         }
-        .onChange(of: conversation.approval.item?.id ?? conversation.question?.id) { _, waiting in
+        .onChange(of: conversation.approval.item?.id ?? conversation.questions.last?.id) { _, waiting in
             guard waiting != nil else { return }
             // An open keyboard would hide the buttons of the card.
             if conversation.approval.item != nil {
@@ -78,8 +81,10 @@ struct Transcript: View {
         .animation(.easeInOut(duration: 0.18), value: isFollowing)
     }
 
+    private var waiting: Set<String> { Set(conversation.questions.map(\.id)) }
+
     private var isEmpty: Bool {
-        conversation.chat.entries.isEmpty && conversation.question == nil && conversation.approval.item == nil
+        conversation.chat.entries.isEmpty && conversation.questions.isEmpty && conversation.approval.item == nil
     }
 
     private var empty: some View {
@@ -98,8 +103,8 @@ struct Transcript: View {
     }
 }
 
-private struct LineRow: View {
-    private static let bubble = RectangleCornerRadii(topLeading: 19, bottomLeading: 19, bottomTrailing: 6, topTrailing: 19)
+struct LineRow: View {
+    static let bubble = RectangleCornerRadii(topLeading: 19, bottomLeading: 19, bottomTrailing: 6, topTrailing: 19)
 
     let line: Line
     let conversation: Conversation
@@ -124,7 +129,9 @@ private struct LineRow: View {
     }
 
     @ViewBuilder private var words: some View {
-        if line.isUser {
+        if line.isUser, let pairs = line.reply?.questions.items, !pairs.isEmpty {
+            AnsweredQuestion(pairs: pairs)
+        } else if line.isUser {
             Text(line.text)
                 .textSelection(.enabled)
                 .padding(.horizontal, 14)

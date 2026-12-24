@@ -113,7 +113,7 @@ Text frames are JSON, binary frames are audio: client to server PCM16 LE
 Client to server: `hello {clientId, platform, capabilities?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
 `text {text, files?: [id]}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
 `approve {jobId, itemId, decision, scope?: 'conversation' | 'today' | 'always', conversationId?, method?}`,
-`answer {jobId, itemId, answer}`, `nap {on}`, `grant {conversationId, method}`, `revoke`,
+`answer {jobId, itemId, answer, answers?}`, `nap {on}`, `grant {conversationId, method}`, `revoke`,
 `phone.result`, `phone.undo {id}`,
 `chat.new`, `chat.open {id}`, `chat.reset`, `chat.rename {id, name}`,
 `chat.archive {id, archived}`.
@@ -213,6 +213,19 @@ does itself, and then sends those words as the final `utterance`:
 A client that can check the owner's face sends `capabilities: ['confirm']`. A
 spoken yes to a card of the brain then brings `approve.request {itemId}`: the
 client runs the check and sends `approve` itself, or nothing.
+A client that draws questions sends `capabilities: ['questions']`. After `hello`,
+on a change of chat and whenever it changes it gets `question {item}`, what Vega
+itself asks in the active chat, or `null`. The item has `jobId: 'vega'`, `kind:
+'form'`, `title` (the question) and `detail` (its context, may be empty). It and a
+job's pending form carry `questions [{key, title?, text, options: [{value, label,
+description?}], multiple, custom, required?, url?, when?: [{key, op, value}]}]`;
+`custom` allows an answer of the user's own, and `when` asks a question only after
+an earlier answer that is (`eq`) or is not (`neq`) the value. The client answers with
+`answers {key: value | [value]}` and the same in words in `answer`, which is all an
+older client sends. The line that reads a question out carries `asks: <item id>`, so
+the client shows the card instead of it. The answer comes back as a user line with
+`reply {id, questions: [{question, answer}]}`. Without the capability the question is
+only the line, as before.
 A client that draws work sends `capabilities: ['work']`. After `hello` it gets
 `work {cards}` and `sessions {hosts}`, then `work.card {card}` at every change of
 a card and `sessions {hosts}` when a list changed. A card is `{id, title, status,
@@ -269,6 +282,18 @@ capability ends the nap, because its call button is the only one it has.
 
 ## Invariants
 
+- A question card comes only from a `<soru>` block of the brain or the fast session
+  (`questions.js`) or from the form of a job; a question mark in the text makes none.
+  The first line of the block is the question, `- label | description` lines are its
+  options and other lines its context. A question without options stays open.
+- `open-questions.js` keeps at most one open question per chat, in the conversation
+  log, so it survives a restart. Any answer, spoken, written or tapped, closes it, as do a new
+  subject, a context reset and twelve hours. During a nap it is held back.
+- An answer to the fast session that ends up with the brain carries the question and the
+  request before it (`withTalkBefore`), since the brain saw neither.
+- An app that came back and said nothing yet may answer a question, unless another
+  device is in the talk.
+- Answering a question approves nothing: a permission keeps its own card and check.
 - What a client sends before the broker is attached (its `hello` comes the
   moment the socket opens, while settings are still read) is held and handed
   to the broker in order. A socket that closed meanwhile never reaches it.

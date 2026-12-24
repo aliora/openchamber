@@ -365,6 +365,63 @@ final class VegaUITests: XCTestCase {
         XCTAssert(line("Vega: Onayın geldi, iş sürüyor. once faceid").waitForExistence(timeout: 15))
     }
 
+    /// Every kind of question card and what is left of it. The shots carry `VEGA_SHOT_PREFIX`; `buyuk` in it draws them large.
+    func testQuestionCards() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "soru"
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+
+        try show("yesNo")
+        XCTAssert(app.buttons["Evet, hazırla"].waitForExistence(timeout: 10))
+        XCTAssertFalse(line("Vega: Bugün için").exists)
+        shoot("\(name)-evet-hayir")
+        app.buttons["Evet, hazırla"].tap()
+        XCTAssert(line("Vega: Yanıtın iletildi: Evet, hazırla").waitForExistence(timeout: 5))
+        XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label ENDSWITH 'Sen: Evet, hazırla'")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["Hayır"].exists)
+        shoot("\(name)-cevaplandi")
+
+        try show("choice")
+        XCTAssert(app.buttons["Yarın sabah, Saat dokuzda"].waitForExistence(timeout: 10))
+        shoot("\(name)-secenekli")
+        app.buttons["Yarın sabah, Saat dokuzda"].tap()
+        XCTAssert(line("Vega: Yanıtın iletildi: Yarın sabah").waitForExistence(timeout: 5))
+
+        try show("openQuestion")
+        let answer = app.textFields["answer"]
+        XCTAssert(answer.waitForExistence(timeout: 10))
+        shoot("\(name)-acik")
+        answer.tap()
+        answer.typeText("Eski dosyaları listele")
+        shoot("\(name)-acik-klavye")
+        app.buttons["Yanıtla"].tap()
+        XCTAssert(line("Vega: Yanıtın iletildi: Eski dosyaları listele").waitForExistence(timeout: 5))
+
+        try show("form")
+        let send = app.buttons["send-answers"]
+        XCTAssert(send.waitForExistence(timeout: 10))
+        XCTAssertFalse(send.isEnabled)
+        shoot("\(name)-cok-sorulu")
+        let color = app.buttons["Mavi, Öteki ekranlarla aynı"]
+        while !color.isHittable { app.scrollViews.firstMatch.swipeDown(velocity: .slow) }
+        color.tap()
+        XCTAssert(app.staticTexts["Koyu temada da mavi mi olsun?"].waitForExistence(timeout: 5))
+        for page in ["Ödeme", "Ayarlar"] {
+            for _ in 0..<4 where !app.buttons[page].isHittable { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
+            app.buttons[page].tap()
+        }
+        XCTAssert(send.isEnabled)
+        shoot("\(name)-cok-secim")
+        for _ in 0..<4 where !send.isHittable { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
+        send.tap()
+        XCTAssert(line("Vega: Yanıtın iletildi: Mavi, Ödeme, Ayarlar").waitForExistence(timeout: 5))
+        shoot("\(name)-cok-cevaplandi")
+        try show("talk")
+    }
+
     /// The scripted host listens for this and shows the face to the simulator.
     private func faceID(_ result: String) {
         sleep(2)

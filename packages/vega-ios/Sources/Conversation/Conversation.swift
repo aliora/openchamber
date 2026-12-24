@@ -42,7 +42,13 @@ final class Conversation {
     private(set) var micLevel: Float = 0
     private(set) var voiceLevel: Float = 0
     private(set) var hosts: [SessionHost] = []
+    /// What a job asks.
     private(set) var question: PendingItem?
+    /// What Vega itself asks in this chat.
+    private(set) var ownQuestion: PendingItem?
+    /// The card whose answer went out and is not confirmed yet.
+    private(set) var answeredId: String?
+    var questions: [PendingItem] { [question, ownQuestion].compactMap { $0 } }
     private(set) var notice: String?
     /// Why Vega cannot speak, in the host's words.
     private(set) var voiceProblem: String?
@@ -194,6 +200,7 @@ final class Conversation {
         endCall()
         connection.stop()
         ChatStore.forget()
+        ownQuestion = nil
         phone.forget()
         player.stop()
         outbox.clear()
@@ -233,10 +240,11 @@ final class Conversation {
         _ = send(.phoneUndo(cardId: card.id))
     }
 
-    func answer(_ item: PendingItem, text: String) -> Bool {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return false }
-        return send(.answer(item, text: text))
+    /// Also while the question is still read out: Vega falls silent and takes the answer.
+    func answer(_ item: PendingItem, _ answers: QuestionAnswers) {
+        guard answeredId != item.id, answers.isComplete(for: item.asked) else { return }
+        interrupt()
+        if send(.answer(item, answers)) { answeredId = item.id }
     }
 
     // MARK: - The chats
@@ -447,12 +455,17 @@ final class Conversation {
             announce(notice)
         case .pending(let item):
             question = item.flatMap { $0.isPermission ? nil : $0 }
+            answeredId = nil
             approval.pendingChanged(item)
+        case .question(let item):
+            ownQuestion = item
+            answeredId = nil
         case .approveRequest(let itemId):
             Task { await approval.approveAloud(itemId) }
         case .error(let text, let itemId):
             tell(text)
             if let itemId { approval.answerFailed(itemId) }
+            if itemId == answeredId { answeredId = nil }
         case .names(let names):
             listener.names = names
             if isInCall, mayUseServices { hearingAddress.renew() }

@@ -30,6 +30,8 @@ TEST_RUNNER_VEGA_PAIRING_LINK="$(cat /tmp/vega-link)" xcodebuild -project Vega.x
 
 The folder holds the sample files of the media scenes; without it they show files that are gone.
 
+`testQuestionCards` shows every kind of question card and what is left of it, dark or large with the same prefix.
+
 `testApprovalCard` also answers Face ID when the scripted computer runs with `VEGA_SIMULATOR=<device id>` and the test with
 `TEST_RUNNER_VEGA_FACE_ID=1`. `TEST_RUNNER_VEGA_SHOT_PREFIX` with `koyu` or `buyuk` in it draws the card dark or large.
 
@@ -100,6 +102,10 @@ are listed in the script; `story` plays a whole piece of work from the question 
   asked every time has no such button. The server enforces both.
 - A drawn page runs in a sandboxed frame inside a web view with no stored data. It can report its height and open a
   tapped link.
+- The app sends the `questions` capability. What Vega or a job asks is then a card with options to tap; the spoken line of
+  the question is hidden while its card waits and once it is answered, so the question stands on the screen once.
+- A tap on an option of a single question answers at once. Several questions, or several choices, are sent together.
+  Answering works while the question is read out and silences Vega. It never approves anything and asks for no Face ID.
 - The app sends the `work` capability. Cards then replace the job rows; with an older server it keeps the rows.
 - A card is open while its work goes on or after it failed, and closes to one line when the work is done.
 - The app sends the `chats` capability. The computer keeps the chats and says which one is active; the app shows that one

@@ -43,7 +43,7 @@ struct WorkMessageTests {
     }
 
     @Test func asksTheHostForWork() {
-        #expect(ClientMessage.hello(clientId: "c").json.contains(#""capabilities":["utterance","work","media","nap","confirm","phone","chats"]"#))
+        #expect(ClientMessage.hello(clientId: "c").json.contains(#""capabilities":["utterance","work","media","nap","confirm","phone","chats","questions"]"#))
     }
 }
 
