@@ -44,7 +44,7 @@ Her kullanıcı sözüne yalnız tek satır JSON dön: {"say": "kısa cevap", "t
 Bu oturumda hiçbir aracı kullanma: dosya okuma, arama ve komut yok; başka talimat ya da hafızadan bilgi ekleme, yalnız bu kurallara ve kullanıcının sözüne göre JSON dön.
 Araçlar (bunları sen çalıştırmazsın: adını JSON'a yazarsın, sistem çalıştırır; bu oturumda araç görmemen normaldir):
 ${toolList}
-Kurallar: gerçek iş isteğinde delegate çağır ve say boş kalsın. approve_pending yalnız kullanıcı açıkça evet ya da hayır dediyse. say en çok iki kısa cümle; sonuç ya da neden uydurma, "buldum", "sorun yok", "hallettim" deme.`;
+Kurallar: gerçek iş isteğinde delegate çağır ve say boş kalsın; request kullanıcının kendi sözüdür, söylemediği makine adını ya da ayrıntıyı ekleme. Takvim, anımsatıcı, alarm, sayaç, arama, mesaj, konum ve yol işleri kullanıcının telefonunda yapılır, onlar da delegate işidir. approve_pending yalnız kullanıcı açıkça evet ya da hayır dediyse. say en çok iki kısa cümle; sonuç ya da neden uydurma, "buldum", "sorun yok", "hallettim" deme.`;
 }
 
 const comparable = (word) => word.toLocaleLowerCase('tr').replace(/[^\p{L}\p{N}]/gu, '');
@@ -80,8 +80,8 @@ const lineAfterTool = (decision, response) => {
 };
 
 /**
- * The zero-cost voice engine: local speech recognition, the small model for the turn decision, and local
- * speech synthesis. It emits the same events as a Gemini Live session (`inputTranscript`, `outputTranscript`,
+ * The voice line Vega talks over: it finds the end of a sentence, has it recognised, passes the words on and plays
+ * the answer. The services that hear and speak are handed in (`voice.js`). It emits the same events as a Gemini Live session (`inputTranscript`, `outputTranscript`,
  * `audio`, `turnComplete`, `interrupted`, `toolCall`, `closed`), so the broker runs it unchanged.
  */
 class FallbackVoiceSession extends EventEmitter {
@@ -100,6 +100,7 @@ class FallbackVoiceSession extends EventEmitter {
   #stopPlayback = null;
   #toolCalls = new Map();
   #prepared = new Map();
+  #sounds = new Set();
   #callCounter = 0;
   #utteranceCounter = 0;
 
@@ -144,6 +145,7 @@ class FallbackVoiceSession extends EventEmitter {
     }
     const utterance = this.#utterance;
     utterance.chunks.push(chunk);
+    utterance.ear?.push(chunk);
     utterance.ms += ms;
     if (peak >= SPEECH_PEAK) {
       utterance.speechMs += ms;
@@ -163,6 +165,7 @@ class FallbackVoiceSession extends EventEmitter {
     this.#utterance = null;
     for (const utterance of dropped) {
       utterance.settled = true;
+      utterance.ear?.cancel();
       this.#withdrawPartial(utterance);
     }
   }
@@ -177,12 +180,19 @@ class FallbackVoiceSession extends EventEmitter {
     const epoch = this.#epoch;
     const parts = this.#prepared.get(text) ?? this.#synthesizeParts(text);
     this.#prepared.delete(text);
+    for (const part of parts) this.#sounds.add(part);
     this.#enqueue(() => (epoch === this.#epoch ? this.#playParts(parts) : undefined));
   }
 
   /** Starts synthesizing a line that will be spoken once the current one ends, so it does not wait for its sound then. */
   prepare(text) {
     if (!this.#prepared.has(text)) this.#prepared.set(text, this.#synthesizeParts(text));
+  }
+
+  /** The user started talking on a client that hears by itself: the line being said, or about to be, ends here. */
+  stopSpeaking() {
+    this.#interrupt();
+    this.#dropPrepared();
   }
 
   sendToolResponse(responses) {
@@ -196,10 +206,13 @@ class FallbackVoiceSession extends EventEmitter {
     if (this.#closed) return;
     this.#closed = true;
     this.#stopPlayback?.();
+    this.#dropSounds();
+    this.#utterance?.ear?.cancel();
+    for (const { ear } of this.#unheard) ear?.cancel();
     for (const pending of this.#pendingTranscripts.splice(0)) pending.resolve('');
     for (const resolve of this.#toolCalls.values()) resolve(undefined);
     this.#toolCalls.clear();
-    this.#prepared.clear();
+    this.#dropPrepared();
     this.#transcriber?.close();
   }
 
@@ -224,13 +237,17 @@ class FallbackVoiceSession extends EventEmitter {
       partialText: '',
       partialWords: 0,
       settled: false,
+      ear: null,
     };
     this.#preRoll = [];
+    const utterance = this.#utterance;
+    utterance.ear = this.#transcriber?.listen?.({ onPartial: (text) => this.#showPartial(utterance, text) }) ?? null;
+    for (const chunk of utterance.chunks) utterance.ear?.push(chunk);
   }
 
   /** Transcribes the sentence while it is still being said, so its words show live. */
   async #hearSoFar(utterance) {
-    if (!this.#transcriber.partial) return;
+    if (!this.#transcriber.partial || utterance.ear?.live) return;
     // After a failure (a rate limit, a slow network) one request at a time leaves room for the final one.
     const atOnce = utterance.partialMissed ? 1 : (this.#transcriber.partialsAtOnce ?? 1);
     if (utterance.partialsRunning >= atOnce) return;
@@ -241,10 +258,15 @@ class FallbackVoiceSession extends EventEmitter {
     const text = await this.#transcriber.partial(Buffer.concat(utterance.chunks));
     utterance.partialsRunning -= 1;
     utterance.partialMissed = !text;
-    if (!text || utterance.settled || this.#closed || heardMs < utterance.partialHeardMs) return;
+    if (heardMs < utterance.partialHeardMs) return;
+    if (text) utterance.partialHeardMs = heardMs;
+    this.#showPartial(utterance, text);
+  }
+
+  #showPartial(utterance, text) {
+    if (!text || utterance.settled || this.#closed) return;
     const words = agreedWords(utterance.partialText, text);
     utterance.partialText = text;
-    utterance.partialHeardMs = heardMs;
     if (words.length <= utterance.partialWords) return;
     utterance.partialWords = words.length;
     this.emit('inputPartial', { text: words.join(' '), utterance: utterance.id });
@@ -259,9 +281,12 @@ class FallbackVoiceSession extends EventEmitter {
   #endUtterance() {
     const utterance = this.#utterance;
     this.#utterance = null;
-    if (utterance.speechMs < MIN_SPEECH_MS) return;
+    if (utterance.speechMs < MIN_SPEECH_MS) {
+      utterance.ear?.cancel();
+      return;
+    }
     const endedAt = this.#deps.now();
-    const text = this.#transcribe(Buffer.concat(utterance.chunks));
+    const text = utterance.ear ? utterance.ear.finish() : this.#transcribe(Buffer.concat(utterance.chunks));
     this.#unheard.add(utterance);
     // Listeners may speak right away; their line queues ahead of the transcript and plays while it is heard.
     this.emit('speechEnded', { speechMs: utterance.speechMs });
@@ -348,7 +373,7 @@ class FallbackVoiceSession extends EventEmitter {
 
   #startSynthesis(text) {
     const startedAt = this.#deps.now();
-    const pcm = this.#deps.synthesize(text).then((audio) => {
+    const pcm = Promise.resolve(this.#deps.synthesize(text)).then((audio) => {
       this.#log(`tts ${this.#deps.now() - startedAt} ms`);
       return audio;
     });
@@ -357,54 +382,91 @@ class FallbackVoiceSession extends EventEmitter {
     return { text, pcm };
   }
 
+  /** Ends the making of sounds nobody will hear any more. */
+  #stopMaking(parts) {
+    for (const { pcm } of parts) void pcm.then((sound) => sound.return?.()).catch(() => {});
+  }
+
+  #dropSounds() {
+    this.#stopMaking(this.#sounds);
+    this.#sounds.clear();
+  }
+
+  #dropPrepared() {
+    for (const parts of this.#prepared.values()) this.#stopMaking(parts);
+    this.#prepared.clear();
+  }
+
   async #playParts(parts) {
     if (this.#closed) return;
     const epoch = this.#epoch;
     for (const [index, part] of parts.entries()) {
-      const pcm = await part.pcm;
-      if (this.#closed || epoch !== this.#epoch) return;
-      this.#remember('Vega', part.text);
-      this.emit('outputTranscript', { text: index === 0 ? part.text : ` ${part.text}` });
-      await this.#stream(pcm);
+      try {
+        const pcm = await part.pcm;
+        if (this.#closed || epoch !== this.#epoch) return;
+        this.#remember('Vega', part.text);
+        this.emit('outputTranscript', { text: index === 0 ? part.text : ` ${part.text}` });
+        await this.#stream(pcm);
+      } catch (error) {
+        this.#deps.logger.warn('[vega] a line stayed without a voice:', error.message);
+      }
+      this.#sounds.delete(part);
     }
     if (!this.#closed) this.emit('turnComplete');
   }
 
-  #stream(pcm) {
+  /** Plays a whole sound or one still being made, never more than the lead ahead, so an interruption stops it at once. */
+  async #stream(sound) {
     const { timers, now } = this.#deps;
     const chunkBytes = OUTPUT_CHUNK_MS * OUTPUT_BYTES_PER_MS;
-    const startedAt = now();
-    let offset = 0;
-    let timer = null;
+    let stopped = false;
+    let resume = () => {};
+    const stop = new Promise((resolve) => {
+      this.#stopPlayback = () => {
+        stopped = true;
+        resume();
+        resolve({ done: true });
+      };
+    });
+    const pause = (ms) =>
+      new Promise((resolve) => {
+        const timer = timers.setTimeout(resolve, ms);
+        resume = () => {
+          timers.clearTimeout(timer);
+          resolve();
+        };
+      });
     this.#playing = true;
     this.#loudMs = 0;
-    return new Promise((resolve) => {
-      const finish = () => {
-        timers.clearTimeout(timer);
-        this.#playing = false;
-        this.#stopPlayback = null;
-        resolve();
-      };
-      this.#stopPlayback = finish;
-      const tick = () => {
-        const elapsed = now() - startedAt;
-        while (offset < pcm.length && offset / OUTPUT_BYTES_PER_MS <= elapsed + PLAYBACK_LEAD_MS) {
-          this.emit('audio', pcm.subarray(offset, offset + chunkBytes));
-          offset += chunkBytes;
+    let startedAt = now();
+    let sentMs = 0;
+    const aheadMs = () => sentMs - (now() - startedAt);
+    const pieces = Buffer.isBuffer(sound) ? [sound].values() : sound;
+    try {
+      while (!stopped) {
+        const { value: pcm, done } = await Promise.race([pieces.next(), stop]);
+        if (done) break;
+        // The sound came later than it was played; the clock starts again from here.
+        if (aheadMs() < 0) startedAt = now() - sentMs;
+        for (let offset = 0; offset < pcm.length && !stopped; offset += chunkBytes) {
+          if (aheadMs() > PLAYBACK_LEAD_MS) await pause(OUTPUT_CHUNK_MS);
+          if (stopped) break;
+          const chunk = pcm.subarray(offset, offset + chunkBytes);
+          this.emit('audio', chunk);
+          sentMs += chunk.length / OUTPUT_BYTES_PER_MS;
         }
-        if (offset < pcm.length) {
-          timer = timers.setTimeout(tick, OUTPUT_CHUNK_MS);
-          return;
-        }
-        timer = timers.setTimeout(finish, Math.max(0, pcm.length / OUTPUT_BYTES_PER_MS - elapsed));
-      };
-      tick();
-    });
+      }
+      if (!stopped) await pause(Math.max(0, aheadMs()));
+    } finally {
+      this.#playing = false;
+      this.#stopPlayback = null;
+    }
   }
 
   #interrupt() {
     this.#epoch += 1;
     this.#stopPlayback?.();
+    this.#dropSounds();
     this.emit('interrupted');
   }
 

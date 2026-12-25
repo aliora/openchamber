@@ -91,7 +91,8 @@ export function createSessionWatch({ hosts, isVegaSession, say, now = Date.now, 
     for (const [key, mark] of taken) if (key.startsWith(`${hostId}:`) && !marks.has(key)) marks.set(key, mark);
   };
 
-  const flush = async () => {
+  const gather = async () => {
+    timers.clearTimeout(timer);
     timer = null;
     const wasAway = away;
     away = false;
@@ -106,6 +107,11 @@ export function createSessionWatch({ hosts, isVegaSession, say, now = Date.now, 
       keepForLater(taken, id);
       return [];
     });
+    return { news, wasAway };
+  };
+
+  const flush = async () => {
+    const { news, wasAway } = await gather();
     if (news.length > 0) say(formatWatchNews(news, { away: wasAway }));
   };
 
@@ -144,6 +150,12 @@ export function createSessionWatch({ hosts, isVegaSession, say, now = Date.now, 
       awake = true;
       away = true;
       schedule();
+    },
+    /** Wakes like `wake`, but hands the news of the time away over instead of saying it. */
+    async wakeForNews() {
+      awake = true;
+      away = true;
+      return (await gather()).news;
     },
     sleep() {
       awake = false;

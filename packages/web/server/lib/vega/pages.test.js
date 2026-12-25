@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isRenderTool, maskPage, pageFromCall, pageProblem, takePage, withPages } from './pages.js';
+import { isRenderTool, maskPage, pageFromCall, pageProblem, takePage, withPages, withScreens } from './pages.js';
 
 const TABLE = '<table><tr><td>40</td></tr></table>';
 
@@ -56,5 +56,11 @@ describe('Vega pages', () => {
     expect(filled.at(-1).page.html).toHaveLength(100_000);
     expect(filled[1]).toEqual({ id: 'l0', text: 'Sayfa 0 (eski sayfa, artık gösterilmiyor)' });
     expect(Buffer.byteLength(JSON.stringify(filled))).toBeLessThan(1024 * 1024);
+  });
+
+  it('keeps the newest texts beside the sentences while they fit in one message', () => {
+    const lines = ['a', 'b', 'c'].map((id) => ({ id, screen: id.repeat(90_000) }));
+    expect(withScreens(lines).map((line) => Boolean(line.screen))).toEqual([false, true, true]);
+    expect(withScreens([{ id: 'x' }])).toEqual([{ id: 'x' }]);
   });
 });

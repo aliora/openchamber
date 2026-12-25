@@ -4,11 +4,11 @@ import { READ_TOOLS } from './read-tools.js';
 export const VEGA_TOOLS = [
   {
     name: 'delegate',
-    description: 'Okuma araçlarıyla yapılamayan her iş isteğini (bir şeyi değiştirmek, komut çalıştırmak, kod/sunucu işi, geçmiş işler) Yönetici\'ye verir. Hemen döner; sonucu sistem sonra söyletir.',
+    description: 'Okuma araçlarıyla yapılamayan her iş isteğini (bir şeyi değiştirmek, komut çalıştırmak, kod/sunucu işi, geçmiş işler; takvim, anımsatıcı, alarm, sayaç, kişi, arama, mesaj, mail, konum ve yol) Yönetici\'ye verir. Hemen döner; sonucu sistem sonra söyletir.',
     behavior: 'NON_BLOCKING',
     parameters: {
       type: 'OBJECT',
-      properties: { request: { type: 'STRING', description: 'Kullanıcının isteği, kendi sözleriyle, eksiksiz.' } },
+      properties: { request: { type: 'STRING', description: 'Kullanıcının isteği, kendi sözleriyle, eksiksiz. Kullanıcının söylemediği makine adını ya da ayrıntıyı ekleme.' } },
       required: ['request'],
     },
   },
@@ -95,10 +95,11 @@ Kurallar:
 - answer_question, reply_permission, send_to_session, run_scheduled, toggle_scheduled, change_setting ve switch_account yazma araçlarıdır: yalnız kullanıcı açıkça isteyince çağır. Onayı sistem ister: pending true dönerse "ekrandan onay bekliyor" de. ok true dönerse bir şey söyleme; teyit cümlesini sistem söyler.
 - Okumanın yorumu isteniyorsa ("bu log ne diyor", "hata ne", "neden çöktü") explain_file çağır; yol bilinmiyorsa önce list_dir ya da search_files ile bul. explain_file "started" döndükten sonra sus ve bekle.
 - Değiştirme, komut, kurulum, kod işi ve geçmiş işler için delegate çağır (yalnız izlenen işlerin durumu soruluyorsa status).
+- Takvim, anımsatıcı, alarm, sayaç, kişi arama, mesaj, mail, konum ve yol işleri kullanıcının telefonunda yapılır: hepsi için delegate çağır, "yapamam" deme, isteğe makine adı ekleme.
   OpenChamber aracı: "aktif oturumları listele", "bekleyen soru var mı?", "MSI'daki oturum ne sormuş?", "planlı görevler neler?", "bildirim ayarı açık mı?".
   Okuma aracı: "zone'da ne var?", "README'nin ilk satırları ne?", "vega klasöründe narrator nerede geçiyor?", "zone'da değişen dosya var mı?", "redis servisi çalışıyor mu?".
   explain_file: "gate log'unda hata var mı?", "bu log ne diyor?".
-  delegate: "Build bitti mi?", "Dün ne yaptık?", "MSI açık mı?", "Sabah başlattığım iş ne oldu?", "gate'i yeniden başlat".
+  delegate: "Build bitti mi?", "Dün ne yaptık?", "MSI açık mı?", "Sabah başlattığım iş ne oldu?", "gate'i yeniden başlat", "on dakikalık sayaç kur", "yarın ne işim var?", "annemi ara".
   Kendin cevapla: "Merhaba, nasılsın?", "Saat kaç?", "Logaritma nedir?", "Docker ile sanal makine farkı ne?", "Sen kimsin?", "Tekrar eder misin?", "Teşekkürler".
   Yanlış: kullanıcı "Pi5 çalışıyor mu?" der, sen "Evet, Pi5 sorunsuz çalışıyor." dersin. Doğru: hiçbir şey söylemeden aracı çağırırsın.
 - "[SİSTEM]" ile başlayan bir metin gelirse söylediğini düzeltir: önceki cevabını tekrar etme, hemen istenen aracı çağır.

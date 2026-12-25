@@ -56,3 +56,39 @@ export async function resolveMediaFile(file, allowedDirs, { cwd } = {}) {
 
 /** The authenticated raw-file route of this server; the client adds its URL token. */
 export const mediaUrl = ({ path: file, directory }) => `/api/fs/raw?${new URLSearchParams({ path: file, directory })}`;
+
+const FILE_BLOCK = /<dosya\b([^>]*)>([\s\S]*?)(?:<\/dosya\s*>|$)/gi;
+const ATTRIBUTE = /(makine|ad)\s*=\s*"([^"]*)"/gi;
+// The path of a picture on this machine; one on the web stays an ordinary picture of the text.
+const MARKDOWN_IMAGE = /!\[([^\]\n]*)\]\(\s*<?((?:file:\/\/|~\/|\/(?!\/)|[a-z]:[\\/])[^)>\n]+?)>?\s*\)/gi;
+
+const plainPath = (source) => {
+  const file = source.trim().replace(/^file:\/\//i, '');
+  try {
+    return source === file ? file : decodeURIComponent(file);
+  } catch {
+    return file;
+  }
+};
+
+/**
+ * The files a reply puts on the screen, and the text without them: `<dosya makine="…" ad="…">path</dosya>` with one
+ * path per line, or a Markdown picture with a local path.
+ */
+export const takeFiles = (reply) => {
+  const files = [];
+  const text = String(reply ?? '')
+    .replace(FILE_BLOCK, (_, attributes, body) => {
+      const { makine: host, ad: caption } = Object.fromEntries([...attributes.matchAll(ATTRIBUTE)].map(([, name, value]) => [name.toLowerCase(), value.trim()]));
+      for (const line of body.split('\n')) {
+        const file = plainPath(line.trim().replace(/^[-*]\s+/, '').replace(/^[`"']|[`"']$/g, ''));
+        if (file) files.push({ file, host: host || undefined, caption: caption || undefined });
+      }
+      return ' ';
+    })
+    .replace(MARKDOWN_IMAGE, (_, caption, file) => {
+      files.push({ file: plainPath(file), caption: caption.trim() || undefined });
+      return ' ';
+    });
+  return { files, text };
+};

@@ -87,7 +87,7 @@ const parseSseBlock = (block) => {
  * API: the local host through loopback with the server's internal credential, remote hosts with their
  * bearer token. One code path means the local host is tested the same way a remote one is used.
  */
-export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalThis, onReconnect = () => {} }) {
+export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalThis, onReconnect = () => {}, onDisconnect = () => {} }) {
   const entries = new Map(hosts.map((host) => [host.id, { ...host, online: false, listeners: new Set(), stream: null }]));
 
   const hostOf = (hostId) => {
@@ -121,7 +121,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     return data;
   };
 
-  const fetchRaw = async (host, route, headers) => {
+  const openResponse = async (host, route, headers) => {
     let response;
     try {
       response = await fetchImpl(`${host.url}${route}`, { headers: headersFor(host, headers) });
@@ -130,6 +130,11 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
       throw new Error(`${host.label} is unreachable: ${error.message}`);
     }
     host.online = true;
+    return response;
+  };
+
+  const fetchRaw = async (host, route, headers) => {
+    const response = await openResponse(host, route, headers);
     if (response.ok) return response;
     const text = await response.text();
     let message;
@@ -166,11 +171,15 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     if (confirmed.permissionMode !== patch.permissionMode) {
       throw new Error(`Session ${sessionId} was created, but its permission mode stayed ${confirmed.permissionMode}`);
     }
+    // A host that does not know the flag drops it without a word, and its brain would send mail unasked.
+    if (patch.guarded && confirmed.guarded !== true) {
+      throw new Error(`Session ${sessionId} was created, but its host cannot ask before a mail or a payment. Update OpenChamber there`);
+    }
   };
 
   // Created over the session route, not the control action: only it takes a parent at creation, which the open
   // windows need to nest the session under it at once.
-  const createRestrictedSession = async (hostId, { directory, title, model, accountId, parentID, noTools = false }) => {
+  const createRestrictedSession = async (hostId, { directory, title, model, accountId, parentID, noTools = false, effort }) => {
     const host = hostOf(hostId);
     const created = await createSession(host, { directory, title, model, accountId, parentID });
     const sessionId = created.id;
@@ -181,7 +190,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     // Lean: Claude starts without the user's settings, hooks, skills and MCP servers, which cost seconds and
     // hundreds of thousands of tokens on every tool turn of a voice request. Jobs keep the built-in tools, which
     // ask under the mode above; Vega's own text-only sessions get none.
-    await patchMode(host, sessionId, noTools ? { permissionMode, lean: true, noTools: true } : { permissionMode, lean: true });
+    await patchMode(host, sessionId, { permissionMode, lean: true, noTools: noTools || undefined, effort });
     return { sessionId, directory: created.directory ?? directory, permissionMode };
   };
 
@@ -190,7 +199,8 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     const host = hostOf(hostId);
     const created = await createSession(host, { directory, title, model, accountId, parentID });
     const sessionId = created.id;
-    await patchMode(host, sessionId, { permissionMode });
+    // Guarded: a mail, an invitation, a delete or a payment waits for the owner in every permission mode.
+    await patchMode(host, sessionId, { permissionMode, guarded: true });
     return { sessionId, directory: created.directory ?? directory, permissionMode };
   };
 
@@ -208,6 +218,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     const connect = async () => {
       if (stream.stopped) return;
       stream.controller = new AbortController();
+      let connected = false;
       try {
         const response = await fetchImpl(`${host.url}/api/global/event`, {
           headers: headersFor(host, { Accept: 'text/event-stream' }),
@@ -216,6 +227,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
         if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
         host.online = true;
         stream.attempt = 0;
+        connected = true;
         if (stream.connectedOnce) onReconnect(host.id);
         stream.connectedOnce = true;
         const decoder = new TextDecoder();
@@ -234,6 +246,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
         // Reconnect below; an abort from stop() ends the loop there.
       }
       host.online = false;
+      if (connected && !stream.stopped) onDisconnect(host.id);
       scheduleReconnect();
     };
 
@@ -279,6 +292,11 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
       return { body, size: total ? Number(total) : body.length };
     },
 
+    /** A GET whose body the caller streams; any status is answered, only an unreachable host throws. */
+    openRaw(hostId, route, headers = {}) {
+      return openResponse(hostOf(hostId), route, headers);
+    },
+
     /** A GET of the host's API, answered as parsed JSON. */
     getJson(hostId, route) {
       return request(hostOf(hostId), 'GET', route);
@@ -310,6 +328,11 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
 
     setSessionAccount(hostId, sessionId, accountId) {
       return request(hostOf(hostId), 'POST', `/api/session/${encodeURIComponent(sessionId)}/account`, { accountId });
+    },
+
+    /** Stops the turn a session is running; the session stays usable. */
+    interruptSession(hostId, sessionId) {
+      return request(hostOf(hostId), 'POST', `/api/session/${encodeURIComponent(sessionId)}/interrupt`, {});
     },
 
     /** OpenChamber's settings: the only write Vega makes outside the control actions and replies. */

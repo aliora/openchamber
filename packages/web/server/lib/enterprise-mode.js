@@ -49,7 +49,7 @@ import { z } from 'zod';
  *   (`relay/service.js`).
  * - Speech and transcription go only to servers on this machine (`tts`,
  *   `dictation`).
- * - Vega's voice is off: microphone audio would go to Gemini Live. Typed
+ * - Vega's voice is off: speech would go to ElevenLabs or Google. Typed
  *   requests still reach the manager on this machine (`vega`).
  * - Push notifications carry no message text or session name (`notifications`).
  * - Moving a session to another host is refused at the source: the transfer

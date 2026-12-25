@@ -69,6 +69,7 @@ import { createTerminalRuntime } from './lib/terminal/runtime.js';
 import { createDictationRuntime } from './lib/dictation/runtime.js';
 import { registerVegaAlwaysApprovalsRoutes } from './lib/vega/always-approvals-routes.js';
 import { registerVegaHistoryRoutes } from './lib/vega/history-routes.js';
+import { registerVegaMediaRoutes } from './lib/vega/media-routes.js';
 import { registerVegaConfigRoutes } from './lib/vega/config-routes.js';
 import { createVegaRuntime } from './lib/vega/runtime.js';
 import {
@@ -1310,6 +1311,7 @@ const dispatchResultsRuntime = createDispatchResultsRuntime({
   dataDir: OPENCHAMBER_DATA_DIR,
   // Declared further down; only ever called after startup.
   isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
+  hasQueuedMessage: (sessionID) => messageQueueRuntime.hasItems(sessionID),
 });
 dispatchResultsRuntime.start();
 
@@ -1612,6 +1614,7 @@ const bootstrapRuntime = createBootstrapRuntime({
   registerTtsRoutes,
   registerVegaAlwaysApprovalsRoutes,
   registerVegaHistoryRoutes,
+  registerVegaMediaRoutes,
   registerVegaConfigRoutes,
   registerNotificationRoutes,
   registerOpenChamberRoutes,
@@ -2306,6 +2309,10 @@ async function main(options = {}) {
     readSettings: () => readSettingsFromDiskMigrated(),
     isAgentMemoryAvailable: isAgentMemoryFeatureAvailable,
     isWorkflowAvailable: isWorkflowFeatureAvailable,
+    phone: {
+      isAvailable: (sessionId) => Boolean(vegaRuntime?.phone.isAvailable(sessionId)),
+      execute: (...args) => vegaRuntime.phone.execute(...args),
+    },
   });
   limitFailoverRuntime = createLimitFailoverRuntime({
     fsPromises,

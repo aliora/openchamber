@@ -460,13 +460,13 @@ describe('engine routes', () => {
       sessionID: id,
       tasks: [{ id: 'b1', type: 'local_bash', description: 'Sleep 2 minutes' }],
     });
-    expect((await request('/api/session/active')).body.data[id]).toBeDefined();
+    expect((await request('/api/session/active')).body.data[id]).toEqual({ type: 'running', background: true });
 
     proc.emit('background.changed', { tasks: [] });
     proc.emit('turn.started');
     proc.emit('text.delta', { text: 'The background job finished.' });
     await new Promise((resolve) => setTimeout(resolve, 80));
-    expect((await request('/api/session/active')).body.data[id]).toBeDefined();
+    expect((await request('/api/session/active')).body.data[id]).toEqual({ type: 'running' });
     proc.emit('turn.completed', { outcome: 'succeeded' });
     await settle();
 
@@ -1285,6 +1285,20 @@ describe('engine routes', () => {
     expect((await request(`/api/session/${id}`)).body.data.parentID).toBe(parent.body.data.id);
     expect(events.find((e) => e.type === 'session.created' && e.data.sessionID === id).data.parentID).toBe(parent.body.data.id);
     expect('parentID' in parent.body.data).toBe(false);
+  });
+
+  it('guards what a guarded session starts or forks, and never takes the guard off', async () => {
+    const send = async (path, method, body) => (await request(path, { method, body })).body?.data;
+    const parent = await send('/api/session', 'POST', { engine: 'fake', guarded: true });
+    const child = await send('/api/session', 'POST', { engine: 'fake', parentID: parent.id, guarded: false });
+    const fork = await send(`/api/session/${parent.id}/fork`, 'POST', {});
+    await send(`/api/session/${child.id}`, 'PATCH', { guarded: false });
+    const plain = await send('/api/session', 'POST', { engine: 'fake' });
+    const read = async (id) => (await request(`/api/session/${id}`)).body.data.guarded;
+
+    expect(await Promise.all([parent.id, child.id, fork.id, plain.id].map(read))).toEqual([true, true, true, undefined]);
+    await send(`/api/session/${plain.id}`, 'PATCH', { guarded: true });
+    expect(await read(plain.id)).toBe(true);
   });
 
   it('serves and announces a session created without a title as untitled', async () => {

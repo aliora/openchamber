@@ -160,19 +160,22 @@ export const createSettingsHelpers = (dependencies) => {
   const VEGA_SILENCE_TIMEOUT_MAX_SEC = 600;
   const VEGA_PATTERN_MAX_LENGTH = 80;
   const VEGA_PATTERNS_MAX = 20;
+  const VEGA_KNOWN_NAME_MAX_LENGTH = 60;
+  const VEGA_KNOWN_NAMES_MAX = 40;
   const vegaIdSchema = z.string().trim().max(VEGA_ID_MAX_LENGTH);
   // Vertex project and region become part of a hostname and a model path; empty means the default.
   const vegaCloudIdSchema = z.string().trim().regex(/^[a-z0-9-]{0,63}$/);
   const vegaSilenceTimeoutSchema = z.number().finite().transform((value) => (
     Math.max(VEGA_SILENCE_TIMEOUT_MIN_SEC, Math.min(VEGA_SILENCE_TIMEOUT_MAX_SEC, Math.round(value)))
   ));
-  const vegaPatternsSchema = z.array(z.unknown()).transform((entries) => {
-    const patterns = entries.flatMap((entry) => {
-      const parsed = z.string().trim().min(1).max(VEGA_PATTERN_MAX_LENGTH).safeParse(entry);
+  const distinctStringsSchema = (maxLength, maxCount) => z.array(z.unknown()).transform((entries) => {
+    const kept = entries.flatMap((entry) => {
+      const parsed = z.string().trim().min(1).max(maxLength).safeParse(entry);
       return parsed.success ? [parsed.data] : [];
     });
-    return [...new Set(patterns)].slice(0, VEGA_PATTERNS_MAX);
+    return [...new Set(kept)].slice(0, maxCount);
   });
+  const vegaPatternsSchema = distinctStringsSchema(VEGA_PATTERN_MAX_LENGTH, VEGA_PATTERNS_MAX);
   const VERSION_STRING_MAX_LENGTH = 128;
   const SHORTCUT_OVERRIDE_KEY_MAX_LENGTH = 128;
   const SHORTCUT_OVERRIDE_VALUE_MAX_LENGTH = 128;
@@ -1328,11 +1331,14 @@ export const createSettingsHelpers = (dependencies) => {
       vegaCriticalPatterns: vegaPatternsSchema,
       vegaVoiceApprovable: vegaPatternsSchema,
       vegaVoiceEngine: z.enum(['auto', 'gemini', 'fallback']),
+      vegaElevenVoice: vegaIdSchema,
       vegaFallbackVoice: vegaIdSchema,
       vegaBrainModel: z.enum(['opus', 'sonnet']),
+      vegaTalkerModel: z.enum(['sonnet', 'haiku']),
       vegaSttPrimary: z.enum(['gemini-3.5-flash', 'gemini-3.8-flash', 'whisper-base', 'whisper-turbo']),
       vegaSttFallback: z.enum(['whisper-base', 'text']),
       vegaSttHints: vegaPatternsSchema,
+      vegaKnownNames: distinctStringsSchema(VEGA_KNOWN_NAME_MAX_LENGTH, VEGA_KNOWN_NAMES_MAX),
       vegaGeminiEndpoint: z.enum(['vertex', 'aistudio']),
       vegaVertexProject: vegaCloudIdSchema,
       vegaVertexRegion: vegaCloudIdSchema,

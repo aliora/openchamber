@@ -1,0 +1,517 @@
+import AVFoundation
+import Foundation
+import Observation
+import UIKit
+
+enum AvatarState {
+    case asleep, listening, thinking, speaking, napping
+}
+
+extension CallPhase {
+    init(_ avatar: AvatarState, isWaiting: Bool, hasWork: Bool) {
+        self = switch avatar {
+        case .asleep: .connecting
+        case .speaking: .speaking
+        case .napping: .napping
+        case .listening where isWaiting, .thinking where isWaiting: .waiting
+        case .listening: .listening
+        case .thinking: hasWork ? .working : .thinking
+        }
+    }
+}
+
+/// The talk with Vega, typed or spoken: what the screen shows and what the user can do.
+@MainActor @Observable
+final class Conversation {
+    private static let noticeTime = Duration.seconds(4)
+    private static let chatNoticeTime = Duration.seconds(8)
+    private static let recentVoice: Float = 0.02
+    /// A noisy place must not make Vega ask over and over.
+    private static let askToRepeatPause: TimeInterval = 15
+    private static let askToRepeatRecording = Bundle.main.url(forResource: "ask-to-repeat", withExtension: "pcm").flatMap { try? Data(contentsOf: $0) }
+
+    private(set) var chat = Chat()
+    /// Nil with a host that has only one.
+    private(set) var chats: [ChatRow]?
+    private(set) var chatNotice: ChatNotice?
+    private(set) var isInCall = false
+    private(set) var voice = VoiceState.asleep
+    private(set) var isMuted = false
+    private(set) var isSpeakerOff = false
+    private(set) var isMicrophoneDenied = false
+    private(set) var micLevel: Float = 0
+    private(set) var voiceLevel: Float = 0
+    private(set) var hosts: [SessionHost] = []
+    private(set) var question: PendingItem?
+    private(set) var notice: String?
+    /// Why Vega cannot speak, in the host's words.
+    private(set) var voiceProblem: String?
+    /// Which services hear and speak instead of the first choice, and why.
+    var voiceNote: String? {
+        let notes = [voiceStages?.hearing == nil ? nil : hearingNote, voiceStages?.speech?.note].compactMap { $0 }
+        return notes.isEmpty ? nil : notes.joined(separator: "\n")
+    }
+    private var voiceStages: VoiceStages?
+    private var hearingNote: String?
+    let approval: Approval
+    let phone = PhoneDesk()
+    let connection: Connection
+    let dictation = DictationModel()
+    let media: MediaLibrary
+    let player = MediaPlayer()
+    let outbox: Outbox
+    /// False with a host that cannot take files yet.
+    private(set) var canSendFiles = false
+    /// Set while Vega naps, on every device alike.
+    private(set) var nap: Nap? {
+        didSet {
+            napEar.isNapping = nap != nil
+            if nap != nil { keepSoundHere() }
+        }
+    }
+    /// False with a host that does not know the nap yet.
+    private(set) var canNap = false
+
+    @ObservationIgnored private let listener = Listener()
+    @ObservationIgnored private let hearingAddress: HearingAddress
+    @ObservationIgnored private let audio = CallAudio()
+    @ObservationIgnored private let notification = CallNotification()
+    @ObservationIgnored private var spoken = SpokenTurns()
+    @ObservationIgnored private var napEar = NapEar()
+    @ObservationIgnored private var lastAskedToRepeat = Date.distantPast
+    @ObservationIgnored private var noticeTimer: Task<Void, Never>?
+    @ObservationIgnored private var chatNoticeTimer: Task<Void, Never>?
+    private var activeChatId: String?
+    /// The history that comes next is of another chat.
+    @ObservationIgnored private var isSwitching = false
+    @ObservationIgnored private var isInForeground = true
+    /// The host answers a wake with a state other than asleep; until then asleep does not mean that it hung up.
+    @ObservationIgnored private var isAwake = false
+    /// The history comes before the first state and tells which sentences had arrived.
+    @ObservationIgnored private var mustResend = false
+
+    init(host: PairedHost, approval: Approval? = nil) {
+        let connection = Connection(host: host)
+        self.connection = connection
+        let media = MediaLibrary { try await connection.http($0) }
+        self.media = media
+        outbox = Outbox { try await media.patiently($0) }
+        hearingAddress = HearingAddress { [weak connection] in connection?.send(.hearingToken(id: $0)) ?? false }
+        PickedFile.discardAll()
+        self.approval = approval ?? Approval()
+        chat.restore(ChatStore.load())
+        self.approval.send = { [weak self] in self?.send($0) ?? false }
+        phone.send = { [weak connection] in connection?.send(.phoneResult($0)) }
+        player.isInCall = { [weak self] in self?.isInCall ?? false }
+        connection.onOpen = { [weak self] in self?.opened() }
+        connection.onFrame = { [weak self] in self?.receive($0) }
+        audio.onChunk = { [weak self] in self?.hear($0) }
+        audio.player.onLevel = { [weak self] in self?.voiceLevel = $0 }
+        let services = ServiceHearing(isAllowed: { [weak self] in self?.mayUseServices ?? false }, open: { [hearingAddress, weak connection] stage, id in
+            switch stage {
+            case .elevenLabs: ScribeEar { try await hearingAddress.spend() }
+            case .google: HostEar(id: id) { connection?.send($0) ?? false }
+            }
+        })
+        services.onNote = { [weak self] in self?.hearingNote = $0 }
+        listener.services = services
+        listener.onEvent = { [weak self] in self?.heard($0) }
+        CallButtons.toggleMicrophone = { [weak self] in self?.toggleMute() }
+        CallButtons.end = { [weak self] in self?.endCall() }
+        CallButtons.wake = { [weak self] in self?.setNap(false) }
+    }
+
+    /// The host has none when it is set to hear on its own machine only.
+    private var mayUseServices: Bool { napEar.isAwake && isOnline && voiceStages?.hearing != nil }
+    /// Nothing more of what is being said goes to a service, and none is made ready.
+    private func keepSoundHere() {
+        listener.services?.cancel()
+        hearingAddress.stop()
+    }
+
+    private var isWorking: Bool { voice == .thinking || chat.currentWork != nil || (chat.cards == nil && chat.jobs.contains { $0.status == "running" }) }
+    private var isWaiting: Bool { question != nil || approval.item != nil || chat.currentWork?.status == .waiting }
+    var isVegaAudible: Bool { audio.player.isAudible }
+    var isOnline: Bool { connection.status == .online }
+    var activeChat: ChatRow? { chats?.first { $0.id == activeChatId } }
+    var isAnotherChatWaiting: Bool { chats?.contains { $0.state == .waiting && $0.id != activeChatId } ?? false }
+    var workCount: WorkCount { WorkCount(cards: chat.cards ?? [], hosts: hosts) }
+
+    var phase: CallPhase { CallPhase(avatar, isWaiting: isWaiting, hasWork: chat.currentWork != nil) }
+
+    /// What goes on during the nap and when it ends.
+    var napDetail: String? {
+        let parts = [workCount.napLabel, nap?.end.map { "\($0.formatted(date: .omitted, time: .shortened)) uyanır" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var notificationState: CallActivity.ContentState {
+        if phase == .napping { return CallActivity.ContentState(phase: .napping, isMuted: isMuted, napDetail: napDetail) }
+        return CallActivity.ContentState(phase: phase, isMuted: isMuted, work: chat.currentWork.map {
+            CallActivity.Work(title: CallActivity.publicStep($0.title) ?? "Bir iş sürüyor", step: $0.currentStep.flatMap { CallActivity.publicStep($0.text) },
+                              stepCount: $0.stepCount, startedAt: $0.started)
+        })
+    }
+
+    var avatar: AvatarState {
+        guard isInCall, connection.status == .online else { return .asleep }
+        if audio.player.isAudible { return .speaking }
+        if nap != nil { return .napping }
+        return switch voice {
+        case .asleep, .connecting: .asleep
+        case .speaking: .speaking
+        case .thinking, .listening: isWorking && micLevel < Self.recentVoice ? .thinking : .listening
+        }
+    }
+
+    // MARK: - The app comes and goes
+
+    func enteredForeground() {
+        isInForeground = true
+        connection.start()
+        audio.recover()
+        dictation.prepare()
+    }
+
+    /// A call goes on behind the lock screen; without one there is nothing to keep the line for.
+    func enteredBackground() {
+        isInForeground = false
+        ChatStore.save(chat.lines)
+        if !isInCall { leaveLine() }
+    }
+
+    /// An app that Vega just opened must not cost the answer that it is open.
+    private func leaveLine() {
+        let time = UIApplication.shared.beginBackgroundTask()
+        Task {
+            await phone.settle()
+            if !isInForeground, !isInCall { connection.stop() }
+            UIApplication.shared.endBackgroundTask(time)
+        }
+    }
+
+    func leave() {
+        endCall()
+        connection.stop()
+        ChatStore.forget()
+        phone.forget()
+        player.stop()
+        outbox.clear()
+        media.forget()
+    }
+
+    // MARK: - Typing
+
+    /// False when the text did not go out and belongs back in the field.
+    func write(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return true }
+        return send(.text(text))
+    }
+
+    /// Sends the picked files with the words, once the host has them all.
+    func writeWithFiles(_ text: String) async -> Bool {
+        guard let items = await outbox.arrived() else {
+            tell("Bir dosya gönderilemedi. Yeniden dene ya da kaldır.")
+            return false
+        }
+        guard !items.isEmpty else { return write(text) }
+        guard send(.text(text.trimmingCharacters(in: .whitespacesAndNewlines), files: items.map(\.id))) else { return false }
+        for (attachment, item) in zip(outbox.attachments, items) {
+            if let file = attachment.file { media.file(item).adopt(file) }
+        }
+        outbox.clear()
+        return true
+    }
+
+    func arrived(_ lineId: String) {
+        chat.arrived(lineId)
+    }
+
+    /// The host decides whether it can still be taken back, and sends the changed card.
+    func undo(_ card: PhoneCard) {
+        _ = send(.phoneUndo(cardId: card.id))
+    }
+
+    func answer(_ item: PendingItem, text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+        return send(.answer(item, text: text))
+    }
+
+    // MARK: - The chats
+
+    func startChat() { _ = send(.newChat) }
+
+    func open(_ chatId: String) {
+        if chatId != activeChatId { _ = send(.openChat(chatId)) }
+    }
+
+    func resetChat() { _ = send(.resetChat) }
+
+    func rename(_ chatId: String, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { _ = send(.renameChat(chatId, name: name)) }
+    }
+
+    func archive(_ chatId: String, _ archived: Bool) { _ = send(.archiveChat(chatId, archived)) }
+
+    private func chatsChanged(_ chats: [ChatRow], activeId: String) {
+        if let activeChatId, activeChatId != activeId { isSwitching = true }
+        activeChatId = activeId
+        self.chats = chats
+        if let notice = chatNotice, notice.chatId == activeId || (notice.isApproval && chats.first { $0.id == notice.chatId }?.state != .waiting) {
+            chatNotice = nil
+        }
+    }
+
+    /// An approval stays until it is answered; a result is only announced.
+    private func announce(_ notice: ChatNotice) {
+        chatNoticeTimer?.cancel()
+        chatNotice = notice
+        guard !notice.isApproval else { return }
+        chatNoticeTimer = Task {
+            try? await Task.sleep(for: Self.chatNoticeTime)
+            if !Task.isCancelled { chatNotice = nil }
+        }
+    }
+
+    // MARK: - The call
+
+    func startCall() async {
+        guard !isInCall else { return }
+        dictation.prepare()
+        guard dictation.status == .ready else { return tell("Türkçe dikte henüz hazır değil. Yazarak devam edebilirsin.") }
+        isMicrophoneDenied = await !AVAudioApplication.requestRecordPermission()
+        guard !isMicrophoneDenied, !isInCall else { return }
+        player.stop()
+        do {
+            try audio.start()
+        } catch {
+            audio.stop()
+            return tell("Ses başlatılamadı. Başka bir görüşme açıksa kapatıp tekrar dene.")
+        }
+        (isInCall, isAwake, isMuted) = (true, false, false)
+        listener.start()
+        listener.services?.forgetAccountProblems()
+        if mayUseServices { hearingAddress.renew() }
+        connection.send(.wake(rejoin: false))
+        notification.start { [weak self] in self?.notificationState ?? .init(phase: .connecting, isMuted: false) }
+    }
+
+    func endCall() {
+        guard isInCall else { return }
+        stopCall()
+        connection.send(.sleep)
+    }
+
+    func toggleMute() {
+        guard isInCall else { return }
+        isMuted.toggle()
+        micLevel = 0
+        if isMuted { listener.stop() } else { listener.start() }
+        connection.send(.mic(on: !isMuted))
+    }
+
+    func toggleSpeaker() {
+        isSpeakerOff.toggle()
+        audio.player.muted = isSpeakerOff
+    }
+
+    /// Awake at once here, so that what is said right after the order is already heard.
+    func setNap(_ on: Bool) {
+        guard send(.nap(on: on)) else { return }
+        napEar.isOrdered = on
+        if on { return keepSoundHere() }
+        nap = nil
+        if isInCall, mayUseServices { hearingAddress.renew() }
+    }
+
+    func interrupt() {
+        guard audio.player.isAudible || voice == .speaking else { return }
+        audio.player.flush()
+        connection.send(.interrupt)
+    }
+
+    private func stopCall() {
+        notification.stop()
+        listener.stop()
+        hearingAddress.stop()
+        audio.stop()
+        isInCall = false
+        (micLevel, voiceLevel) = (0, 0)
+        if !isInForeground { connection.stop() }
+    }
+
+    // MARK: - Hearing
+
+    private func hear(_ chunk: AudioChunk) {
+        // A recording that plays is not the user talking.
+        guard isInCall, !isMuted, !player.isAudible else { return }
+        micLevel = nap == nil ? chunk.level : 0
+        listener.feed(chunk, vegaAudible: audio.player.isAudible)
+    }
+
+    private func heard(_ event: Listener.Event) {
+        let verdict = napEar.hear(event)
+        if verdict == .wakes { setNap(false) }
+        guard verdict == .forVega else {
+            // The host may have been told of a sentence that began before the nap.
+            if case .ended(let id, _) = event, let message = spoken.ended("", id: id) { connection.send(message) }
+            return
+        }
+        let message: ClientMessage?
+        switch event {
+        case .began(let id, let startedAt):
+            audio.player.pause()
+            message = spoken.began(id: id, at: startedAt)
+        case .words(let id, let text):
+            audio.player.flush()
+            message = spoken.heard(text, id: id)
+        case .noise(let id):
+            audio.player.resume()
+            message = spoken.silent(id: id)
+        case .ended(let id, let text):
+            if text.isEmpty { audio.player.resume() } else { audio.player.flush() }
+            message = spoken.ended(text, id: id)
+        case .missed:
+            askToRepeat()
+            message = nil
+        }
+        if let message { connection.send(message) }
+    }
+
+    /// The phone alone knows that it could not read the sentence, so it asks with a recording of Vega's voice.
+    private func askToRepeat() {
+        guard Date().timeIntervalSince(lastAskedToRepeat) > Self.askToRepeatPause else { return }
+        lastAskedToRepeat = Date()
+        tell("Seni duyamadım, tekrar söyler misin?")
+        if Self.asksAloud(during: chat.currentWork), let recording = Self.askToRepeatRecording { audio.player.enqueue(recording) }
+    }
+
+    /// The user is not expected to speak while Vega works, so what was not understood was mostly the room.
+    nonisolated static func asksAloud(during work: WorkCard?) -> Bool { work?.status != .running }
+
+    // MARK: - The host
+
+    private func opened() {
+        // Another device may have begun a nap meanwhile, so the services wait for the host's word.
+        voiceStages = nil
+        napEar.isOrdered = false
+        keepSoundHere()
+        if isInCall {
+            connection.send(.wake(rejoin: isAwake))
+            isAwake = false
+            if isMuted { connection.send(.mic(on: false)) }
+        }
+        chat.dropUnfinished()
+        mustResend = true
+        outbox.cameOnline()
+    }
+
+    func receive(_ frame: SocketFrame) {
+        switch frame {
+        case .binary(let sound):
+            if isInCall { audio.player.enqueue(sound) }
+        case .text(let text):
+            if let message = ServerMessage(text) { receive(message) }
+        }
+    }
+
+    private func receive(_ message: ServerMessage) {
+        switch message {
+        case .state(let state):
+            stateChanged(state)
+        case .transcript(let line):
+            spoken.received(line)
+            chat.receive(line)
+        case .history(let lines):
+            lines.forEach { spoken.received($0) }
+            if isSwitching { (chat, isSwitching) = (Chat(), false) }
+            chat.restore(lines)
+        case .jobs(let jobs):
+            chat.jobs = jobs
+        case .jobStep(let jobId, let step):
+            chat.setStep(step, of: jobId)
+        case .work(let cards):
+            chat.cards = cards
+        case .workCard(let card):
+            chat.receive(card)
+        case .workWithdrawn(let id):
+            chat.withdraw(id)
+        case .sessions(let hosts):
+            self.hosts = hosts
+        case .chats(let activeId, let chats):
+            chatsChanged(chats, activeId: activeId)
+        case .chatNotice(let notice):
+            announce(notice)
+        case .pending(let item):
+            question = item.flatMap { $0.isPermission ? nil : $0 }
+            approval.pendingChanged(item)
+        case .approveRequest(let itemId):
+            Task { await approval.approveAloud(itemId) }
+        case .error(let text, let itemId):
+            tell(text)
+            if let itemId { approval.answerFailed(itemId) }
+        case .names(let names):
+            listener.names = names
+            if isInCall, mayUseServices { hearingAddress.renew() }
+        case .audioFlush:
+            audio.player.flush()
+        case .hearingToken(let answer):
+            hearingAddress.receive(answer)
+        case .hearingText(let answer):
+            listener.services?.receive(answer)
+        case .phoneCall(let call):
+            phone.receive(call)
+        case .phoneCancel(let id):
+            phone.cancel(id)
+        case .phoneCards(let cards):
+            chat.phoneCards = cards
+        case .phoneCard(let card):
+            chat.receive(card)
+        }
+    }
+
+    private func stateChanged(_ state: StateMessage) {
+        let couldUseServices = mayUseServices
+        voice = state.state
+        voiceStages = state.voiceStages
+        canSendFiles = state.files == true
+        if nap == nil, state.nap != nil {
+            micLevel = 0
+            // A sentence that began before the nap may have paused Vega's last words.
+            audio.player.resume()
+        }
+        (nap, canNap) = (state.nap, state.canNap)
+        if isInCall, !couldUseServices, mayUseServices { hearingAddress.renew() }
+        voiceProblem = state.voiceAvailable ? nil : state.reason ?? "Ses şu an kapalı."
+        if mustResend {
+            mustResend = false
+            for utterance in spoken.undelivered { connection.send(.utterance(utterance, final: true)) }
+        }
+        guard isInCall else { return }
+        if state.state != .asleep {
+            isAwake = true
+        } else if isAwake {
+            stopCall()
+        }
+    }
+
+    private func send(_ message: ClientMessage) -> Bool {
+        guard connection.send(message) else {
+            tell("Bağlantı yok, gönderilemedi.")
+            return false
+        }
+        return true
+    }
+
+    func tell(_ text: String) {
+        notice = text
+        noticeTimer?.cancel()
+        noticeTimer = Task {
+            try? await Task.sleep(for: Self.noticeTime)
+            if !Task.isCancelled { notice = nil }
+        }
+    }
+}

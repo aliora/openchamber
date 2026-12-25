@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { mediaKindOf, mediaPathsIn, mediaUrl, resolveMediaFile } from './media.js';
+import { mediaKindOf, mediaPathsIn, mediaUrl, resolveMediaFile, takeFiles } from './media.js';
 
 const tempTree = () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vega-media-')));
@@ -50,5 +50,20 @@ describe('resolveMediaFile', () => {
     expect(await resolveMediaFile(path.join(project, 'notes.txt'), [project])).toBeNull();
     expect(await resolveMediaFile('out/shot.png', [project])).toBeNull();
     expect(await resolveMediaFile(path.join(project, 'missing.png'), [project])).toBeNull();
+  });
+});
+
+describe('files of a reply', () => {
+  it('takes them out with their machine and caption and leaves the words', () => {
+    expect(takeFiles('Hazır.\n<dosya makine="Pi5" ad="Ekran">\n- `/srv/a b.png`\n/srv/c.mp4\n</dosya>')).toEqual({
+      files: [{ file: '/srv/a b.png', host: 'Pi5', caption: 'Ekran' }, { file: '/srv/c.mp4', host: 'Pi5', caption: 'Ekran' }],
+      text: 'Hazır.\n ',
+    });
+  });
+
+  it('takes a Markdown picture with a local path and leaves one on the web', () => {
+    const web = '![x](https://example.com/a.png)';
+    expect(takeFiles(`![Kare](file:///tmp/a%20b.png) ${web}`)).toEqual({ files: [{ file: '/tmp/a b.png', host: undefined, caption: 'Kare' }], text: `  ${web}` });
+    expect(takeFiles(undefined)).toEqual({ files: [], text: '' });
   });
 });

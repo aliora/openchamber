@@ -24,6 +24,13 @@ describe('vegaSessionReducer', () => {
     expect(server(fallback, { type: 'state', state: 'asleep', voiceAvailable: true }).voiceEngine).toBe('fallback');
   });
 
+  test('follows which service hears and speaks, and forgets it with an older server', () => {
+    const voiceStages = { hearing: { stage: 'google', note: 'Duyma: Google (ElevenLabs kotası bitti)' }, speech: { stage: 'elevenlabs', note: null } };
+    const next = server(INITIAL_VEGA_SESSION, { type: 'state', state: 'listening', voiceAvailable: true, voiceStages });
+    expect(next.voiceStages).toEqual(voiceStages);
+    expect(server(next, { type: 'state', state: 'asleep', voiceAvailable: true }).voiceStages).toBeNull();
+  });
+
   test('streams a transcript entry by id and finalizes it in place', () => {
     let state = server(INITIAL_VEGA_SESSION, { type: 'transcript', role: 'user', text: 'Vega, Pi5', final: false, id: 't1' });
     state = server(state, { type: 'transcript', role: 'user', text: "Vega, Pi5'te gate loglarına bak", final: true, id: 't1' });

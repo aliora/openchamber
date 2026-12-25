@@ -80,6 +80,9 @@ const mediaSchema = z.object({
 
 const voiceStateSchema = z.enum(['asleep', 'connecting', 'listening', 'thinking', 'speaking']);
 const voiceEngineSchema = z.enum(['gemini', 'fallback']);
+const voiceStageSchema = z.object({ stage: z.string(), note: z.string().nullable() });
+// Which service hears and which one speaks now; hearing is null when it is set to stay on the host.
+const voiceStagesSchema = z.object({ hearing: voiceStageSchema.nullable(), speech: voiceStageSchema });
 const grantMethodSchema = z.enum(['faceid', 'button']);
 
 const historyLineSchema = z.object({
@@ -98,6 +101,8 @@ const serverMessageSchema = z.discriminatedUnion('type', [
     state: voiceStateSchema,
     voiceAvailable: z.boolean(),
     voiceEngine: voiceEngineSchema.optional(),
+    voiceStages: voiceStagesSchema.optional().catch(undefined),
+    nap: z.object({ since: z.number() }).nullish(),
     reason: z.string().optional(),
     grantAvailable: z.boolean().optional(),
     autoApprove: z.boolean().optional(),
@@ -128,6 +133,7 @@ const serverMessageSchema = z.discriminatedUnion('type', [
 
 export type VegaVoiceState = z.infer<typeof voiceStateSchema>;
 export type VegaVoiceEngine = z.infer<typeof voiceEngineSchema>;
+export type VegaVoiceStages = z.infer<typeof voiceStagesSchema>;
 export type VegaTranscriptSource = z.infer<typeof transcriptSourceSchema>;
 export type VegaPendingItem = z.infer<typeof pendingItemSchema>;
 export type VegaJob = z.infer<typeof jobSchema>;

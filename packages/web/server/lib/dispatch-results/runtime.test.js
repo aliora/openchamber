@@ -283,6 +283,47 @@ describe('dispatch results runtime', () => {
     expect(openCode.state.synthetic).toEqual([expect.objectContaining({ text: expect.stringContaining('Final answer') })]);
   });
 
+  it('lets a message the user queued go first, then reads the result into that turn', async () => {
+    let queued = true;
+    const { runtime, openCode, emit } = await createRuntime({ hasQueuedMessage: (id) => id === 'ses_parent' && queued, userFirstRecheckMs: 5 });
+    openCode.state.active = { ses_child: { type: 'running' } };
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    openCode.state.active = {};
+    openCode.state.records.ses_child = [user(11), assistant('Done', 20), idle('succeeded', 30)];
+    emit({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
+    await settle();
+    expect(openCode.state.synthetic).toHaveLength(0);
+    expect(runtime.pending()).toHaveLength(1);
+
+    openCode.state.active = { ses_parent: { type: 'running', background: true } };
+    await settle();
+    expect(openCode.state.synthetic).toHaveLength(0);
+
+    openCode.state.active = { ses_parent: { type: 'running' } };
+    queued = false;
+    await settle();
+    expect(openCode.state.synthetic).toHaveLength(1);
+    expect(runtime.pending()).toEqual([]);
+  });
+
+  it('delivers into a running parent at once, even with a message queued there', async () => {
+    const { runtime, openCode } = await createRuntime({ hasQueuedMessage: () => true, userFirstRecheckMs: 5 });
+    openCode.state.active = { ses_parent: { type: 'running' } };
+    openCode.state.records.ses_child = [user(11), assistant('Done', 20), idle('succeeded', 30)];
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    await settle();
+    expect(openCode.state.synthetic).toHaveLength(1);
+  });
+
+  it('stops waiting for a queued message that is never sent', async () => {
+    const { runtime, openCode } = await createRuntime({ hasQueuedMessage: () => true, userFirstRecheckMs: 5, userFirstMaxMs: 20 });
+    openCode.state.records.ses_child = [user(11), assistant('Done', 20), idle('succeeded', 30)];
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    await settle();
+    expect(openCode.state.synthetic).toHaveLength(1);
+    expect(openCode.state.synthetic[0].resume).toBe(true);
+  });
+
   it('records the answer in an archived parent without waking it', async () => {
     // Async like the real archive store.
     const { runtime, openCode } = await createRuntime({ isSessionArchived: async (id) => id === 'ses_parent' });

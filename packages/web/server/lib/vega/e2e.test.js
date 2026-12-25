@@ -11,7 +11,7 @@ import { createBroker } from './broker.js';
 import { startFakeGeminiServer } from './fake-gemini-server.js';
 import { createFallbackVoiceSession } from './fallback-voice.js';
 import { createGeminiLiveSession } from './gemini-live.js';
-import { createGeminiTts } from './gemini-tts.js';
+import { createGeminiTtsStream } from './gemini-tts.js';
 import { createHostRegistry } from './hosts.js';
 import { createJobStore } from './jobs.js';
 import { createManager } from './manager.js';
@@ -19,6 +19,7 @@ import { ashboundForm } from './fake-openchamber-hosts.js';
 import { createNarrator } from './narrator.js';
 import { createSpeechOut } from './speech-out.js';
 import { ACK_LINES } from './spoken-reply.js';
+import { createVoiceStages } from './voice-stages.js';
 
 const GATE_DIR = '/srv/gate';
 // A real result that says "sorun yok": the honesty log must not count it.
@@ -128,7 +129,7 @@ const startFakeHost = async ({ hostId, projects, decide = async () => decisionTe
       const sessionRoute = req.url.match(/^\/api\/session\/([^/]+)$/);
       if (sessionRoute) {
         const session = sessionOr404(decodeURIComponent(sessionRoute[1]));
-        if (req.method === 'PATCH') session.permissionMode = body.permissionMode;
+        if (req.method === 'PATCH') Object.assign(session, body);
         return json(200, { data: session });
       }
       json(404, { error: 'not found' });
@@ -513,7 +514,7 @@ const fakeTranscriber = (sentences) => {
 const fakeTtsFetch = (requests) => async (url, init) => {
   requests.push(JSON.parse(init.body).contents[0].parts[0].text);
   const audio = { mimeType: 'audio/L16;rate=24000', data: Buffer.alloc(4800, 1).toString('base64') };
-  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: audio }] } }] }), { status: 200 });
+  return new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: audio }] } }] })}\r\n\r\n`);
 };
 
 const brainRunning = [];
@@ -524,8 +525,8 @@ const setupBrain = async ({ sentences }) => {
   const hosts = createHostRegistry({ hosts: [{ id: 'local', label: 'Mac', url: local.url }] });
   const ttsRequests = [];
   const speechOut = createSpeechOut({
-    primary: createGeminiTts({ apiKey: 'e2e-key', fetchImpl: fakeTtsFetch(ttsRequests) }),
-    fallback: async () => Buffer.alloc(0),
+    voiceStages: createVoiceStages({ title: 'Konuşma', stages: () => [{ id: 'google', label: 'Google' }] }),
+    voices: { google: { speak: createGeminiTtsStream({ apiKey: 'e2e-key', fetchImpl: fakeTtsFetch(ttsRequests) }), warms: true } },
   });
   const brain = createBrain({
     hosts,
@@ -536,7 +537,7 @@ const setupBrain = async ({ sentences }) => {
   });
   const auditPath = path.join(dir, 'audit.log');
   const broker = createBroker({
-    createFallback: () => createFallbackVoiceSession({ openTranscriber: async () => fakeTranscriber(sentences), synthesize: speechOut.synthesize, logger: { warn: () => {}, info: () => {} } }),
+    createFallback: () => createFallbackVoiceSession({ openTranscriber: async () => fakeTranscriber(sentences), synthesize: speechOut.speak, logger: { warn: () => {}, info: () => {} } }),
     brain,
     speechOut,
     createNarrator: (deps) => createNarrator({ ...deps, thresholds: { progressMs: 3500, longMs: 60000 } }),
@@ -590,7 +591,7 @@ describe('Vega end to end with the brain session', () => {
     const [send] = env.local.sends;
     const brainSession = env.local.sessions.get(send.sessionId);
     expect(brainSession.model).toMatchObject({ providerID: 'anthropic', id: 'opus' });
-    expect(brainSession.permissionMode).toBe('auto');
+    expect(brainSession).toMatchObject({ permissionMode: 'auto', guarded: true });
     expect(send.prompt.endsWith("\n\nPi5'te gate loglarına bak")).toBe(true);
     await waitFor(() => client.audioFrames.length > 0);
     expect(client.audioAt[0] - endedAt).toBeLessThan(1000);

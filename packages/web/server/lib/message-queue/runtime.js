@@ -470,6 +470,16 @@ export function createMessageQueueRuntime({
     return activityProbe.hasWorkingDescendants(sessionId, statuses);
   };
 
+  /**
+   * An engine runs its subagents inside its own turn, so the child sessions of
+   * an engine session are ones it dispatched. Their result starts a turn of its
+   * own later (`../dispatch-results`); the user's message does not wait for it.
+   */
+  const isEngineSession = async (sessionId) => {
+    const session = asRecord(await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}`).catch(() => null));
+    return Boolean(asNonEmptyString(session?.engine));
+  };
+
   const isSessionIdle = async (sessionId, directory) => {
     // `/api/session/active` is global and lists only the sessions that are
     // running right now, so an absent entry means idle.
@@ -478,7 +488,10 @@ export function createMessageQueueRuntime({
     const body = asRecord(await openCodeFetch('/api/session/active').catch(() => null));
     const statuses = asRecord(body && 'data' in body ? body.data : body);
     if (!statuses) return null;
-    if (asRecord(statuses[sessionId])) return false;
+    const status = asRecord(statuses[sessionId]);
+    // `background`: the answer ended and only a background command still runs.
+    // That can take an hour; the user's message must not wait for it.
+    if (status && status.background !== true) return false;
     // A missed event leaves no entry while a turn still streams. The trailing
     // unfinished assistant message is the live evidence of that turn (mirrors
     // the UI gate). v2 lists messages newest first.
@@ -718,7 +731,7 @@ export function createMessageQueueRuntime({
     // result back, so the turn is only over once no subagent runs. That rerun
     // re-arms through its idle event; the recheck covers a missed one.
     const subagentsWorking = await hasWorkingSubagents(sessionId);
-    if (subagentsWorking !== false) {
+    if (subagentsWorking !== false && !await isEngineSession(sessionId)) {
       armDispatch(sessionId, subagentsWorking === null ? retryDelayMs(1) : SUBAGENT_RECHECK_MS);
       return;
     }
@@ -989,6 +1002,12 @@ export function createMessageQueueRuntime({
       return;
     }
 
+    if (payload.type === 'session.background.waiting') {
+      const waitingSessionId = asNonEmptyString(asRecord(payload.properties)?.sessionID);
+      if (waitingSessionId && queues.has(waitingSessionId)) armDispatch(waitingSessionId);
+      return;
+    }
+
     const abortedSessionId = extractAbortedSessionId(payload);
     if (abortedSessionId) {
       if (queues.has(abortedSessionId)) abortedAt.set(abortedSessionId, now());
@@ -1050,6 +1069,7 @@ export function createMessageQueueRuntime({
     sessionSnapshot,
     enqueue,
     cancelScheduledTask,
+    hasItems: (sessionId) => (queues.get(sessionId)?.items.length ?? 0) > 0,
     remove,
     update,
     forceSend,

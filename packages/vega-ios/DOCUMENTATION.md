@@ -1,0 +1,144 @@
+# Vega for iOS
+
+A native SwiftUI app for talking and writing to Vega. It shows the chats of one paired computer, one at a time. The
+server protocol is described in `packages/web/server/lib/vega/DOCUMENTATION.md`.
+
+## Requirements
+
+- iOS 26 and a phone whose on-device dictation supports Turkish.
+- Xcode 26 and XcodeGen. The Xcode project and `Info.plist` are generated and ignored by git.
+
+## Build and test
+
+```sh
+cd packages/vega-ios
+xcodegen
+xcodebuild -project Vega.xcodeproj -scheme Vega -destination 'platform=iOS Simulator,name=iPhone 17e' test
+```
+
+The signing team is not in the repository. Pass it on the command line with `DEVELOPMENT_TEAM=<team>` for a device build.
+
+The UI test needs a scripted computer, which starts no agent and listens only on this machine:
+
+```sh
+bun UITests/scripted-host.ts 3104 <folder> > /tmp/vega-link
+TEST_RUNNER_VEGA_PAIRING_LINK="$(cat /tmp/vega-link)" xcodebuild -project Vega.xcodeproj -scheme VegaUITests \
+  -destination 'platform=iOS Simulator,name=iPhone 17e' test
+```
+
+`testChats` takes its pictures dark or large with `koyu` or `buyuk` in `TEST_RUNNER_VEGA_SHOT_PREFIX`.
+
+The folder holds the sample files of the media scenes; without it they show files that are gone.
+
+`testApprovalCard` also answers Face ID when the scripted computer runs with `VEGA_SIMULATOR=<device id>` and the test with
+`TEST_RUNNER_VEGA_FACE_ID=1`. `TEST_RUNNER_VEGA_SHOT_PREFIX` with `koyu` or `buyuk` in it draws the card dark or large.
+
+Without the link the test is skipped. Its screenshots are attachments in the result bundle.
+
+The scripted computer also shows one state at a time on a connected phone: `curl localhost:3104/scene/work`. The scenes
+are listed in the script; `story` plays a whole piece of work from the question to the spoken result.
+
+`scripts/build-page-templates.ts` rebuilds the light and dark documents that hold a page Vega draws.
+
+## Source folders
+
+| Folder | Purpose |
+| --- | --- |
+| `Sources/App` | App entry and identity |
+| `Sources/Pairing` | Pairing link, address types, and the host record in the Keychain |
+| `Sources/Connection` | Direct link, encrypted relay link, and reconnecting |
+| `Sources/Hearing` | Microphone chunks, sentence boundaries, dictation, the services that hear a sentence, and what a nap keeps on the phone |
+| `Sources/Speaking` | Audio session, echo cancellation, and playback |
+| `Sources/Conversation` | Protocol messages, the transcript, approvals, and the conversation state |
+| `Sources/Phone` | What Vega asks of the phone: calendar, reminders, alarms, contacts, places, windows and the device |
+| `Sources/Media` | Files from and to the computer: the cache, the streaming player, uploads, and what waits to be sent |
+| `Sources/Screens` | SwiftUI views |
+| `Sources/Shared` | The live notification's data and buttons, compiled into the app and the extension |
+| `Live` | The widget extension (`com.agft.vega.live`) that draws the live notification |
+| `Share` | The share extension (`com.agft.vega.share`) that sends files and text from another app |
+
+## Behaviour
+
+- Dictation runs on the phone and gives the live words, the end of the sentence and the text of last resort. The final
+  text comes from the first service that works (`ServiceHearing`, `HearingStages`): ElevenLabs Scribe v3 Live straight
+  from the phone, then Google through the computer (`hearing.start`, binary PCM, `hearing.end`), then dictation itself.
+  Only one of them gets the sound at a time.
+- The phone never holds a service key. The computer gives an address with a single-use code (`hearing.token`), and
+  `HearingAddress` keeps the next one ready so that a sentence does not wait for it.
+- Every sentence has a connection of its own. Its sound is kept from the first chunk and sent once somebody speaks, so
+  the beginning is not lost and silence is not sent.
+- A service that fails while the user speaks hands the whole sentence to the next one. After the last word the app waits
+  1.2 s for the final text and then sends dictation's. A dropped service rests for 15 s, doubling up to 5 minutes, and
+  one with an account problem for 10 minutes. The conversation shows which service hears and why, only when it is not
+  the first.
+- With `voiceStages.hearing` missing or null (an older server, or hearing set to stay local) no sound leaves the phone.
+- A sentence ends after 700 ms of silence. The app sends an empty partial `utterance` as soon as the user
+  speaks, and the server joins every sentence said before Vega's answer was heard into one turn.
+- Speech that dictation cannot read plays `ask-to-repeat.pcm`, a bundled 24 kHz mono recording.
+- Names in the server's `names` message are given to dictation as context.
+- The app tries local addresses first and the relay second.
+- A sentence that was not sent before a drop is sent once after reconnecting. The server ignores a repeated id.
+- An approval leaves the phone only after Face ID or the passcode, whichever button or spoken yes asked for it. A
+  cancelled or failed check sends nothing and leaves the card open. A refusal needs neither.
+- Face ID is asked for without checking first whether it is available, because that check can briefly say no. Only a phone
+  without a passcode goes on unidentified, and there an irreversible request can only be refused.
+- The computer cannot verify Face ID. It gets the word of the paired app in `method`.
+- The app sends the `confirm` capability. A spoken yes then comes back as `approve.request` and asks for Face ID. While the
+  app is not on screen nothing is asked and the card waits.
+- The card offers "do not ask again today" only when the server sent `today`, and names the people it covers. Work that is
+  asked every time has no such button. The server enforces both.
+- A drawn page runs in a sandboxed frame inside a web view with no stored data. It can report its height and open a
+  tapped link.
+- The app sends the `work` capability. Cards then replace the job rows; with an older server it keeps the rows.
+- A card is open while its work goes on or after it failed, and closes to one line when the work is done.
+- The app sends the `chats` capability. The computer keeps the chats and says which one is active; the app shows that one
+  and asks for a change. With an older server there is one chat, and the bar has no name, list or new-chat button.
+- A changed active chat gets a new `Chat`, so nothing half-written comes along and it opens at its end. The first history
+  after the start does not count as a change.
+- A notice about another chat leads there. One about a result goes away by itself, one about an approval stays until that
+  chat is opened or no longer waits.
+- The top bar is opaque: text that scrolls under it must not mix with its words.
+- Vega's new lines appear word by word, at the pace of the voice in a call. Lines from the history appear at once.
+- The live notification starts and ends with a call. The app updates it locally, without push. It turns stale 90 seconds
+  after the last update, so a killed app does not leave a call on the lock screen.
+- A step that names a file, a site or a command is not shown on the lock screen (`CallActivity.publicStep`), and
+  nothing can be approved there.
+- The app sends the `media` capability. A line then carries files by id, never by path. They are fetched in 512 KB ranges
+  into `Caches/media` (500 MB, the oldest go first), so a file is never held in memory, also over the relay.
+- A video or a sound plays while it is still being fetched. In a call it plays beside the microphone, and nothing is
+  dictated while it is audible.
+- A picture keeps its place from the first moment: the line carries its size.
+- The conversation is a plain `VStack`, not a lazy one: with rows of such different heights the lazy one kept revising its
+  estimate and froze the app. Pictures, posters and pages are held only within one screen of what is visible (`nearScreen`).
+- A picked file is copied, turned into JPEG when it is HEIC or RAW, and sent in 256 KB parts at once. Sending waits for
+  all of them. A dropped upload goes on from what the computer has. With an older server the button is not shown.
+- In a call the camera takes only photos, because recording a video would take the microphone.
+- The app sends the `nap` capability. While Vega naps, dictation goes on in a call, but a sentence that began or ended
+  during the nap is neither sent nor kept (`NapEar`). Only the order to wake is looked for, with the same words as
+  `nap-words.js`. The order, the button on the island and the button of the live notification all send `nap` off.
+  Outside a call the microphone is closed, so only the button wakes Vega.
+  No service hears anything during a nap, from the tap on "Uyut" and before the host confirms it: dictation alone listens
+  for the order. After a reconnect the services wait until the host has said whether Vega naps.
+- A nap belongs to the server, so it outlives a dropped connection and a restarted app. With a server that leaves `nap`
+  out of its state the app does not offer one.
+- A nap in a call keeps the microphone and the echo canceller on, and dictation runs whenever somebody near it talks, so
+  it uses the battery like a quiet call. Only the network, Vega's voice and most of the drawing rest: the cube is drawn
+  12 times a second instead of 30. A nap outside a call uses no microphone.
+- The share extension reads the paired computer from the shared Keychain group and opens a line of its own. The server
+  does not give it the call (`share: true`).
+- The app sends the `phone` capability and answers `phone.call`. `PhoneDesk` finds the handler of the action. A handler
+  checks the call and returns a `PhonePlan`: the words of the card that asks, and the work. The list of actions is in
+  `packages/web/server/lib/vega/phone-actions.js`, and `PhoneTests` fails when an action has no handler. A new ability is a
+  definition there and a handler here.
+- A change runs once per call id. `PhoneLog` writes the id before the work and the result after it, so a call repeated
+  after a drop or a restart gets the first answer.
+- A change leaves a card in the conversation, with Undo when it can be taken back. What Undo needs is stored on the phone.
+  A repeating event, an event with other people in it and a repeating reminder cannot be put back; the card that asks
+  says so.
+- Permission is asked when the work first needs it. After a refusal the card leads to Settings.
+- An event with other people in it is changed only after the owner said yes, because the phone may tell them. EventKit
+  does not say whether a calendar is shared, so an event added to a shared one is seen by the others.
+- Alarms and timers use AlarmKit and ring through silent mode. The app lists only its own; the Clock app's cannot be read.
+- A call, a message and a mail open the system's window, and the owner sends them there.
+- Work that opens a window or asks for a permission needs the app in front. Otherwise the server is told `background`.
+- Clipboard text, contacts and the location go to the computer only when asked for. The server does not log them.

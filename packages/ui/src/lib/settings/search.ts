@@ -1423,7 +1423,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'vega',
     titleKey: 'settings.voice.page.section.vega',
     descriptionKey: 'settings.voice.page.vega.enableInfo',
-    keywords: ['vega', 'assistant', 'gemini', 'live', 'voice conversation', 'call', 'voice engine', 'fallback', 'yelda', 'privacy'],
+    keywords: ['vega', 'assistant', 'elevenlabs', 'gemini', 'live', 'voice conversation', 'call', 'voice engine', 'fallback', 'yelda', 'privacy'],
   },
   {
     id: 'vega.always-approvals',

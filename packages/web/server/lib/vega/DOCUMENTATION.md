@@ -2,8 +2,8 @@
 
 Vega is a voice assistant that runs inside the OpenChamber server. A client
 (desktop, web, iOS) streams its microphone over `/api/vega/ws`; the server
-bridges it to Gemini Live for speech (or to the local fallback engine when
-Gemini is out of reach), asks a long-lived Claude session (the manager) what to do, starts agent sessions on this or another OpenChamber host,
+has it recognised and answers aloud, with ElevenLabs first, Google second and
+the machine itself last, asks a long-lived Claude session (the manager) what to do, starts agent sessions on this or another OpenChamber host,
 and speaks their progress and results back. The client only plays audio and
 shows the conversation, the jobs and anything waiting for an answer.
 
@@ -21,7 +21,18 @@ shows the conversation, the jobs and anything waiting for an answer.
   `fake-gemini-server.js` is a protocol-compatible stand-in used by every test
   and by `scripts/vega-live-probe.mjs` when pointed at it. With
   `script.vertex` it refuses setup the way Vertex does.
-- `fallback-voice.js` is the zero-cost engine: end-of-speech detection,
+- `voice.js` sets up the services that hear and speak and hands them to the
+  voice line. `voice-stages.js` keeps the order of one direction (hearing or
+  speech): which service is used now, how long a failed one is left alone, and
+  the note for the screen. `voice-service.js` sorts a service's error into an
+  account problem or a dropped connection, without the key.
+- `elevenlabs.js` holds the addresses and single-use codes of ElevenLabs,
+  `live-hearing.js` one sentence over a live recognition socket (Scribe or
+  Google), `hearing.js` moves a sentence between services, and
+  `elevenlabs-voice.js` is the open speech socket. `phone-hearing.js` serves a
+  phone that hears by itself. `fake-voice-services.js` stands in for both
+  companies in tests.
+- `fallback-voice.js` is the voice line: end-of-speech detection,
   the turn decision (`{say, tool}` JSON), paced playback and barge-in.
   `fallback-brain.js` owns the long-lived `anthropic/haiku` session that makes
   the turn decision. `fallback-speech.js` holds the local parts: Turkish
@@ -29,6 +40,23 @@ shows the conversation, the jobs and anything waiting for an answer.
   synthesis to 24 kHz in the voice of the line's language. `runtime.js` wires
   them to the dictation service the server already runs
   (`dictationRuntime.service`).
+- `fast-talker.js` owns the "Vega Sohbet" session, a warm session without
+  tools that answers a sentence at once or hands it to the brain.
+  `reply-stream.js` cuts its text into sentences while it is written and takes
+  the `<devret>` block out. `snapshot.js` builds the `DURUM` block it answers
+  from.
+- `speech-out.js` speaks a line with the service in turn and caches the acknowledgements.
+  `gemini-tts.js` makes Google's speech, whole or as a stream of chunks.
+- `phone-actions.js` lists everything the brain can do on the owner's phone
+  with its approval rule, and is the only place a new ability is declared on the
+  server. `phone-bridge.js` carries the calls of the `phone` tool to the phone:
+  ids, time limits, choice of phone, cards, undo and the queue.
+- `chats.js` owns the chats: `$OPENCHAMBER_DATA_DIR/vega/chats/` with one JSONL
+  file per chat, `index.json` (names, the active chat, each one's brain session)
+  and `pages/`. It has the interface of the conversation log and passes every
+  event on to it. `chat-desk.js` keeps the work cards of each chat and builds what
+  a client is told about the chats. `chat-commands.js` reads a said or typed
+  wish about them ("yeni sohbet aç"). The broker only moves between them.
 - `narrator.js` and `narrator-phrases.js` turn agent events into short Turkish
   lines on fixed thresholds. No model is involved.
 - `manager.js`, `manager-prompt.js` and `memory.js` own the manager session,
@@ -36,8 +64,16 @@ shows the conversation, the jobs and anything waiting for an answer.
   and write.
 - `hosts.js` reaches OpenChamber hosts, `jobs.js` persists followed jobs,
   `activity.js` turns a job's tool call into a screen line and a card step,
-  `job-steps.js` holds the step each job is on, `media.js` finds
-  picture and clip paths and resolves them inside the allowed directories,
+  `job-steps.js` holds the step each job is on, `work-cards.js` keeps the work
+  the brain was given as cards with their steps and sub-sessions,
+  `nap.js` holds the nap with the lines kept during it and writes the sentence
+  said on waking, `nap-words.js` tells an order to sleep or wake from a sentence
+  that only has the word in it,
+  `session-list.js` reads the sessions of every host for a client that lists
+  them, `media.js` finds
+  picture and clip paths, resolves them inside the allowed directories and takes the
+  files out of a reply, `media-store.js` gives shown and sent files their ids,
+  `media-info.js` reads their type, size and length from their first bytes,
   `critical.js` sorts permission requests into `voice`, `conversation` and
   `irreversible` (`classifyPermission`), `approval-audit.js` writes the
   permission audit log, `always-approvals.js` keeps the owner's "always
@@ -74,16 +110,19 @@ shows the conversation, the jobs and anything waiting for an answer.
 Text frames are JSON, binary frames are audio: client to server PCM16 LE
 16 kHz mono, server to client PCM16 LE 24 kHz.
 
-Client to server: `hello {clientId, platform}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
-`text {text}`, `interrupt`,
-`approve {jobId, itemId, decision, scope?: 'conversation' | 'always', conversationId?, method?}`,
-`answer {jobId, itemId, answer}`, `grant {conversationId, method}`, `revoke`.
+Client to server: `hello {clientId, platform, capabilities?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
+`text {text, files?: [id]}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
+`approve {jobId, itemId, decision, scope?: 'conversation' | 'today' | 'always', conversationId?, method?}`,
+`answer {jobId, itemId, answer}`, `nap {on}`, `grant {conversationId, method}`, `revoke`,
+`phone.result`, `phone.undo {id}`,
+`chat.new`, `chat.open {id}`, `chat.reset`, `chat.rename {id, name}`,
+`chat.archive {id, archived}`.
 
-Server to client: `state {state, voiceAvailable, voiceEngine, reason?,
+Server to client: `state {state, voiceAvailable, voiceEngine, files, nap: {since, until?} | null, reason?,
 grantAvailable, autoApprove, conversationId?, autoApproveBy?,
-autoApproveExpiresInMs?}`, `transcript {role, text, final, id, at, source?, flags?, page?: {html}}`,
-`history {lines}` (each line `{id, role, text, final, source?, flags, spoken, at?, page?}`),
-`jobs {jobs}`, `pending {item}`, `show {jobId, sessionId, hostId}`,
+autoApproveExpiresInMs?}`, `transcript {role, text, final, id, at, source?, flags?, screen?, page?: {html, images?: [item]}, media?: [item]}`,
+`history {lines}` (each line `{id, role, text, final, source?, flags, spoken, at?, screen?, page?, media?}`),
+`jobs {jobs}`, `names {names}`, `pending {item}`, `show {jobId, sessionId, hostId}`,
 `error {message}`, `audio.flush`,
 `activity {id, jobId, hostLabel, kind, label, at}` (kind: read, write,
 command, search, web, agent, other, approval; label at most 80 characters),
@@ -95,15 +134,46 @@ older than the field keeps showing the status word. A pending permission carries
 (not voice-approvable) and `irreversible` (delete, push to master/main,
 deploy, payment: never approved for the conversation), and `approvalType
 {kind, tool?, rule?, irreversible}`, what `scope: 'always'` on it would cover;
-a client offers "Always approve" only when it is there. `conversationId` goes
+a client offers "Always approve" only when it is there. A card of the brain's
+own call (`jobId: 'vega'`) carries `fields [{label, value}]`, the account, the
+people and the content in reading order, with the same in `detail` for older
+clients, and `today {recipients}` when "do not ask again today" can be given. `conversationId` goes
 only to the client that holds the voice. `voiceEngine` is `gemini` or
-`fallback`; a client older than the field ignores it. A Vega or narrator
+`fallback`; a client older than the field ignores it. `voiceStages` says which
+service is used: `{hearing: {stage, note} | null, speech: {stage, note}}`, stage
+`elevenlabs`, `google` or `local`. `note` is a short Turkish line saying why it is
+not the first one, else null; `hearing` is null when hearing stays on the machine.
+A Vega or narrator
 transcript carries `source` (`gemini`, `manager`, `narrator`, `system`) and
 `flags` (`ungrounded`, `ungrounded_weak`, `drift`); both are optional for older servers.
 A Vega line with `page` is a page drawn in the conversation and its `text` is the
 page's title, so a client that does not know `page` shows the title. The page is
 untrusted: a client draws it in the chat's sandboxed frame and ignores its
-`sendPrompt` and `submit`.
+`sendPrompt` and `submit`. A local picture in it reads `vega-media:<id>`, with its
+item in `images`; the client loads it and puts it in as a `data:` URL.
+A line with `media` shows files. An item is `{id, kind: 'image' | 'video' | 'audio'
+| 'file', name, mime, size, width?, height?, duration?}`: size in bytes, width and
+height as shown (after rotation), duration in seconds. The line's `text` is the
+caption, or the names joined with `, ` when there is none, so a client that does not
+know `media` still says what was shown. No path leaves the server.
+A client that draws these lines sends `capabilities: ['media']` and then no longer
+gets the older `media` message, which opens a file over the screen.
+`state.files` says the server takes files from the user.
+
+Files travel over HTTP, by id (`media-routes.js`, behind the sign-in of `/api`):
+
+- `GET /api/vega/media/:id` streams the file, with `Range`, `HEAD` and an `ETag`
+  that changes with the file.
+- `POST /api/vega/media {name, size}` answers `{id, offset: 0}`; then
+  `PUT /api/vega/media/:id?offset=` with the bytes from there, in as many parts as
+  the client likes, answers `{id, offset}` and after the last one `item` too. A part
+  that starts elsewhere gets 409 `{code: 'offset', offset}`: go on from there. The
+  finished ids go in `text.files`. At most 200 MB a file. `text.share: true` marks what
+  came from a phone's share menu: it does not take the call from the client that has it.
+- An error is `{error, code}`: 410 `gone`, 403 `refused` (a key in the text),
+  502 `unreachable` (the other machine), 413 `too-large`, 503 `stopped`. A 404 means
+  a server older than the route.
+
 `mic {on: false}` mutes the microphone of the client that holds the voice and
 nothing else: the server drops audio that still arrives from it, the sentence
 the mute cut off and sentences not yet recognised, and does not go to sleep on
@@ -119,9 +189,83 @@ sentence again every 400 ms of speech, up to three requests at a time, and shows
 only the words two successive transcripts agree on, so the text grows without
 jumping back. Gemini Live sends its input transcription after the speech ends, so
 with that engine the user's line appears in one piece.
+A client that recognises speech itself sends `capabilities: ['utterance']` and
+`utterance` messages in place of audio. `final: false` carries the live words,
+and `startedAgoMs` how long ago the user began to speak. The server alone
+decides which earlier sentence it goes on with. A final utterance with an empty
+text was noise. Vega's lines then also carry
+`turn`, the id of the utterance they answer, and the sources `talker` for the
+fast answer and `ack` for the short line that covers a wait. A `vega` line can
+be withdrawn as a `user` line can, when the sentence it answers went on before
+the line was heard. Without the capability nothing in the protocol changes.
+A phone that sends `utterance` can have its sentences recognised better than it
+does itself, and then sends those words as the final `utterance`:
+
+- `hearing.token {id}` brings `hearing.token {id, url}`: a ready ElevenLabs
+  address with a code that works once, for about 15 minutes. The phone sends its
+  sound straight there; the API key stays on the server.
+- `hearing.start {id}`, then PCM16 at 16 kHz as binary frames, then
+  `hearing.end {id}` brings `hearing.text {id, text}` from Google.
+  `hearing.cancel {id}` drops the sentence.
+- A failure of either is the same message with `error: {account, reason}`.
+  `account` means asking again soon will not help (credit, plan, key).
+
+A client that can check the owner's face sends `capabilities: ['confirm']`. A
+spoken yes to a card of the brain then brings `approve.request {itemId}`: the
+client runs the check and sends `approve` itself, or nothing.
+A client that draws work sends `capabilities: ['work']`. After `hello` it gets
+`work {cards}` and `sessions {hosts}`, then `work.card {card}` at every change of
+a card and `sessions {hosts}` when a list changed. A card is `{id, title, status,
+startedAt, endedAt?, steps, dropped?}`, with status `queued`, `running`,
+`waiting`, `done`, `error` or `stopped`; a step is `{id, text, status, steps?}`
+and holds `steps` when it is a sub-session. A card with status `withdrawn`
+carries only its `id` and is removed. `dropped` counts early steps left out. A
+host is `{id, label, online, sessions}` and a session `{id, title, status,
+parentID?, step?, updatedAt}`; an unreachable host is listed with
+`online: false`. A client without the capability gets none of these messages.
+A client that acts on its phone sends `capabilities: ['phone']` and its name in
+`hello.device`. After `hello` it gets `phone.cards {cards}`, then `phone.card
+{card}` at every change and `phone.call {call: {id, action, parameters,
+issuedAt, describe?, approved?}}` for work. It answers `phone.result {id, ok,
+done?, time?, data?, card?: {title, detail, fields, undo}, error?: {code,
+message}}`. `describe` asks for the words of the approval card and changes
+nothing; when the id already ran, the client answers with that result and
+`done: true`. `phone.cancel {id}` says nobody waits any more. The error codes
+`permission`, `unsupported`, `background`, `unknown`, `invalid` and `ask` have a
+meaning here (`phone-bridge.js`), any other is passed on in its own words;
+`ask` means the phone found a reason to ask the owner first, such as invited
+people. A card is `{id, action, at, title, detail?, state, undo}` with state
+`done`, `undone`, `queued`, `failed` or `permission`. An `undo` call has the
+card's id in `parameters.id`. A client without the capability gets none of these.
+
+A client that shows several chats sends `capabilities: ['chats']`. After `hello`,
+before `history`, and at every change it gets `chats {activeId, chats: [{id, name,
+lastLine, usedAt, archived, empty, state}]}`, the most recently used first, with
+state `idle`, `running` or `waiting` (for an answer of the user). What happens in
+a chat that is not on the screen comes as `chat.notice {chatId, name, kind:
+'result' | 'approval', text}`; the line or card itself is there once that chat is
+opened. All clients share the active chat. When it changes every one of them,
+also without the capability, gets `history`, `work`, `phone.cards` and `jobs`
+of the new one, so an older client simply shows the latest chat. A `history`
+line with `mark: 'reset'` is the divider of a context reset; its `text` says so
+for clients that do not know `mark`.
+
+Claude Code drops a tool call after 60 seconds (measured on 2026-12-23), so the
+bridge answers the brain within 45. A change or an open card goes on without it
+and leaves a card; a read fails.
+
 `at` is the server's clock in milliseconds: when a line was first sent, or
 written for a history line. Clients place job cards between lines by it, so
 lines and jobs (`startedAt`) are ordered on one clock.
+
+A client that knows the nap sends `capabilities: ['nap']`. While Vega naps,
+`state.nap` has the start and, for a timed nap, the end; it is `null` while Vega
+is awake and absent on a server without the nap. `state.state` keeps its own
+meaning, so a client that ignores `nap` still works. `nap {on}` starts or ends
+it from any client. A line written during it carries `napping: true`, live and
+in the history. Such a client looks for the order to wake itself and sends no
+speech meanwhile. A `wake` without `rejoin` from a client that lacks the
+capability ends the nap, because its call button is the only one it has.
 
 ## Invariants
 
@@ -223,6 +367,50 @@ lines and jobs (`startedAt`) are ordered on one clock.
   type is never covered). An action that would switch a session to bypass must
   not offer "always approve". The clients no longer send `scope:
   'conversation'`; the grant stays for older ones.
+- The brain asks before it acts for the owner towards others. Its session is
+  guarded (`../engine/DOCUMENTATION.md`, *Guarded sessions*), so a mail, an
+  invitation, a delete, a payment, a lock or a bulk change arrives here as
+  `permission.asked` with `metadata.guard`. `owner-asks.js` holds it and
+  `guard-card.js` words it; the client gets an ordinary `pending` item with
+  `jobId: 'vega'`, `critical` and `irreversible`, which every client since the
+  first iPhone build can show and answer. A phone action that Vega can take back
+  also carries `undoable`, so the card does not call it final. The conversation grant and "always
+  approve" never answer it. A spoken no refuses it. A spoken yes asks a client
+  with the `confirm` capability for the owner check, and sends any other client
+  to the screen. The card outlives a locked phone, a lost line and another
+  device taking over, and Vega does not fall asleep meanwhile. Ending the talk,
+  half a day without an answer and a server restart refuse it. A phone that comes back may
+  answer it unless another device is talking. Any other permission request of
+  the brain is refused, as before.
+- The phone: the engine tool `phone` is listed only for the brain's session
+  (`agent-tool/runtime.js`). A read runs at once. A change runs without a
+  question only when the brain says the owner asked for it and the turn began
+  with the owner's own words; a turn that a sub-session's report started has no
+  such wish. Deletes, links that start work inside an app, records with invited
+  people and everything from the sixth change of a turn on always ask. The card
+  is the one of a guarded call, so a spoken yes needs the owner check.
+- A phone call keeps one id for its whole life, the agent's own call id. The
+  phone keeps the ids it ran and gives the first answer back, so a call sent
+  again after a lost line runs once. A change whose phone left before it answered
+  goes to the queue for that same phone only.
+- A change with no phone connected waits in `$DATA/vega/phone-queue.json` (0600)
+  for a day, at most 50, and is asked about when a phone connects. Timers,
+  contacts and the clipboard do not wait.
+- Contacts, location and places reach the server only as the answer to one
+  call. The log keeps their cards without `detail`, the audit log only the
+  action's name.
+- Do not ask again today: `approve` with `scope: 'today'` answers the card and
+  saves its scope in `$DATA/vega/today-approvals.json` (0600) until midnight in
+  Turkey. `today-approvals.js` computes the scope from the call, never from the
+  client: the same host, connector tool, rule and account fields, and for a mail,
+  an invitation or a share exactly the same people. There is no scope, so no
+  such button and an `error` for a client that sends it anyway, for payments,
+  locks, bulk changes, deletes other than a move to the trash, and calls that do
+  not name everyone they reach, such as a reply. It is taken under the grant's
+  condition, and the audit log gets `today_granted`. The server cannot check
+  Face ID: `method` is what the authenticated client says.
+- A brain never opens unguarded: when the host does not confirm the flag,
+  because its OpenChamber is older, `createBrainSession` fails.
 - Activity rows (G4) are screen-only: one per `session.tool.called` of a
   followed job and one per automatic approval. They never reach `injectText`.
 - A job's card names its current step (`job-steps.js`), worded by the client in
@@ -230,6 +418,19 @@ lines and jobs (`startedAt`) are ordered on one clock.
   none, the card says only that the job runs. Of a shell command the step holds
   the program and its subcommand, never the arguments, which may hold a
   password in a form `maskSecrets` does not know.
+- The text of a card step and of a listed session's step is one of the fixed
+  Turkish lines of `stepText` (`activity.js`). It never holds a command, a path
+  or an argument: these lines also show on a locked phone. Titles go through
+  `maskSecrets`.
+- `work.card` carries the whole card. A client replaces what it has under the
+  `id`, so a lost message costs one update and never leaves a card wrong.
+- A card opens when a sentence goes to the brain and is saved when it opens and
+  closes. A card read back open after a restart is `stopped`: nobody follows
+  its session any more.
+- Work goes on after the call ends. Its card then follows the brain session
+  until that session ends, as does work still queued in it.
+- `/api/sessions/summary` is read only while a client with `work` is connected,
+  and at most every 2 s per host.
 - Media (G5) opens from `show_media`, from a picture or clip a job's write
   tool produced (sent after `session.tool.success`), and from paths in a
   tool's output or a finished job's last message. Only this server's files
@@ -240,6 +441,19 @@ lines and jobs (`startedAt`) are ordered on one clock.
   directory; the client adds its URL token. A file on another host is refused
   in v1. A job's file opens once. `show_media` gets `scheduling: 'SILENT'`
   when it opened and the broker says only `Ekranda açtım.`.
+- Files in the conversation: the brain shows one with
+  `<dosya makine="…" ad="…">path</dosya>` in its reply, a Markdown picture with a
+  local path, or `file.open`; a finished job's or sub-session's last message counts
+  too. `media-store.js` resolves the path like `read-tools.js` does (the folders Vega
+  may read, on any host, never a denied name) and gives it an id; a request resolves
+  it again, so a link put in its place later is refused. A text file with a known key
+  format in it is refused whole, not masked. An HTML or SVG file becomes a page. A
+  file already shown since the user last spoke is not shown again.
+- Shown files stay where they are. `vega/media/` keeps the index, what the user sent
+  (`in/`) and what the brain made only to show (`out/`, named in its brief): two
+  weeks, at most 1 GB, and gone with the conversation's history.
+- Files are streamed in both directions, also from another host; only the heads of
+  pictures and clips and text files up to 20 MB are read into memory.
 - OpenChamber tools (G11) see every session on every host, not only Vega's
   jobs: `/api/sessions/summary` for the list and live state, `/api/form` and
   `/api/permission/request` scoped to the session's directory for what it
@@ -293,7 +507,7 @@ lines and jobs (`startedAt`) are ordered on one clock.
   (`Vega Okuyucu`, replaced after 10 turns), and injects its answer.
 - `$DATA/vega/auto-approvals.jsonl` (0600, rotated at 5 MB, one old file) logs
   `grant`, `revoke`, `expired`, `auto_approved`, `irreversible_blocked`,
-  `always_granted` and `always_revoked`
+  `always_granted`, `always_revoked` and `today_granted`
   with the command or path, secrets masked, never file contents.
 - Sessions Vega opens, the manager's included, are created without a prompt,
   switched to an asking permission mode (Claude `manual`, never `dontAsk`) and
@@ -344,6 +558,28 @@ lines and jobs (`startedAt`) are ordered on one clock.
 - The narrator skips its generic "still working" filler while the manager is
   still deciding and once the manager spoke a line for the job; observed
   progress (logs, files) is still narrated.
+- Hearing and speech each go through ElevenLabs (`scribe_v3_live`,
+  `eleven_v4_turbo`), Google (`gemini-3.5-transcribe-live`, Gemini TTS) and the
+  machine itself (Whisper, `say` or Piper), and move independently. A service
+  without a key is skipped. After a dropped connection the first one is tried
+  again after 15 s, doubling to 5 minutes; after an account problem after
+  10 minutes, or at once when the key or the chosen voice changes. The change
+  shows only in `voiceStages`; it is never said.
+- A sentence is never lost or sent to two services at once: its sound is kept
+  until the words are there, and when a service fails the kept sound goes to the
+  next one from its beginning. A line that was already partly heard is not
+  started again in another voice.
+- Nothing is sent during silence. One recognition connection serves one sentence
+  and opens at its first sound, because ElevenLabs bills streamed silence.
+- On Vertex the live recognition runs inside `vegaVertexProject`. While that is
+  empty, Google gets the finished sentence as one request, which is slower.
+- `vegaElevenVoice` is the ElevenLabs voice ID; an unusable value becomes the
+  default. On a free plan a library voice is refused, and the note says so. The
+  key is the stored `elevenlabs` voice key.
+- `vegaVoiceEngine: 'fallback'` is for private topics: recognition and speech
+  stay on this machine, and a phone is refused both services, so it uses its own
+  recognition. `auto` and `gemini` both use the order above, because with a
+  brain Gemini Live is not started. The next rule is for a broker without one.
 - `vegaVoiceEngine` picks the engine: `gemini` never uses the fallback
   (failures end in text mode as before), `fallback` never connects to
   Gemini, `auto` starts on Gemini when there is a key and moves to the
@@ -362,7 +598,7 @@ lines and jobs (`startedAt`) are ordered on one clock.
   Whisper heard as `inputTranscript`.
 - With a brain (`brain.js`, G23) the local voice no longer decides tools.
   Each heard sentence goes to a Claude brain session as a prompt; the reply
-  is read from `session.messages`, sanitised and spoken with Gemini TTS, and
+  is read from `session.messages`, sanitised and spoken, and
   an `<ekran>` block goes to the screen only. A cached acknowledgement
   covers the wait: said when speech of 600 ms or more ends, otherwise when
   the words are heard. Queued lines wait until the words of a finished
@@ -378,8 +614,60 @@ lines and jobs (`startedAt`) are ordered on one clock.
   answers by voice or text). Only its title is remembered and nothing of it is
   spoken; HTML written into a reply becomes a page too. An empty or too large
   page becomes one short line. The pages of one `history` message stay under
-  600 KB, newest first; an older one keeps its title. Sleep closes the brain; a reply read after it is
-  dropped. The older fallback brain below is removed in G23c.
+  600 KB, newest first; an older one keeps its title. Without a chat store
+  sleep closes the brain; pages, files and words it still brings are written to the conversation, unspoken, until its run and its
+  sub-sessions end (`leftBrains`). The older fallback brain below is removed in G23c.
+- The fast session answers only clients with the `utterance` capability while a
+  brain is set. It has no tools and answers from the `DURUM` block sent with
+  every sentence: machines, Vega's jobs, open sessions, what waits on the
+  screen, what the brain is working on and its last result. Everything else it
+  hands over in `<devret>`, which goes to the brain and is never shown or
+  spoken. A turn that fails or writes nothing for 5 s goes to the brain too; on
+  a cold process it may take 20 s. The process is started as soon as such a client
+  connects, and a sentence waits for that start. A slow turn is not stopped: it
+  finishes unheard, and a sentence said more than 3 s before that goes to the
+  brain. Only a turn that has not ended after a minute more is stopped.
+- The fast model rewrites the request it hands over, so the brain also gets the
+  user's sentence on its own line. That sentence decides when the two differ.
+- Of a brain reply only the text after its last tool is spoken and shown. The
+  sentences before a tool say what it is about to do, and the card shows that.
+- A line whose cloud voice fails goes to the local voice, and back to the cloud
+  when the local one cannot speak, for example while its model downloads. A
+  part that got no voice is skipped; the parts after it are still spoken.
+- For these clients a wait is shown by the state `thinking`, which also lasts while
+  the brain works. One `ack` line is said when nothing at all was heard 4 s after the
+  sentence ended, or at once when the fast session hands work over without a word of
+  its own. A turn has one heard `ack`; one that is withdrawn before its audio
+  starts does not count.
+- While the brain works for such a client, the narrator says few lines
+  (`ownWork`): the step after 10 s when it reads files or logs or connects to a
+  machine, once after 25 s that the work goes on, and later a changed step, 30 s
+  or more after the line before it. When nothing at all was heard for 40 s (60 s once
+  the work is 2 minutes old, 90 s after 5 minutes), `formatWait` says the step running
+  now and how long the work has taken. They wait while the user speaks, while the fast session answers
+  and while a permission or question is open. The end of the work, `interrupt` and
+  work taken back cancel them; one not heard yet is not said before the answer.
+- Handed-over work starts once the answer is heard, or at once when nothing
+  announced it. Every sentence from the same client before that joins the one
+  before it: the old answer is dropped and all parts are answered as one, on
+  screen and in the history. Work that started unannounced is stopped, unless the brain has
+  already used a tool; from then on a sentence is a new turn. A yes or no begun after a
+  request was read answers that request and does not join.
+  A line counts as heard when its audio starts; an `ack` is not an
+  answer, so a sentence can still go on after it. A joined sentence keeps the
+  start time of its first part, so it can approve only a request that was read
+  before the user began to speak.
+- A live `utterance` keeps an unanswered turn open: the answer
+  is worked out, stays unsaid and its work waits. Clients send it as soon as the
+  user speaks again, with an empty text until there are words. A final sentence
+  joins the turn, an empty one says the answer that was kept back, and so do
+  8 s without a further live message.
+- The `Adlar` line of `DURUM` names the models, the names the user listed in
+  `vegaKnownNames`, the machines and the projects. Clients with the `utterance`
+  capability get the same list as `names` after `hello` and whenever the
+  projects are read, for their own recogniser. The
+  fast session matches misheard words to it. Only its own answer and the text
+  it hands over are corrected. Spoken approvals read the words as recognised.
 - A new brain session gets the earlier conversation (`history-context.js`:
   the last summary and the newest lines, masked) once, with the voice brief
   before its first sentence. It is read when the conversation starts, and
@@ -392,9 +680,26 @@ lines and jobs (`startedAt`) are ordered on one clock.
   read before it.
   The line never wakes Vega or keeps it awake. What happens while it sleeps
   is said after the next wake, with the sessions waiting at that moment.
+- During a nap no text or speech of the user reaches a model. Speech is dropped
+  without a log entry, and a written line is shown with `napping` and left out
+  of every context given to a model, also after waking. The order to sleep or
+  wake is found by rules and has to be the whole sentence.
+- A nap does not stop the brain, its sub-sessions or a queued handoff. Their
+  lines, files and pages are kept and shown on waking, without a voice. A
+  permission or question shows its card and is not read aloud; a spoken yes
+  after waking does not answer it. A card for the owner stays open when the app
+  closes. The summary of a finished job is a model's and is skipped.
+- On waking `wakeSummary` says at most two sentences from the work cards and
+  the session watch: what waits, what failed or was cut off, then what is done.
+  No model writes it.
+- A nap lives in `nap.json` (mode 0600) and outlasts a closed app, a lost
+  connection and a restart of the server. `sleep` or a lost connection during
+  one closes the voice and leaves the brain running. A restart loses files and
+  pages waiting to be shown; the lines stay. Clock times are read in the
+  server's time zone.
 - The fallback runs `say` with an argument list and the text on stdin, never
-  through a shell. Speech never leaves the machine; only the transcribed
-  turn goes to the brain session, and the last 10 lines go with it when the
+  through a shell. With `vegaVoiceEngine: 'fallback'` speech never leaves the
+  machine; only the transcribed turn goes to the brain session, and the last 10 lines go with it when the
   session is new.
 - The brain session is local, runs without tools in an asking permission mode,
   and the broker refuses every permission request it raises, as for the
@@ -406,6 +711,35 @@ lines and jobs (`startedAt`) are ordered on one clock.
   `vegaFallbackVoice`; an English line gets an installed English `say`
   voice (Samantha, then Daniel, then the first of the locale), or the
   dictation catalog's English model where there is no `say`.
+
+### Chats
+
+- One chat is active for all clients. While a client holds the voice, only that
+  client changes it. A change does not end the call: the talk session is opened
+  again with the new chat's history and the state stays awake.
+- Each chat has its own brain session, kept across sleep and restarts until a
+  reset. A changed `vegaBrain` model therefore starts with the next new chat or
+  reset. When the host says the session is gone (404, not an unreachable host), a
+  new one gets that chat's history and nothing else.
+- A new chat gives the brain nothing of another chat. After a reset it gets
+  nothing from above the divider, a summary written before it included. The
+  permanent memory (`memory.js`) is shared by all chats.
+- Work goes on when its chat leaves the screen. Its lines, cards, jobs, media,
+  pages and phone cards are written to the chat that started it. Nothing of it
+  is spoken in another chat, and its approval is asked and answered only in its
+  own chat; elsewhere there is a `chat.notice`.
+- There is at most one unused empty chat; `chat.new` returns to it.
+- A chat's name comes from the first words of its first request. A name the user
+  gave is never replaced.
+- Nothing deletes a chat except `clearHistory`, which clears all of them.
+  Archiving the active chat opens the latest other one; opening an archived chat
+  takes it out of the archive.
+- The files in `conversations/` become the chat "Önceki konuşma" the first time
+  the chats are opened, when there is no chat file yet. They are copied, not
+  moved. A lost or broken `index.json` is rebuilt from the chat files.
+- A client gets the newest 200 lines of a chat; the file keeps all of them.
+- A sentence that is a wish about the chats and nothing else is obeyed by the
+  broker and leaves no line in a chat. Anything longer goes to the brain.
 
 ## Decisions
 
@@ -476,6 +810,16 @@ pools tied to real events can be tested for honesty (`BANNED_PATTERNS`) and for
 repetition. There is no "found it" cluster: v1 cannot tell whether the job found
 what was asked, so it never claims to.
 
+### Why handed-over work is not silent
+
+The state `thinking` is only visible, and the user of a voice client often does
+not look at the screen: work of a minute or more sounded like a lost connection.
+The lines for other jobs were too many for this. "Çalışıyor." and "Yeni bir adıma
+geçti." say nothing about the work, so `OWN_WORK_PHRASES` has no such lines. One command of
+minutes brings no new step, so the limit on silence counts from the last sound the
+user heard and does not wait for an event. Its line holds only what is known: the step
+the card shows and the time passed, rounded down.
+
 ### Why injection uses `clientContent` with a `realtimeInput.text` fallback
 
 Gemini Live has no "say this" primitive. A quoted line in a complete user turn is
@@ -521,9 +865,9 @@ every one of those rules and drift from them.
 
 The stream manager cuts long dictations inside pauses after 15 s; a spoken turn
 needs its end after about 600 ms of silence. The fallback scores each 100 ms
-microphone frame by peak, keeps 300 ms of pre-roll, and sends the whole
-utterance to Whisper as one segment, which is how the local sessions decode
-best.
+microphone frame by peak and keeps 300 ms of pre-roll. A live service gets the
+utterance while it is spoken; Whisper gets it whole as one segment, which is how
+the local sessions decode best.
 
 ### Why the words of an utterance pass through `spokenWords`
 
@@ -550,6 +894,49 @@ history would fill with small talk. `delegate` still goes to the manager.
 isolated server, a one-shot turn took a median of 2633 ms and a warm session
 turn 1088 ms. A warm session still spikes to 6 to 9 seconds about once in
 seven turns, which the 15 second timeout covers.
+
+### Why a separate warm session answers first
+
+The brain takes several seconds, because it reads files and runs tools before
+it speaks. Most sentences need only the state the broker already holds. A
+session without tools answers those while the brain keeps its long context, and
+the brain can go on working while the user talks. The answer is spoken sentence
+by sentence from the first one written, so the wait is the first sentence and
+the first chunk of its speech.
+
+### Why the fast session runs Sonnet by default
+
+It has to understand words the speech recogniser got wrong. Measured on
+2026-12-22 with 20 sentences a phone had recognised: given a list with all
+names in it, Sonnet recovered 14 of 15 names and Haiku 10. With the list a
+server really had, which missed some of the names, Sonnet recovered 12.
+`vegaTalkerModel` can select `haiku`. `vegaKnownNames` holds the missing names, up
+to 40 of at most 60 characters. It is empty by default and has no settings page.
+
+### Why an unheard answer finishes instead of being stopped
+
+Interrupting a session ends the process behind it, so the next turn starts
+cold. Measured on 2026-12-22 with sentences that went on after 300 to 1200 ms:
+the median from the second part to the first sound was 3.3 s when the running
+answer was interrupted and 1.8 s when it was left to finish unheard. A sentence
+without a break took 1.5 s. A small machine needs over 15 s for a cold start,
+longer than the brain needs to answer, so a turn that goes on too long is left
+to finish as well and the sentence goes to the brain. The next prompt says that the earlier answer was not heard and
+its work did not start, because the session remembers it.
+
+### Why the fast session has low effort and is told not to think
+
+A thinking block delays the first word by one to two seconds and cannot be
+switched off. Measured on 2026-12-23 with 36 questions a setting on Sonnet: at
+medium effort 13 turns thought first, at low effort 9, and with a rule
+and a note in every prompt 3. The 90th percentile of the first sentence fell from
+1.22 s to 1.03 s, and no setting handed over a question it should have answered.
+
+### Why handed-over work waits until something is heard
+
+A pause inside a sentence can end it for the recogniser. Work started at
+once would act on half a sentence, and stopping an agent does not undo what it
+did. The wait costs the time to the first sound of the answer.
 
 ### Why Whisper keeps its default tail padding
 
@@ -599,3 +986,28 @@ own, so `vegaVaultDir` defaults to empty. Empty means the manager starts
 without memory and nothing is written. Memory is read once the setting names a
 folder with `🔮 850-Companion/`, and written only when that folder also holds
 `beyin.py`. Tests point it at a temporary folder and never at a real vault.
+
+### Why work cards and not the jobs list
+
+`jobs` holds sub-sessions Vega follows. Most work the brain does has none: it
+runs tools in its own session, and the only sign of that was the narrator's
+spoken line. Turning those turns into jobs would put them into the job store,
+its reports and its reminders, and older clients would show them too. Cards
+stay beside the jobs and take a job in as an indented step.
+
+### Why the nap is a state of its own and not `asleep`
+
+`asleep` closes the call: the voice, the brain's connection and with it the
+reply to a turn still running. Apps already read it as the end of the call and
+stop the microphone. The nap needs both to go on, so it is sent beside
+`state`, and an app that does not know it sees an ordinary quiet call.
+
+### Why a chat scope and not a `chatId` parameter
+
+Work outlives the chat it began in: a tool result, a finished job or an approval
+arrives minutes after the user moved on, through dozens of functions that write
+lines, cards and files. Passing a chat id through all of them would leave the one
+that forgets it writing into the wrong chat without an error. `chats.run` puts the
+work in an `AsyncLocalStorage` scope, and whatever it starts writes to its own
+chat. The price is that something long-lived created inside a scope (the call,
+its timers, a socket) would inherit it, so those are started in `desk.outside`.

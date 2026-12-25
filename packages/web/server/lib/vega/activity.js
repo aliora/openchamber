@@ -25,6 +25,7 @@ const CUT = '\0';
 const PARENTHESES = /[$<>=]?\([^()]*\)/;
 const COMMAND_PREFIX = /^(?:(?:\w+=\S*|sudo|env|exec|nohup|time|do|then|else|if|while|until|!)(?:\s+|$))*/;
 const PROGRAM = /^[\w.~/+-]*\w$/;
+const PROGRAM_PATH = /^[\w.~/+-]*\//;
 const NOT_THE_WORK = /^(?:cd|export|set|source|for|case|done|fi|esac|sleep)(?:\s|$)/;
 const PACKAGE_RUNNER = /^(?:(?:npx|bunx|uvx)|(?:pnpm|yarn|poetry|uv|bundle) (?:exec|run|dlx))\s+(?:-\S+\s+)*/;
 const TEST_COMMAND = new RegExp(
@@ -71,7 +72,7 @@ const detailOf = (kind, toolName, input) => {
     case 'agent':
       return String(input.description ?? input.prompt ?? '');
     default:
-      return String(toolName ?? '');
+      return /__phone$/.test(toolName) ? 'telefon' : String(toolName ?? '');
   }
 };
 
@@ -135,4 +136,72 @@ export const jobStep = (toolName, input) => {
   const shown = kind === 'other' ? detail.split('__').pop() : detail;
   const fitted = fitLabel(maskSecrets(shown), MAX_STEP_DETAIL_LENGTH);
   return fitted ? { kind: looksUp ? 'search' : kind, detail: fitted } : null;
+};
+
+const HOUSEKEEPING_TOOL = /^(?:toolsearch|todowrite|todoread|skill|exitplanmode|enterplanmode)$/;
+const GIT = /^git(?: (?:-C \S+|-\S+))* /;
+const COMMAND_TEXTS = [
+  [new RegExp(`${GIT.source}(?:status|log|diff|show|blame|branch)\\b`), 'Değişikliklere bakıyor'],
+  [new RegExp(`${GIT.source}push\\b`), 'Değişiklikleri gönderiyor'],
+  [new RegExp(`${GIT.source}(?:commit|add)\\b`), 'Değişiklikleri kaydediyor'],
+  [new RegExp(`${GIT.source}(?:fetch|pull|clone|merge)\\b`), 'Değişiklikleri alıyor'],
+  [/^(?:df|du|diskutil)\b/, 'Disk alanına bakıyor'],
+  [/^(?:journalctl|tail|log)\b/, 'Kayıtlara bakıyor'],
+  [/^(?:npm|pnpm|yarn|bun|npx|bunx|cargo|go|flutter|make|swift|docker|vite|tsc|xcodebuild)\b.*\bbuild\b|^(?:xcodebuild|make|tsc|vite)\b/, 'Derliyor'],
+  [/^(?:systemctl|service|launchctl|docker|pm2)(?: \S+)*? (?:restart|start|kickstart)\b/, 'Servisi yeniden başlatıyor'],
+  [/^(?:systemctl|service|launchctl|docker|pm2)\b/, 'Servislere bakıyor'],
+  [/^(?:ps|top|htop|pgrep|lsof|free|uptime|vm_stat)\b/, 'Çalışan süreçlere bakıyor'],
+  [/^(?:curl|wget|ping|nc|dig|tailscale)\b/, 'Bağlantıyı deniyor'],
+  [/^(?:scp|rsync|cp|mv)\b/, 'Dosya kopyalıyor'],
+  [/^(?:ls|find|cat|head|sed|stat|wc|tree|file)\b/, 'Dosyalara bakıyor'],
+  [/^(?:grep|rg|ag)\b/, 'Dosyalarda arıyor'],
+  [/^(?:npm|pnpm|yarn|bun|pip3?|composer|brew|apt|apt-get|uv)(?: \S+)? (?:install|add|ci|i)\b/, 'Paketleri kuruyor'],
+];
+const SSH_OPTION_WITH_VALUE = /^-[bcDEeFIiJLlmOopQRSWw]$/;
+
+const sshText = (command, hosts) => {
+  const words = command.split(' ').slice(1);
+  const target = words.find((word, index) => !word.startsWith('-') && !SSH_OPTION_WITH_VALUE.test(words[index - 1] ?? ''));
+  const name = target?.split('@').pop().toLowerCase();
+  const host = hosts.find(({ id, label }) => [id, label].some((known) => known.toLowerCase() === name));
+  return host ? `${host.label} makinesine bağlanıyor` : 'Başka bir makineye bağlanıyor';
+};
+
+const commandText = (line, hosts) => {
+  const commands = shellCommands(line).map((command) => command.replace(PROGRAM_PATH, ''));
+  if (commands.some((command) => TEST_COMMAND.test(command.replace(PACKAGE_RUNNER, '')))) return 'Testleri çalıştırıyor';
+  const remote = commands.find((command) => /^ssh /.test(command));
+  if (remote) return sshText(remote, hosts);
+  for (const command of commands) {
+    const known = COMMAND_TEXTS.find(([pattern]) => pattern.test(command));
+    if (known) return known[1];
+  }
+  return 'Komut çalıştırıyor';
+};
+
+const toolText = (toolName, input) => {
+  const tool = String(toolName ?? '').split('__').pop();
+  if (HOUSEKEEPING_TOOL.test(tool.toLowerCase())) return null;
+  if (tool === 'openchamber_render') return 'Sayfa çiziyor';
+  if (tool === 'openchamber_web') return 'Tarayıcıda bakıyor';
+  if (tool === 'openchamber' && input.action === 'session.create') return 'Alt oturum açıyor';
+  if (tool === 'openchamber' && input.action === 'session.send') return 'Oturuma yazıyor';
+  if (tool === 'openchamber') return 'Oturumlara bakıyor';
+  return 'Araç kullanıyor';
+};
+
+/**
+ * What a tool call does, as a plain Turkish line for a client that shows the steps of Vega's work. A shell command
+ * is named by what its program does, never by its words; null for a call the user has no use for.
+ */
+export const stepText = (toolName, input, hosts) => {
+  const kind = activityKind(toolName);
+  if (kind === 'command') return commandText(String(input.command ?? ''), hosts);
+  if (kind === 'other') return toolText(toolName, input);
+  const step = jobStep(toolName, input);
+  if (kind === 'web') return input.url ? `${step.detail} sayfasına bakıyor` : "Web'de arıyor";
+  if (kind === 'search' || step?.kind === 'search') return 'Dosyalarda arıyor';
+  if (kind === 'agent') return step ? `Yardımcı çalıştırıyor: ${step.detail}` : 'Yardımcı çalıştırıyor';
+  if (!step) return kind === 'write' ? 'Dosya düzenliyor' : 'Dosyalara bakıyor';
+  return `${step.detail} dosyasını ${kind === 'write' ? 'düzenliyor' : 'okuyor'}`;
 };

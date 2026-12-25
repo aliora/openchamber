@@ -227,6 +227,7 @@ export function createReadTools({ hosts, rootsOf, platform = process.platform, r
     return root ? pathFlavor(root.path).join(root.path, ...rest) : null;
   };
 
+  /** The path with its links resolved and the root it sits in, or `{ error }` when Vega may not read it. */
   const locate = async (hostId, rawPath) => {
     const list = await roots(hostId);
     const raw = String(rawPath ?? '').trim();
@@ -302,6 +303,7 @@ export function createReadTools({ hosts, rootsOf, platform = process.platform, r
   const byName = { list_dir: listDir, read_file: readFile, search_files: searchFiles, git_status: gitStatus, open_file: openFile };
 
   return {
+    locate,
     /** Runs one read tool; every failure is an answer `{ ok: false, reason }` Gemini can say. */
     async run(name, args = {}, hostId = LOCAL_HOST_ID) {
       try {

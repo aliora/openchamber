@@ -10,11 +10,28 @@ describe('readVegaSettings brain model', () => {
   });
 });
 
+describe('readVegaSettings fast answer model', () => {
+  it('defaults to Sonnet, keeps Haiku, and drops an unknown model', () => {
+    expect(readVegaSettings({}).talkerModel).toBe('sonnet');
+    expect(readVegaSettings({ vegaTalkerModel: 'haiku' }).talkerModel).toBe('haiku');
+    expect(readVegaSettings({ vegaTalkerModel: 'opus' }).talkerModel).toBe('sonnet');
+  });
+});
+
 describe('readVegaSettings Vertex project', () => {
   it('has no default project and keeps the one that is set', () => {
     expect(readVegaSettings({}).vertexProject).toBe('');
     expect(readVegaSettings({ vegaVertexProject: '' }).vertexProject).toBe('');
     expect(readVegaSettings({ vegaVertexProject: 'my-project' }).vertexProject).toBe('my-project');
+  });
+});
+
+describe('readVegaSettings ElevenLabs voice', () => {
+  it('starts with a voice every plan may use, and only takes something that looks like a voice id', () => {
+    const standard = readVegaSettings({}).elevenVoice;
+    expect(standard).toMatch(/^[A-Za-z0-9]{20}$/);
+    expect(readVegaSettings({ vegaElevenVoice: 'abcDEF1234' }).elevenVoice).toBe('abcDEF1234');
+    expect(readVegaSettings({ vegaElevenVoice: '../v1/user' }).elevenVoice).toBe(standard);
   });
 });
 
@@ -34,5 +51,11 @@ describe('readVegaSettings speech recognition', () => {
       sttFallback: 'whisper-base',
       sttHints: DEFAULT_STT_HINTS,
     });
+  });
+
+  it('knows no extra names until the user lists some', () => {
+    expect(readVegaSettings({}).knownNames).toEqual([]);
+    expect(readVegaSettings({ vegaKnownNames: ['Mavi Fener'] }).knownNames).toEqual(['Mavi Fener']);
+    expect(readVegaSettings({ vegaKnownNames: 'Mavi Fener' }).knownNames).toEqual([]);
   });
 });

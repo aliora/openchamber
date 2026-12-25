@@ -31,6 +31,10 @@ const SUBAGENT_RECHECK_MS = 5_000;
 // the event, so a few short rechecks cover a projection that trails it.
 const SETTLE_RECHECK_MS = 2_000;
 const SETTLE_RECHECKS = 3;
+// A result that would wake the parent lets a message the user queued there go
+// first. Capped, so a queue that cannot send does not hold the result back.
+const USER_FIRST_RECHECK_MS = 1_000;
+const USER_FIRST_MAX_MS = 60_000;
 const RETRY_BASE_DELAY_MS = 2_000;
 const RETRY_MAX_DELAY_MS = 60_000;
 const FETCH_TIMEOUT_MS = 15_000;
@@ -333,6 +337,7 @@ export function createDispatchResultsRuntime({
   dataDir,
   // Archive is OpenChamber's: an archived parent records the answer but is not woken.
   isSessionArchived = async () => false,
+  hasQueuedMessage = () => false,
   fetchImpl = fetch,
   now = Date.now,
   quietMs = QUIET_MS,
@@ -340,6 +345,8 @@ export function createDispatchResultsRuntime({
   subagentRecheckMs = SUBAGENT_RECHECK_MS,
   settleRecheckMs = SETTLE_RECHECK_MS,
   updateIntervalMs = UPDATE_INTERVAL_MS,
+  userFirstRecheckMs = USER_FIRST_RECHECK_MS,
+  userFirstMaxMs = USER_FIRST_MAX_MS,
 }) {
   const filePath = path.join(dataDir, FILE_NAME);
 
@@ -353,6 +360,7 @@ export function createDispatchResultsRuntime({
   const timers = new Map(); // watched sessionId → timeout
   const failures = new Map(); // watched sessionId → consecutive failed ticks
   const settleChecks = new Map(); // watched sessionId → rechecks spent waiting for the idle record
+  const userFirstSince = new Map(); // entry id → when it began to wait for the parent's queued message
   const ticking = new Set(); // watched sessionIds with a tick in flight
   const updateTimers = new Map();
   const reportedUpdates = new Map();
@@ -567,6 +575,19 @@ export function createDispatchResultsRuntime({
     if (statuses?.[sessionId]) armUpdate(sessionId);
   }
 
+  /**
+   * Whether the result should let the parent's queued message go first. A
+   * parent in the middle of a turn reads the result there, which starts nothing.
+   */
+  const waitsForUser = async (entry) => {
+    if (!hasQueuedMessage(entry.parentSessionId)) return false;
+    const since = userFirstSince.get(entry.id) ?? now();
+    userFirstSince.set(entry.id, since);
+    if (now() - since >= userFirstMaxMs) return false;
+    const parent = (await activityProbe.fetchActiveSessionStatuses())?.[entry.parentSessionId];
+    return !parent || parent.background === true;
+  };
+
   /** Admits the result into the parent. Resolves true when it is there (now or before). */
   const deliver = async (entry, message) => {
     const resume = await resumeFor(entry.parentSessionId);
@@ -630,6 +651,7 @@ export function createDispatchResultsRuntime({
       if (watched.kind === 'subagents') return arm(sessionId, subagentRecheckMs);
 
       let waiting = false;
+      let userFirst = false;
       const deliveredTurns = new Set();
       for (const entry of pendingFor(sessionId)) {
         const outcome = watched.kind === 'deleted'
@@ -645,6 +667,11 @@ export function createDispatchResultsRuntime({
           await persist();
           continue;
         }
+        if (await waitsForUser(entry)) {
+          userFirst = true;
+          continue;
+        }
+        userFirstSince.delete(entry.id);
         if (!entry.messageId) {
           // Persisted before the first attempt, so a retry reuses it.
           entry.messageId = createMessageId(now());
@@ -670,6 +697,7 @@ export function createDispatchResultsRuntime({
       }
       failures.delete(sessionId);
 
+      if (userFirst) return arm(sessionId, userFirstRecheckMs);
       if (!waiting) {
         settleChecks.delete(sessionId);
         clearUpdateTimer(sessionId);

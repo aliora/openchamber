@@ -78,7 +78,7 @@ const describeTool = ({ name, description, inputSchema, deferred }) => ({
  * @param {typeof import('node:crypto')} dependencies.crypto
  * @param {() => string} dependencies.endpointUrl where a CLI on this machine reaches the endpoint; throws while the listener has no port
  * @param {(address: string | undefined) => boolean} dependencies.isSameMachineAddress
- * @param {() => Promise<Array<{ name: string, description: string, inputSchema: object, deferred: boolean }>>} dependencies.listTools the tools the settings turn on now
+ * @param {(sessionId: string) => Promise<Array<{ name: string, description: string, inputSchema: object, deferred: boolean }>>} dependencies.listTools the tools the settings turn on now for the session named in the first argument
  * @param {(name: string) => boolean} dependencies.isKnownTool
  * @param {Function} dependencies.callTool runs one call and resolves to its result envelope
  */
@@ -149,7 +149,7 @@ export const createMcpToolServer = ({ crypto, endpointUrl, isSameMachineAddress,
     const { name, arguments: args = {}, _meta: meta } = parsed.data;
     // Read at call time, so a tool switched off after the CLI listed it is
     // refused rather than run.
-    const tool = (await listTools()).find((entry) => entry.name === name);
+    const tool = (await listTools(binding.sessionId)).find((entry) => entry.name === name);
     if (!tool) {
       return rpcError(id, RPC_ERRORS.invalidParams, isKnownTool(name)
         ? `${name} is turned off in OpenChamber settings`
@@ -184,7 +184,7 @@ export const createMcpToolServer = ({ crypto, endpointUrl, isSameMachineAddress,
       case 'ping':
         return rpcResult(id, {});
       case 'tools/list':
-        return rpcResult(id, { tools: (await listTools()).map(describeTool) });
+        return rpcResult(id, { tools: (await listTools(binding.sessionId)).map(describeTool) });
       case 'tools/call':
         return runTool(binding, id, params, controller);
       default:

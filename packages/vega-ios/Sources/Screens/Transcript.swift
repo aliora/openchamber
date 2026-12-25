@@ -1,0 +1,234 @@
+import SwiftUI
+
+/// The lines and the work in time order, then whatever waits for the user. It follows the end until the user scrolls up.
+struct Transcript: View {
+    let conversation: Conversation
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var isFollowing = true
+    @State private var isTouched = false
+    @State private var hasCards = false
+    @State private var hasPhoneCards = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let endZone: CGFloat = 60
+
+    var body: some View {
+        ScrollView {
+            // Not lazy: with rows this different in height LazyVStack kept revising its estimate and froze the app.
+            // The conversation holds 200 lines at most, and heavy content loads only near the screen (`nearScreen`).
+            VStack(spacing: 12) {
+                ForEach(conversation.chat.entries) { entry in
+                    switch entry {
+                    case .line(let line): LineRow(line: line, conversation: conversation)
+                    case .job(let job): JobRow(job: job)
+                    case .work(let card): WorkCardView(card: card).transition(.blurReplace)
+                    case .phone(let card): PhoneCardView(card: card) { conversation.undo(card) }.transition(.blurReplace)
+                    }
+                }
+                if let question = conversation.question {
+                    QuestionCard(item: question) { conversation.answer(question, text: $0) }.id(question.id)
+                }
+                if let permission = conversation.approval.item {
+                    PermissionCard(item: permission, approval: conversation.approval).id(permission.id)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            // The cards of a conversation being opened are simply there; moving them in left the screen empty for a moment.
+            .animation(reduceMotion || !hasCards ? nil : .spring(duration: 0.45, bounce: 0.12), value: conversation.chat.cards?.count)
+            .animation(reduceMotion || !hasPhoneCards ? nil : .spring(duration: 0.45, bounce: 0.12), value: conversation.chat.phoneCards?.count)
+        }
+        .scrollPosition($position)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        // A page gets its real height only once it is drawn, after the scroll to the end.
+        .defaultScrollAnchor(isFollowing ? .bottom : nil, for: .sizeChanges)
+        .scrollDismissesKeyboard(.interactively)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.visibleRect.maxY + $0.contentInsets.bottom } action: { _, distance in
+            if distance < Self.endZone { isFollowing = true } else if position.isPositionedByUser { isFollowing = false }
+        }
+        .onScrollGeometryChange(for: CGSize.self) { CGSize(width: $0.containerSize.height - $0.contentInsets.bottom, height: $0.contentSize.height) } action: { _, _ in
+            if isFollowing, !isTouched { scrollToEnd(animated: false) }
+        }
+        // The finger owns the list: rows measured or added under it never pull it to the end, which is caught up with once it rests.
+        .onScrollPhaseChange { _, phase, context in
+            isTouched = [.tracking, .interacting, .decelerating].contains(phase)
+            let shape = context.geometry
+            if phase == .idle, isFollowing, shape.contentSize.height - shape.visibleRect.maxY + shape.contentInsets.bottom > Self.endZone { scrollToEnd() }
+        }
+        .onChange(of: conversation.approval.item?.id ?? conversation.question?.id) { _, waiting in
+            guard waiting != nil else { return }
+            // An open keyboard would hide the buttons of the card.
+            if conversation.approval.item != nil {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+            scrollToEnd()
+        }
+        .onChange(of: conversation.chat.entries.last(where: \.isFromUser)?.id) { previous, _ in scrollToEnd(animated: previous != nil) }
+        .onChange(of: conversation.chat.cards != nil, initial: true) { _, arrived in hasCards = arrived }
+        .onChange(of: conversation.chat.phoneCards != nil, initial: true) { _, arrived in hasPhoneCards = arrived }
+        .overlay { if isEmpty { empty } }
+        .overlay(alignment: .bottomTrailing) {
+            if !isFollowing {
+                RoundButton(title: "En son mesaja in", symbol: "arrow.down", fill: Color(.systemGray5)) { scrollToEnd() }
+                    .padding(12)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.18), value: isFollowing)
+    }
+
+    private var isEmpty: Bool {
+        conversation.chat.entries.isEmpty && conversation.question == nil && conversation.approval.item == nil
+    }
+
+    private var empty: some View {
+        VStack(spacing: 12) {
+            AvatarView(state: conversation.connection.status == .online ? .listening : .asleep, level: 0).frame(width: 112, height: 112)
+            Text("Ne yapalım?").font(.title2.weight(.semibold))
+            Text("Yaz ya da dalgaya dokunup konuş.").font(.subheadline).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 24)
+        .multilineTextAlignment(.center)
+    }
+
+    private func scrollToEnd(animated: Bool = true) {
+        isFollowing = true
+        withAnimation(reduceMotion || !animated ? nil : .smooth(duration: 0.25)) { position.scrollTo(edge: .bottom) }
+    }
+}
+
+private struct LineRow: View {
+    private static let bubble = RectangleCornerRadii(topLeading: 19, bottomLeading: 19, bottomTrailing: 6, topTrailing: 19)
+
+    let line: Line
+    let conversation: Conversation
+
+    var body: some View {
+        if line.mark == "reset" {
+            ResetLine(text: line.text)
+        } else if let page = line.page, let html = page.html {
+            PageRow(id: line.id, title: line.text, html: html, images: page.images?.items ?? [], conversation: conversation)
+        } else {
+            VStack(spacing: 10) {
+                if !line.words.isEmpty { words }
+                if let screen = line.screen { MarkdownView(screen).equatable() }
+                if !line.files.isEmpty { MediaRows(items: line.files, isUser: line.isUser, conversation: conversation).opacity(line.napping == true ? 0.55 : 1) }
+                if line.napping == true {
+                    Text("Vega uyurken yazıldı").font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.top, -6)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var words: some View {
+        if line.isUser {
+            Text(line.text)
+                .textSelection(.enabled)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(Color.accentColor.opacity(0.22), in: UnevenRoundedRectangle(cornerRadii: Self.bubble))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 44)
+                .accessibilityLabel("Sen: \(line.text)")
+                .opacity(line.napping == true ? 0.55 : 1)
+        } else {
+            Group {
+                if conversation.chat.arriving.contains(line.id) {
+                    SpokenText(line: line, conversation: conversation)
+                } else {
+                    Text(line.text).textSelection(.enabled)
+                }
+            }
+            .font(line.role == "narrator" ? .callout : .body)
+            .foregroundStyle(line.role == "narrator" || line.source == "ack" ? .secondary : .primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, 16)
+            .accessibilityLabel("Vega: \(line.text)")
+        }
+    }
+}
+
+/// Where Vega's memory of the chat begins again.
+private struct ResetLine: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            rule
+            Text(text).font(.footnote.weight(.medium)).foregroundStyle(.secondary).multilineTextAlignment(.center).layoutPriority(1)
+            rule
+        }
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var rule: some View { Rectangle().fill(.quaternary).frame(minWidth: 16, maxWidth: .infinity, maxHeight: 1) }
+}
+
+/// One line per job. Its session opens in the OpenChamber app.
+private struct JobRow: View {
+    let job: Job
+    @State private var isMissingApp = false
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 8) {
+                symbol.frame(width: 18)
+                Text(job.title).lineLimit(1).layoutPriority(1)
+                Text(status).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .font(.footnote)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Oturumu OpenChamber'da açar")
+        .alert("OpenChamber bu telefonda kurulu değil.", isPresented: $isMissingApp) {}
+    }
+
+    @ViewBuilder private var symbol: some View {
+        switch job.status {
+        case "done": Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case "error": Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+        case "waiting": Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+        default: ProgressView().controlSize(.small)
+        }
+    }
+
+    private var status: String {
+        switch job.status {
+        case "waiting": "seni bekliyor"
+        case "done": "bitti"
+        case "error": "hata"
+        default: job.step?.label ?? "çalışıyor"
+        }
+    }
+
+    private func open() {
+        guard let session = URL(string: "openchamber://session/\(job.sessionId)") else { return }
+        openURL(session) { opened in isMissingApp = !opened }
+    }
+}
+
+private extension JobStep {
+    var label: String? {
+        switch kind {
+        case "read": "\(detail) okunuyor"
+        case "write": "\(detail) düzenleniyor"
+        case "command": "\(detail) çalıştırılıyor"
+        case "test": "testler koşuyor"
+        case "search": "\(detail) aranıyor"
+        case "web": "\(detail) açılıyor"
+        case "agent": "alt ajan: \(detail)"
+        case "other": "\(detail) kullanılıyor"
+        default: nil
+        }
+    }
+}

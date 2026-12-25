@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createAlwaysApprovals } from './always-approvals.js';
@@ -137,6 +138,7 @@ const setup = async ({
   grantAllowed = true,
   logConversation = false,
   logDir,
+  keepMedia = false,
   getApiKey = () => apiKey,
 } = {}) => {
   const fake = await startFakeGeminiServer({ script });
@@ -166,6 +168,7 @@ const setup = async ({
     isConversationGrantAllowed: () => grantAllowed,
     alwaysApprovals,
     conversationLog,
+    mediaDir: keepMedia ? path.join(dir, 'media') : undefined,
     logger: { warn: () => {}, info: () => {} },
     now,
     timers,
@@ -2150,7 +2153,7 @@ describe('conversation history', () => {
     const client = env.connect();
     expect(client.of('history').at(-1)).toEqual({ type: 'history', lines: [] });
     await wakeWith(env, client);
-    expect(instructionOf(env.fake.received)).not.toContain('Önceki konuşmalar');
+    expect(instructionOf(env.fake.received)).not.toContain('Bu sohbette daha önce konuşulanlar');
   });
 
   it('clears the log, the clients and the resume handle, and the next conversation starts without them', async () => {
@@ -2174,7 +2177,7 @@ describe('conversation history', () => {
     const setups = env.fake.received.filter((message) => message.setup);
     expect(setups).toHaveLength(2);
     expect(setups[1].setup.sessionResumption?.handle).toBeUndefined();
-    expect(setups[1].setup.systemInstruction.parts[0].text).not.toContain('Önceki konuşmalar');
+    expect(setups[1].setup.systemInstruction.parts[0].text).not.toContain('Bu sohbette daha önce konuşulanlar');
     expect(env.connect().of('history').at(-1).lines).toEqual([]);
   });
 
@@ -2189,7 +2192,7 @@ describe('conversation history', () => {
     finishSummary({ summary: 'Silinmiş konuşma.' });
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(env.conversationLog.readHistory()).toEqual({ lines: [], summary: null });
+    expect(env.conversationLog.readHistory()).toEqual({ lines: [], summary: null, work: [], phone: [] });
   });
 });
 
@@ -2551,6 +2554,173 @@ describe('brain forwarding', () => {
     expect(pagesOf(env.ws)).toHaveLength(1);
     await hear(env.voice, 'ikincisi');
     expect(env.brain.sent.at(-1)).toBe('ikincisi');
+  });
+
+  const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const mediaOf = (ws) => ws.of('transcript').filter((line) => line.media);
+  /** A broker whose brain already put files in the folder Vega keeps for them. */
+  const withOutput = async (files, options = {}) => {
+    const env = await startBrokerWithBrain({ logConversation: true, keepMedia: true, ...options });
+    const out = path.join(env.dir, 'media', 'out');
+    await waitFor(() => fs.existsSync(out));
+    for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(out, name), body);
+    return { ...env, out };
+  };
+  const drawingClient = (env) => {
+    const client = new FakeClient();
+    env.broker.attachClient(client);
+    client.say({ type: 'hello', clientId: 'draws', platform: 'ios', capabilities: ['media'] });
+    return client;
+  };
+
+  it('puts the files of a reply on one line, unread, and keeps them for the next client', async () => {
+    const env = await withOutput({ 'a.png': PIXEL, 'b.png': PIXEL });
+    await hear(env.voice, 'resimleri göster');
+    env.hosts.messagesReply = { messages: [{ text: `İkisi de ekranda.\n<dosya ad="Açılış">${env.out}/a.png\n${env.out}/b.png</dosya>` }] };
+    await succeed(env);
+    await waitFor(() => mediaOf(env.ws).length === 1);
+    const [line] = mediaOf(env.ws);
+    expect(line).toMatchObject({ role: 'vega', text: 'Açılış', final: true, media: [{ kind: 'image', name: 'a.png', width: 1, height: 1 }, { kind: 'image', name: 'b.png' }] });
+    expect(JSON.stringify(env.ws.messages.filter((message) => message.type !== 'media'))).not.toContain(env.out);
+    expect(env.voice.spoken.at(-1)).toBe('İkisi de ekranda.');
+
+    const second = env.connect();
+    await waitFor(() => second.of('history').length > 0);
+    expect(second.of('history')[0].lines.find((entry) => entry.media).media).toEqual(line.media);
+  });
+
+  it('opens a file over the screen only for an app that does not draw files', async () => {
+    const env = await withOutput({ 'a.png': PIXEL });
+    const drawing = drawingClient(env);
+    await waitFor(() => drawing.lastState());
+    expect(drawing.lastState()).toMatchObject({ files: true });
+    await hear(env.voice, 'göster');
+    env.hosts.messagesReply = { messages: [{ text: `Ekranda. ![](${env.out}/a.png)` }] };
+    await succeed(env);
+    await waitFor(() => mediaOf(drawing).length === 1 && env.ws.of('media').length === 1);
+    expect(drawing.of('media')).toEqual([]);
+  });
+
+  it('still writes down what the brain finishes after the call ended, without waking or speaking', async () => {
+    const env = await withOutput({ 'a.png': PIXEL });
+    await hear(env.voice, 'sayfa çiz, resmi göster');
+    const send = (type, data = {}) => env.hub.emit('local', { type, data: { sessionID: 'ses_b1', id: 'r1', ...data } });
+    env.brain.close = () => {
+      env.brain.isBrain = () => false;
+    };
+    env.ws.say({ type: 'sleep' });
+    await waitFor(() => env.ws.lastState().state === 'asleep');
+    const before = env.voice.spoken.length;
+    send('session.tool.input.started', { name: 'mcp__openchamber__openchamber_render' });
+    send('session.tool.called', { input: { action: 'render.page', parameters: { title: 'Boş disk', widget_code: '<p>12 GB</p>' } } });
+    send('session.tool.success');
+    env.hosts.messagesReply = { messages: [{ text: `Sayfa hazır.<dosya>${env.out}/a.png</dosya>` }] };
+    send('session.execution.succeeded');
+    await waitFor(() => env.ws.of('transcript').some((line) => line.text === 'Sayfa hazır.'));
+    expect(pagesOf(env.ws)).toHaveLength(1);
+    expect(mediaOf(env.ws)).toHaveLength(1);
+    expect(env.ws.lastState().state).toBe('asleep');
+    expect(env.voice.spoken).toHaveLength(before);
+
+    // The session is the user's from here on; what they ask it elsewhere stays out of the conversation.
+    send('session.execution.started');
+    send('session.execution.succeeded');
+    await flush();
+    expect(env.ws.of('transcript').filter((line) => line.text === 'Sayfa hazır.')).toHaveLength(1);
+  });
+
+  it('says in one sentence which file could not be shown and shows the rest', async () => {
+    const env = await withOutput({ 'a.png': PIXEL });
+    await hear(env.voice, 'göster');
+    env.hosts.messagesReply = { messages: [{ text: `Ekranda.<dosya>${env.out}/a.png\n/etc/passwd</dosya><dosya makine="yok">/x.png</dosya>` }] };
+    await succeed(env);
+    await waitFor(() => env.ws.of('transcript').some((line) => /x\.png gösterilemedi/.test(line.text)));
+    expect(mediaOf(env.ws)).toHaveLength(1);
+    expect(env.ws.of('transcript').some((line) => /^passwd gösterilemedi/.test(line.text))).toBe(true);
+  });
+
+  it('shows a file the brain opened with file.open once, though the reply names it too', async () => {
+    const env = await withOutput({ 'a.png': PIXEL });
+    await hear(env.voice, 'aç');
+    const send = (type, data) => env.hub.emit('local', { type, data: { sessionID: env.brain.sessionId, id: 'o1', ...data } });
+    send('session.tool.input.started', { name: 'mcp__openchamber__openchamber' });
+    send('session.tool.called', { input: { action: 'file.open', parameters: { path: `${env.out}/a.png` } } });
+    send('session.tool.success', {});
+    await waitFor(() => mediaOf(env.ws).length === 1);
+    env.hosts.messagesReply = { messages: [{ text: `Açtım.<dosya>${env.out}/a.png</dosya>` }] };
+    await succeed(env);
+    await flush();
+    expect(mediaOf(env.ws)).toHaveLength(1);
+  });
+
+  it('draws an HTML file as a page and hands its local pictures out by id', async () => {
+    const env = await withOutput({ 'a.png': PIXEL });
+    fs.writeFileSync(path.join(env.out, 'rapor.html'), `<h1>Rapor</h1><img src="${env.out}/a.png">`);
+    await hear(env.voice, 'raporu göster');
+    env.hosts.messagesReply = { messages: [{ text: `Rapor ekranda.<dosya>${env.out}/rapor.html</dosya>` }] };
+    await succeed(env);
+    await waitFor(() => pagesOf(env.ws).length === 1);
+    const [{ page, text }] = pagesOf(env.ws);
+    expect(text).toBe('Rapor');
+    expect(page.images).toMatchObject([{ kind: 'image', name: 'a.png' }]);
+    expect(page.html).toContain(`src="vega-media:${page.images[0].id}"`);
+    expect(page.html).not.toContain(env.out);
+
+    const second = env.connect();
+    await waitFor(() => second.of('history').length > 0);
+    expect(second.of('history')[0].lines.find((line) => line.page).page).toEqual(page);
+  });
+
+  it('gives the brain the path of a sent file and keeps only its id in the line', async () => {
+    const env = await withOutput({});
+    const media = env.broker.media;
+    const { id } = await media.begin({ name: 'fiş.png', size: PIXEL.length });
+    await media.append(id, 0, Readable.from([PIXEL]));
+    env.ws.say({ type: 'text', text: 'bu ne', files: [id] });
+    await waitFor(() => env.brain.sent.length === 1);
+    expect(env.brain.sent[0]).toMatch(/^bu ne\n\n\[Kullanıcının gönderdiği dosyalar\./);
+    const sent = /^- (.+) \(image\/png, \d+ bayt\)$/m.exec(env.brain.sent[0])[1];
+    expect(fs.readFileSync(sent)).toEqual(PIXEL);
+    expect(mediaOf(env.ws)).toMatchObject([{ role: 'user', text: 'bu ne', media: [{ id, name: 'fiş.png' }] }]);
+    expect(JSON.stringify(env.ws.messages)).not.toContain(env.dir);
+  });
+
+  it('puts pictures with their own captions side by side, and another kind of file on its own line', async () => {
+    const env = await withOutput({ 'a.png': PIXEL, 'b.png': PIXEL, 'c.csv': 'x,y' });
+    await hear(env.voice, 'ikisini göster');
+    env.hosts.messagesReply = { messages: [{ text: `<dosya ad="Önce">${env.out}/a.png</dosya><dosya ad="Sonra">${env.out}/b.png</dosya><dosya ad="Tablo">${env.out}/c.csv</dosya>` }] };
+    await succeed(env);
+    await waitFor(() => mediaOf(env.ws).length === 2);
+    expect(mediaOf(env.ws).map(({ text, media }) => [text, media.map(({ name }) => name)])).toEqual([['Önce · Sonra', ['a.png', 'b.png']], ['Tablo', ['c.csv']]]);
+  });
+
+  it('takes files from the share menu without taking the call from the app', async () => {
+    const env = await withOutput({});
+    env.ws.say({ type: 'text', text: 'merhaba' });
+    await waitFor(() => env.brain.sent.length === 1);
+    const sheet = env.connect();
+    const { id } = await env.broker.media.begin({ name: 'a.png', size: PIXEL.length });
+    await env.broker.media.append(id, 0, Readable.from([PIXEL]));
+    sheet.say({ type: 'text', text: 'buna bak', files: [id], share: true });
+    await waitFor(() => mediaOf(env.ws).length === 1);
+    expect(env.ws.lastState().reason).not.toBe('başka cihazda');
+    expect(sheet.lastState().reason).toBe('başka cihazda');
+  });
+
+  it('asks for a file again when it did not arrive, and still passes the words on', async () => {
+    const env = await withOutput({});
+    env.ws.say({ type: 'text', text: 'bu ne', files: ['yok'] });
+    await waitFor(() => env.brain.sent.length === 1);
+    expect(env.brain.sent[0]).toBe('bu ne');
+    expect(env.ws.of('error').at(-1).message).toMatch(/yeniden gönder/);
+  });
+
+  it('forgets shown and sent files with the conversation', async () => {
+    const env = await withOutput({ 'a.png': PIXEL });
+    const { item } = await env.broker.media.register('local', 'a.png');
+    await env.broker.clearHistory();
+    await expect(env.broker.media.open(item.id)).rejects.toMatchObject({ status: 410 });
+    expect(fs.readdirSync(env.out)).toEqual([]);
   });
 
   it('cleans leaked markdown, paths and hashes before speaking and audits it', async () => {

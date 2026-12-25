@@ -1,0 +1,368 @@
+// Plays the computer for the UI tests and prints the link to pair with: bun packages/vega-ios/UITests/scripted-host.ts [port] [folder of files to show]
+// GET /scene/<name> shows one of the scenes below on the connected phone.
+import type { ServerWebSocket } from 'bun';
+import { existsSync, readdirSync } from 'node:fs';
+import { extname, join } from 'node:path';
+
+type Line = { id: string; role: string; text: string; final: boolean; at: number; source?: string; mark?: 'reset'; screen?: string; page?: { html: string; images?: Media[] }; media?: Media[]; napping?: boolean };
+type Media = { id: string; kind: string; name: string; mime: string; size: number; width?: number; height?: number; duration?: number };
+type Item = {
+  id: string; jobId: string; kind: string; title: string; detail: string;
+  critical?: boolean; irreversible?: boolean; approvalType?: { kind: string; tool: string; rule: string };
+  fields?: { label: string; value: string }[]; today?: { recipients: string[] };
+};
+type Step = { id: string; text: string; status: string; steps?: Step[] };
+type Card = { id: string; title: string; status: string; startedAt: number; endedAt?: number; steps: Step[] };
+type Session = { id: string; title: string; status: string; parentID?: string; step?: string; updatedAt: number };
+type SessionHost = { id: string; label: string; online: boolean; sessions: Session[] };
+type Chat = { id: string; name: string; lastLine: string; usedAt: number; archived: boolean; empty: boolean; state: string };
+type Outgoing =
+  | { type: 'chats'; activeId: string; chats: Chat[] }
+  | { type: 'chat.notice'; chatId: string; name: string; kind: 'result' | 'approval'; text: string }
+  | { type: 'work'; cards: Card[] }
+  | { type: 'work.card'; card: Card }
+  | { type: 'sessions'; hosts: SessionHost[] }
+  | { type: 'history'; lines: Line[] }
+  | { type: 'jobs'; jobs: typeof jobs }
+  | { type: 'pending'; item: Item | null }
+  | { type: 'approve.request'; itemId: string }
+  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; nap: Nap | null }
+  | ({ type: 'transcript' } & Line);
+type Nap = { since: number; until?: number };
+type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; files?: string[]; on?: boolean; id?: string; name?: string; archived?: boolean };
+
+const port = Number(process.argv[2] ?? 3104);
+const LABEL = 'Deneme bilgisayarı';
+const LONG_ANSWER =
+  'Derleme bitti ve testlerin hepsi geçti. Yalnız ödeme ekranındaki uzun açıklama küçük telefonlarda iki satıra sığmıyor, bu yüzden metni kısalttım ve satır aralığını biraz açtım. İstersen eski halini geri getirebilirim, istersen de aynı düzeltmeyi öteki ekranlara da uygularım.';
+const jobs = [
+  { id: 'j1', hostLabel: LABEL, sessionId: 'ses_1', title: 'Ödeme ekranı düzeni', status: 'running', startedAt: Date.now() - 60_000, step: { kind: 'write', detail: 'odeme-ekrani-uzun-aciklama.tsx' } },
+  { id: 'j2', hostLabel: LABEL, sessionId: 'ses_2', title: 'Haftalık rapor', status: 'done', startedAt: Date.now() - 120_000 },
+];
+const history = [
+  { id: 'h1', role: 'user', text: 'Ödeme ekranındaki derleme bitti mi, küçük telefonlarda nasıl görünüyor?', final: true, at: Date.now() - 180_000 },
+  { id: 'h2', role: 'vega', source: 'manager', text: LONG_ANSWER, final: true, at: Date.now() - 150_000 },
+];
+const page = '<h1>Haftalık özet</h1><p>Bu hafta 12 iş bitti.</p><table><tr><th>Proje</th><th>İş</th></tr><tr><td>Ödeme</td><td>7</td></tr><tr><td>Rapor</td><td>5</td></tr></table>'
+  + '<p>Ödeme ekranındaki uzun açıklama küçük telefonlarda iki satıra sığmıyordu, metin kısaldı.</p>'.repeat(8);
+const asked = (id: string, title: string, rows: [string, string][], today?: Item['today']): Item => {
+  const fields = rows.map(([label, value]) => ({ label, value }));
+  return { id, jobId: 'vega', kind: 'permission', title, fields, detail: rows.map((row) => row.join(': ')).join('\n'), critical: true, irreversible: true, today };
+};
+const pending = new Map<string, Item>([
+  ['izin', { id: 'p1', jobId: 'j1', kind: 'permission', title: 'Eski yedekleri sil', detail: 'rm -rf /srv/yedek/2025-eski-yedekler-ve-gecici-dosyalar', critical: true, irreversible: true, approvalType: { kind: 'tool', tool: 'bash', rule: 'delete' } }],
+  ['mail', asked('g1', 'Başkasına gönderilsin mi?', [['Hesap', 'Gmail deneme'], ['Kime', 'muhasebe@example.com'], ['Konu', 'Haftalık rapor'], ['Metin', 'Merhaba, haftalık rapor ekte. İki ödeme gecikti, ayrıntısı üçüncü sayfada. İyi çalışmalar.'], ['İşlem', 'Mesaj gönderme']], { recipients: ['muhasebe@example.com'] })],
+  ['siparis', asked('g2', 'Ödeme veya sipariş yapılsın mı?', [['Hesap', 'Market deneme'], ['Yer', 'Köşe Market'], ['Tutar', '420 TL'], ['Ürün', 'süt, ekmek, yumurta'], ['İşlem', 'Sipariş verme']])],
+  ['soru', { id: 'q1', jobId: 'j1', kind: 'question', title: 'Hangi renk kullanılsın?', detail: 'Turuncu düğme beyaz zeminde daha okunaklı, mavi düğme öteki ekranlarla aynı.' }],
+]);
+
+// The files of the folder by name; a name like `photo.1200x900.jpg` or `clip.720x1280.6s.mp4` carries the measures.
+type Kind = [kind: string, mime: string];
+const KINDS = new Map<string, Kind>(Object.entries({
+  '.png': ['image', 'image/png'], '.jpg': ['image', 'image/jpeg'], '.gif': ['image', 'image/gif'], '.mp4': ['video', 'video/mp4'],
+  '.mp3': ['audio', 'audio/mpeg'], '.pdf': ['file', 'application/pdf'], '.csv': ['file', 'text/csv'], '.txt': ['file', 'text/plain'],
+} satisfies { [extension: string]: Kind }));
+const folder = process.argv[3];
+const files = new Map((folder ? readdirSync(folder) : []).filter((name) => KINDS.has(extname(name))).sort().map((name) => {
+  const [kind, mime] = KINDS.get(extname(name))!;
+  const [, width, height] = name.match(/\.(\d+)x(\d+)\./) ?? [];
+  const duration = name.match(/\.(\d+)s\./)?.[1];
+  const item: Media = { id: `f-${name}`, kind, name, mime, size: Bun.file(join(folder, name)).size, ...(width && { width: Number(width), height: Number(height) }), ...(duration && { duration: Number(duration) }) };
+  return [item.id, { item, path: join(folder, name) }];
+}));
+const uploads = new Map<string, { item: Media; body: Buffer }>();
+const mediaOf = (kind: string) => [...files.values()].map(({ item }) => item).filter((item) => item.kind === kind);
+const showMedia = (text: string, media: Media[]) => show({ type: 'transcript', id: `m${Date.now()}`, role: 'vega', source: 'manager', text, media, final: true, at: Date.now() });
+const RICH = [
+  '# Ödeme ekranı', 'Üç şey **değişti**, ayrıntı [burada](https://example.com):', '- Açıklama kısaldı\n- Satır aralığı açıldı\n  - küçük telefonda 6 pt\n1. Önce ölçtüm\n2. Sonra düzelttim',
+  '> Metin iki satıra sığmıyordu.', '```swift\nstruct Odeme: View {\n    let tutar: Decimal // uzun bir satır yana kayar, ekranı genişletmez\n}\n```',
+  '| Ekran | Önce | Sonra |\n|---|---:|---:|\n| Ödeme | 3 satır | 2 satır |\n| Rapor | 5 satır | 4 satır |',
+].join('\n\n');
+
+const serveMedia = async (request: Request, id: string) => {
+  if (request.method === 'POST') {
+    // SAFETY: only the UI tests' own app posts here, and it always sends a name and a size.
+    const { name, size } = await request.json() as { name: string; size: number };
+    const [kind, mime] = KINDS.get(extname(name).toLowerCase()) ?? ['file', 'application/octet-stream'];
+    const item: Media = { id: `u${uploads.size + 1}`, kind, name, mime, size };
+    uploads.set(item.id, { item, body: Buffer.alloc(0) });
+    return Response.json({ id: item.id, offset: 0 });
+  }
+  const upload = uploads.get(id);
+  if (request.method === 'PUT') {
+    if (!upload) return Response.json({ error: 'gone', code: 'gone' }, { status: 410 });
+    upload.body = Buffer.concat([upload.body, Buffer.from(await request.arrayBuffer())]);
+    const offset = upload.body.length;
+    return Response.json({ id, offset, ...(offset === upload.item.size && { item: upload.item }) });
+  }
+  const path = files.get(id)?.path;
+  if (!upload && !(path && existsSync(path))) return Response.json({ error: 'gone', code: 'gone' }, { status: 410 });
+  const body = upload?.body ?? Buffer.from(await Bun.file(path!).arrayBuffer());
+  const [, from, to] = request.headers.get('range')?.match(/bytes=(\d+)-(\d*)/) ?? [];
+  if (from === undefined) return new Response(body);
+  const end = Math.min(to ? Number(to) : Infinity, body.length - 1);
+  if (Number(from) > end) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${body.length}` } });
+  return new Response(body.subarray(Number(from), end + 1), { status: 206, headers: { etag: `"${body.length}"`, 'content-range': `bytes ${from}-${end}/${body.length}` } });
+};
+
+const phones = new Set<ServerWebSocket>();
+const show = (body: Outgoing) => phones.forEach((phone) => phone.send(JSON.stringify(body)));
+let voiceState = 'asleep';
+let nap: Nap | null = null;
+const stateMessage = (name: string): Outgoing => {
+  voiceState = name;
+  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, nap };
+};
+const setState = (name: string) => show(stateMessage(name));
+const setNap = (next: Nap | null) => {
+  nap = next;
+  setState(voiceState);
+};
+const done = (id: string, text: string): Step => ({ id, text, status: 'done' });
+const running = (id: string, text: string, steps?: Step[]): Step => ({ id, text, status: 'running', ...(steps && { steps }) });
+const steps = [done('s1', "Pi5'e bağlanıyor"), done('s2', 'Yedek kayıtlarını okuyor'), done('s3', 'Boş alanı ölçüyor')];
+const card = (change: Partial<Card> = {}): Card => ({ id: 'w1', title: 'Pi5 yedeğini kontrol et', status: 'running', startedAt: Date.now() - 23_000, steps: [...steps.slice(0, 2), running('s3', 'Boş alanı ölçüyor')], ...change });
+const finished = () => card({ status: 'done', startedAt: Date.now() - 54_000, endedAt: Date.now(), steps });
+const subSessions = () => card({
+  title: 'Ödeme ekranını düzelt', steps: [
+    done('s1', 'Projeyi inceliyor'),
+    running('s2', 'Tasarım yardımcısı', [done('s2a', 'Ekranı okuyor'), running('s2b', 'Satır aralığını düzenliyor')]),
+    running('s3', 'Test yardımcısı', [running('s3a', 'Testleri çalıştırıyor')]),
+  ],
+});
+const sessionHosts = (): SessionHost[] => [
+  { id: 'a', label: LABEL, online: true, sessions: [
+    { id: 'ses_1', title: 'Ödeme ekranı düzeni', status: 'running', step: 'Testleri çalıştırıyor', updatedAt: Date.now() },
+    { id: 'ses_1a', title: 'Tasarım yardımcısı', status: 'running', parentID: 'ses_1', step: 'Satır aralığını düzenliyor', updatedAt: Date.now() },
+    { id: 'ses_1b', title: 'Test yardımcısı', status: 'done', parentID: 'ses_1', updatedAt: Date.now() },
+    { id: 'ses_2', title: 'Haftalık rapor', status: 'waiting', step: 'Onayını bekliyor', updatedAt: Date.now() },
+    { id: 'ses_3', title: 'Sunucu günlükleri', status: 'error', updatedAt: Date.now() },
+  ] },
+  { id: 'b', label: 'Ev sunucusu', online: true, sessions: [] },
+  { id: 'c', label: 'Oyun bilgisayarı', online: false, sessions: [] },
+];
+const talk = [
+  { id: 'k1', role: 'user', text: 'Pi5 yedeği alınmış mı?', final: true, at: Date.now() - 200_000 },
+  { id: 'k2', role: 'vega', source: 'ack', text: 'Bakıyorum.', final: true, at: Date.now() - 190_000 },
+];
+const RESULT = 'Yedek bu gece alınmış, sorun yok. Diskte yüz on iki gigabayt boş yer var.';
+const pause = (ms: number) => Bun.sleep(ms);
+const sayResult = async (audio?: ArrayBuffer) => {
+  setState('speaking');
+  if (audio) phones.forEach((phone) => phone.send(audio));
+  show({ type: 'transcript', id: `r${Date.now()}`, role: 'vega', source: 'manager', text: RESULT, final: true, at: Date.now() });
+};
+const voice = () => Bun.file(new URL('../Resources/ask-to-repeat.pcm', import.meta.url)).arrayBuffer();
+const reset = () => {
+  show({ type: 'pending', item: null });
+  show({ type: 'jobs', jobs: [] });
+  show({ type: 'sessions', hosts: [] });
+  show({ type: 'history', lines: talk });
+};
+/** Shows the owner's face, or a stranger's, to the simulator whose id is in `VEGA_SIMULATOR`. */
+const face = async (result: 'match' | 'nomatch') => {
+  const device = process.env.VEGA_SIMULATOR;
+  if (!device) return;
+  const notify = (...args: string[]) => Bun.$`xcrun simctl spawn ${device} notifyutil ${args}`.quiet();
+  await notify('-s', 'com.apple.BiometricKit.enrollmentChanged', '1');
+  await notify('-p', 'com.apple.BiometricKit.enrollmentChanged');
+  await notify('-p', `com.apple.BiometricKit_Sim.pearl.${result}`);
+};
+// The computer has chats only after the scene `chats`; before it, it is one that does not know them.
+let activeChat = '';
+const chats = new Map<string, Chat & { lines: Line[] }>();
+const said = (id: string, name: string, ago: number, texts: string[], change: Partial<Chat> = {}) => {
+  const usedAt = Date.now() - ago;
+  const lines = texts.map((text, index): Line => ({ id: `${id}-${index}`, role: index % 2 ? 'vega' : 'user', source: 'manager', text, final: true, at: usedAt - (texts.length - index) * 1000 }));
+  chats.set(id, { id, name, lastLine: texts.at(-1) ?? '', usedAt, archived: false, empty: !texts.length, state: 'idle', ...change, lines });
+};
+const chatList = (): Outgoing => ({ type: 'chats', activeId: activeChat, chats: [...chats.values()].sort((a, b) => b.usedAt - a.usedAt).map(({ lines: _lines, ...chat }) => chat) });
+const enterChat = (id: string) => {
+  activeChat = id;
+  show(chatList());
+  show({ type: 'history', lines: chats.get(id)?.lines ?? [] });
+  show({ type: 'work', cards: [] });
+  show({ type: 'jobs', jobs: [] });
+  show({ type: 'pending', item: chats.get(id)?.state === 'waiting' ? pending.get('izin')! : null });
+};
+const notice = (id: string, kind: 'result' | 'approval', text: string) => show({ type: 'chat.notice', chatId: id, name: chats.get(id)?.name ?? '', kind, text });
+const changeChat = ({ type, id = '', name = '', archived = true }: Incoming) => {
+  const chat = chats.get(id);
+  switch (type) {
+    case 'chat.new': {
+      const next = `c${chats.size + 1}`;
+      said(next, 'Yeni sohbet', 0, []);
+      return enterChat(next);
+    }
+    case 'chat.open':
+      if (chat) chat.archived = false;
+      return enterChat(id);
+    case 'chat.reset':
+      chats.get(activeChat)?.lines.push({ id: `reset${Date.now()}`, role: 'narrator', text: 'Bağlam sıfırlandı', mark: 'reset', final: true, at: Date.now() });
+      return enterChat(activeChat);
+    case 'chat.rename':
+      if (chat) chat.name = name;
+      return show(chatList());
+    case 'chat.archive':
+      if (chat) chat.archived = archived;
+      return show(chatList());
+  }
+};
+// An answered request never comes back, so every showing is a new one.
+let mailId = '';
+const scenes = {
+  empty: () => { show({ type: 'jobs', jobs: [] }); show({ type: 'work', cards: [] }); show({ type: 'sessions', hosts: [] }); show({ type: 'history', lines: [] }); },
+  talk: () => { reset(); show({ type: 'work', cards: [] }); },
+  work: () => { reset(); show({ type: 'work', cards: [card()] }); show({ type: 'sessions', hosts: sessionHosts().slice(1) }); },
+  sub: () => { reset(); show({ type: 'work', cards: [subSessions()] }); show({ type: 'sessions', hosts: sessionHosts() }); },
+  longWork: () => { reset(); show({ type: 'work', cards: [card({ title: 'Küçük telefonlarda iki satıra sığmayan ödeme açıklamasını kısalt, satır aralığını aç ve öteki ekranlara da uygula', steps: [...steps, running('s4', 'Bütün ekranların küçük telefon ölçüsündeki görüntülerini tek tek karşılaştırıyor')] })] }); },
+  error: () => { reset(); show({ type: 'work', cards: [card({ status: 'error', endedAt: Date.now(), steps: [...steps.slice(0, 2), { id: 's3', text: 'Makineye ulaşılamadı', status: 'error' }] })] }); },
+  waiting: () => { reset(); show({ type: 'work', cards: [card({ status: 'waiting', steps: [...steps, { id: 's4', text: 'Onayını bekliyor', status: 'waiting' }] })] }); show({ type: 'pending', item: pending.get('soru')! }); },
+  mail: () => { reset(); show({ type: 'work', cards: [] }); mailId = `g${Date.now()}`; show({ type: 'pending', item: { ...pending.get('mail')!, id: mailId } }); },
+  order: () => { reset(); show({ type: 'work', cards: [] }); show({ type: 'pending', item: pending.get('siparis')! }); },
+  chats: () => {
+    chats.clear();
+    said('c1', 'Ödeme ekranındaki derleme', 60_000, Array.from({ length: 8 }, () => [history[0].text, LONG_ANSWER]).flat());
+    said('c2', 'Pi5 yedeği alınmış mı', 3_600_000, ['Pi5 yedeği alınmış mı?', RESULT], { state: 'running' });
+    said('c3', 'Tatil için otel ve uçak karşılaştırması, haziran ayının ikinci haftası', 86_400_000, ['Otelleri karşılaştır', 'Üç otel buldum, en uygunu denize iki yüz metre uzakta.']);
+    said('c4', 'Eski yedekler', 5 * 86_400_000, ['Eski yedekleri temizle', 'Silmeden önce onayını bekliyorum.']);
+    said('c5', 'Kitap önerileri', 40 * 86_400_000, ['Bir kitap öner', 'Kısa hikâyelerle başlayabilirsin.'], { archived: true });
+    enterChat('c1');
+  },
+  chatResult: () => { chats.get('c2')!.state = 'idle'; show(chatList()); notice('c2', 'result', RESULT); },
+  chatApproval: () => { chats.get('c4')!.state = 'waiting'; show(chatList()); notice('c4', 'approval', 'Eski yedekleri sil'); },
+  spokenYes: () => show({ type: 'approve.request', itemId: mailId }),
+  'face-match': () => face('match'),
+  'face-nomatch': () => face('nomatch'),
+  done: () => { reset(); show({ type: 'work', cards: [finished()] }); show({ type: 'history', lines: [...talk, { id: 'k3', role: 'vega', source: 'manager', text: RESULT, final: true, at: Date.now() }] }); },
+  sessions: () => show({ type: 'sessions', hosts: sessionHosts() }),
+  listening: () => setState('listening'),
+  thinking: () => setState('thinking'),
+  speaking: async () => sayResult(await voice()),
+  nap: () => setNap({ since: Date.now() }),
+  timedNap: () => setNap({ since: Date.now(), until: new Date().setHours(23, 30, 0, 0) }),
+  awake: () => setNap(null),
+  hangup: () => setState('asleep'),
+  // As long as a conversation gets, with rows of very different heights.
+  long: () => {
+    const [images, videos, sounds, documents] = ['image', 'video', 'audio', 'file'].map(mediaOf);
+    const kinds: Array<Partial<Line>> = [{ media: images.slice(0, 1) }, {}, { media: images }, { media: videos }, {}, { media: sounds }, { page: { html: page } }, { media: documents }, {}, { media: images.slice(1, 2) }];
+    show({ type: 'history', lines: Array.from({ length: 200 }, (_, index) => ({
+      id: `long${index}`, role: index % 5 === 1 ? 'user' : 'vega', source: 'manager', final: true, at: Date.now() - (200 - index) * 60_000,
+      text: `Satır ${index + 1}. ${'Uzun bir cevap. '.repeat(index % 7)}`.trim(), ...(index === 199 ? {} : kinds[index % 10]),
+    })) });
+  },
+  image: () => showMedia('Ekranın son hali.', mediaOf('image').slice(0, 1)),
+  images: () => showMedia('Dört ekran yan yana.', mediaOf('image')),
+  video: () => showMedia('Ekran kaydı.', mediaOf('video')),
+  audio: () => showMedia('Ses kaydı.', mediaOf('audio')),
+  files: () => showMedia('Rapor ve tablo.', mediaOf('file')),
+  gone: () => showMedia('Bu dosya silindi.', ['image', 'video', 'audio', 'file'].map((kind) => ({ ...mediaOf(kind)[0], id: `gone-${kind}` }))),
+  rich: () => show({ type: 'transcript', id: `m${Date.now()}`, role: 'vega', source: 'manager', text: 'Ödeme ekranını düzelttim, ayrıntısı ekranda.', screen: RICH, final: true, at: Date.now() }),
+  picturePage: () => {
+    const images = mediaOf('image').slice(0, 2);
+    const html = `${page}${images.map(({ id }) => `<img src="vega-media:${id}" style="width:100%">`).join('')}`;
+    show({ type: 'transcript', id: `m${Date.now()}`, role: 'vega', source: 'manager', text: 'Resimli özet', page: { html, images }, final: true, at: Date.now() });
+  },
+  story: async () => {
+    reset();
+    show({ type: 'work', cards: [] });
+    await pause(1200);
+    setState('thinking');
+    const startedAt = Date.now();
+    for (let count = 1; count <= steps.length; count++) {
+      show({ type: 'work.card', card: card({ startedAt, steps: steps.slice(0, count).map((step, index) => (index === count - 1 ? { ...step, status: 'running' } : step)) }) });
+      await pause(1800);
+    }
+    show({ type: 'work.card', card: card({ status: 'done', startedAt, endedAt: Date.now(), steps }) });
+    await sayResult(await voice());
+    await pause(6000);
+    setState('listening');
+  },
+};
+
+const link = () => {
+  const body = {
+    v: 2, pairingId: 'pair_scripted', secret: 'scripted', label: LABEL,
+    candidates: [{ type: 'lan', url: `http://127.0.0.1:${port}`, priority: 10 }],
+  };
+  return `openchamber://connect?v=2&p=${Buffer.from(JSON.stringify(body)).toString('base64url')}`;
+};
+
+let count = 0;
+const receive = (ws: ServerWebSocket, message: Incoming) => {
+  const send = (body: Outgoing) => ws.send(JSON.stringify(body));
+  const say = (role: string, text: string, extra: Pick<Line, 'source' | 'page' | 'media' | 'napping'> = {}) => send({ type: 'transcript', id: `l${++count}`, role, text, final: true, at: Date.now(), ...extra });
+  const state = (name: string) => send(stateMessage(name));
+  const ask = (item: Item | null) => send({ type: 'pending', item });
+  switch (message.type) {
+    case 'hello':
+      if (chats.size) return enterChat(activeChat), state('asleep');
+      send({ type: 'history', lines: history });
+      send({ type: 'jobs', jobs });
+      ask(null);
+      return state('asleep');
+    case 'nap':
+      setNap(message.on === false ? null : { since: Date.now() });
+      return say('vega', nap ? 'Tamam, uyuyorum.' : 'Pi5 yedeğini kontrol et işi bitti.', { source: 'system' });
+    case 'wake':
+      return state('listening');
+    case 'sleep':
+      return state('asleep');
+    case 'approve':
+      ask(null);
+      return say('narrator', message.decision === 'approve' ? `Onayın geldi, iş sürüyor. ${message.scope ?? 'once'} ${message.method}` : 'Reddettin, iş durdu.');
+    case 'answer':
+      ask(null);
+      return say('narrator', `Yanıtın iletildi: ${message.answer}`);
+    case 'chat.new':
+    case 'chat.open':
+    case 'chat.reset':
+    case 'chat.rename':
+    case 'chat.archive':
+      return changeChat(message);
+    case 'text': {
+      if (nap) return say('user', message.text, { napping: true });
+      const media = (message.files ?? []).flatMap((id) => uploads.get(id)?.item ?? []);
+      say('user', message.text || media.map(({ name }) => name).join(', '), media.length ? { media } : {});
+      if (message.text === 'kop') return ws.close();
+      if (message.text === 'sayfa') return say('vega', 'Haftalık özet', { source: 'manager', page: { html: page } });
+      const item = pending.get(message.text);
+      if (item) return ask(item);
+      return say('vega', LONG_ANSWER, { source: 'talker' });
+    }
+  }
+};
+
+Bun.serve({
+  port,
+  hostname: '127.0.0.1',
+  fetch(request, server) {
+    const { pathname } = new URL(request.url);
+    const scene = pathname.startsWith('/scene/') && new Map<string, () => void | Promise<void>>(Object.entries(scenes)).get(pathname.slice('/scene/'.length));
+    if (scene) {
+      void scene();
+      return new Response('ok\n');
+    }
+    if (pathname === '/api/vega/ws' && server.upgrade(request)) return;
+    if (pathname.startsWith('/api/vega/media')) return serveMedia(request, decodeURIComponent(pathname.split('/')[4] ?? ''));
+    switch (pathname) {
+      case '/health':
+        return Response.json({ status: 'ok' });
+      case '/auth/url-token':
+        return Response.json({ token: 'scripted' });
+      case '/api/client-auth/pairing/redeem':
+        return Response.json({ server: { label: LABEL }, clientToken: 'scripted' });
+      case '/api/client-auth/connection/candidates':
+        return Response.json({ label: LABEL, candidates: [] });
+      default:
+        return new Response(null, { status: 404 });
+    }
+  },
+  websocket: {
+    open: (ws) => void phones.add(ws),
+    close: (ws) => void phones.delete(ws),
+    message: (ws, text) => receive(ws, JSON.parse(String(text))),
+  },
+});
+console.log(link());

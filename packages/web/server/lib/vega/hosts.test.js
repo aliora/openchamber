@@ -26,7 +26,7 @@ const readBody = (req) =>
 
 const servers = [];
 
-const startHost = async ({ patchFails = false, ignorePatch = false, engine = 'claude' } = {}) => {
+const startHost = async ({ patchFails = false, ignorePatch = false, dropsGuard = false, engine = 'claude' } = {}) => {
   const calls = [];
   const sseClients = new Set();
   const session = { id: 's-1', engine, permissionMode: 'auto' };
@@ -57,6 +57,7 @@ const startHost = async ({ patchFails = false, ignorePatch = false, engine = 'cl
     if (req.url === '/api/session/s-1' && req.method === 'PATCH') {
       if (patchFails) return json(400, { error: 'permission mode refused' });
       if (!ignorePatch) session.permissionMode = body.permissionMode;
+      if (body.guarded && !dropsGuard) session.guarded = true;
       res.writeHead(204).end();
       return;
     }
@@ -162,9 +163,9 @@ describe('createHostRegistry', () => {
     const host = await startHost();
     const registry = makeRegistry({ hosts: [{ id: 'pi5', label: 'Pi5', url: host.url }] });
 
-    await registry.createRestrictedSession('pi5', { directory: '/srv/vega', title: 'Vega Yönetici', noTools: true });
+    await registry.createRestrictedSession('pi5', { directory: '/srv/vega', title: 'Vega Yönetici', noTools: true, effort: 'low' });
 
-    expect(host.calls.find((call) => call.method === 'PATCH').body).toEqual({ permissionMode: 'manual', lean: true, noTools: true });
+    expect(host.calls.find((call) => call.method === 'PATCH').body).toEqual({ permissionMode: 'manual', lean: true, noTools: true, effort: 'low' });
   });
 
   it('fails without sending anything else when the mode switch is refused or does not stick', async () => {
@@ -199,7 +200,7 @@ describe('createHostRegistry', () => {
 
     expect(result).toEqual({ sessionId: 's-1', directory: '/srv/vega', permissionMode: 'bypassPermissions' });
     expect(host.calls[0].body).toMatchObject({ title: 'Vega · 22:40', model: { providerID: 'anthropic', id: 'opus' }, accountId: 'acc-2', parentID: 'ses_home' });
-    expect(host.calls.find((call) => call.method === 'PATCH').body).toEqual({ permissionMode: 'bypassPermissions' });
+    expect(host.calls.find((call) => call.method === 'PATCH').body).toEqual({ permissionMode: 'bypassPermissions', guarded: true });
     expect(host.calls.some((call) => call.url === '/api/engines/controls')).toBe(false);
   });
 
@@ -207,6 +208,12 @@ describe('createHostRegistry', () => {
     const host = await startHost({ ignorePatch: true });
     const registry = makeRegistry({ hosts: [{ id: 'pi5', label: 'Pi5', url: host.url }] });
     await expect(registry.createBrainSession('pi5', { directory: '/x', title: 't', permissionMode: 'manual' })).rejects.toThrow('stayed auto');
+  });
+
+  it('fails when the host does not know the guard, so no brain runs without it', async () => {
+    const host = await startHost({ dropsGuard: true });
+    const registry = makeRegistry({ hosts: [{ id: 'pi5', label: 'Pi5', url: host.url }] });
+    await expect(registry.createBrainSession('pi5', { directory: '/x', title: 't', permissionMode: 'auto' })).rejects.toThrow('cannot ask before');
   });
 
   it('refuses an engine with no asking mode', async () => {
@@ -238,14 +245,15 @@ describe('createHostRegistry', () => {
   it('streams global events and reconnects after a drop, telling the caller', async () => {
     const host = await startHost();
     const reconnects = [];
+    const disconnects = [];
     const registry = makeRegistry({
       hosts: [{ id: 'pi5', label: 'Pi5', url: host.url }],
       onReconnect: (hostId) => reconnects.push(hostId),
+      onDisconnect: (hostId) => disconnects.push(hostId),
     });
     const events = [];
     registry.subscribe('pi5', (event) => events.push(event));
-    await waitFor(() => host.connectedStreams() === 1);
-    expect(registry.list()[0].online).toBe(true);
+    await waitFor(() => host.connectedStreams() === 1 && registry.list()[0].online);
 
     host.emit({ type: 'session.execution.succeeded', data: { sessionID: 's-1' } });
     await waitFor(() => events.length === 1);
@@ -254,6 +262,7 @@ describe('createHostRegistry', () => {
     host.dropStreams();
     await waitFor(() => reconnects.length === 1, 4000);
     expect(reconnects).toEqual(['pi5']);
+    expect(disconnects).toEqual(['pi5']);
   });
 });
 
@@ -264,6 +273,7 @@ describe('createHostRegistry reads', () => {
     expect(await registry.readBytes('pi5', '/api/fs/raw?path=%2Fa', { Range: 'bytes=0-3' })).toEqual({ body: Buffer.from('boot'), size: 9000 });
     expect(host.calls.at(-1).auth).toBe('Bearer tok');
     await expect(registry.readText('pi5', '/api/fs/missing')).rejects.toThrow('Pi5: not found');
+    expect((await registry.openRaw('pi5', '/api/fs/missing')).status).toBe(404);
     expect(registry.readRootsOf('pi5')).toEqual(['/home/pi5/bots']);
   });
 
