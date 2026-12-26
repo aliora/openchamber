@@ -44,6 +44,11 @@ describe("message queue runtime ownership", () => {
     expect(migrated.quarantinedLegacyMessages?.["session-1"]?.[0]?.content).toBe("legacy")
   })
 
+  test("drops the old stored queue default for steer, and keeps a choice made since", () => {
+    expect(migrateMessageQueueState({ followUpBehavior: "queue" }, 3).followUpBehavior).toBe("steer")
+    expect(migrateMessageQueueState({ followUpBehavior: "queue" }, 4).followUpBehavior).toBe("queue")
+  })
+
   test("keeps what was captured at queue time on the local message", () => {
     const target = createMessageQueueTarget("session-1", "/repo", "runtime-a")!
     const context = [{ kind: "synthetic" as const, text: "conflict payload" }]

@@ -1,10 +1,10 @@
 /**
  * The composer's footer row.
  *
- * Desktop lays it out as attachments, the session's host and the Permission
- * menu on the left, dictation and send on the right. Mobile keeps
- * everything on one line. The model and effort controls sit above the text on
- * both (ComposerModelBadge). The row is a size container (`composer-footer`):
+ * Desktop lays it out as attachments, the session's host, the Permission menu
+ * and the engine account on the left, dictation and send on the right. Mobile
+ * keeps the same order on one line. The model and effort controls are the tab
+ * on the box's upper edge (ComposerModelBadge). The row is a size container (`composer-footer`):
  * below its width threshold the Permission label collapses to its icon
  * (index.css), the way the model controls collapse theirs.
  *
@@ -31,6 +31,7 @@ import { EnginePermissionControl } from './EnginePermissionControl';
 import type { ComposerPermission } from '../state/useComposerPermission';
 import type { PermissionMode } from '@/stores/utils/permissionAutoAccept';
 import { ComposerHostChip } from './ComposerHostChip';
+import { EngineAccountMenu } from './EngineAccountMenu';
 
 const MemoComposerDictation = React.memo(ComposerDictation);
 
@@ -55,6 +56,8 @@ interface ComposerFooterProps {
     isPermissionAutoAcceptInteractive: boolean;
     /** The engine permission mode, or `shield` on a server without engines. */
     composerPermission: ComposerPermission;
+    /** The provider whose engine account the footer offers; null offers none. */
+    accountProviderId: string | null;
     dictationActive: boolean;
 
     onOpenSettings?: () => void;
@@ -119,6 +122,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
         permissionMode,
         isPermissionAutoAcceptInteractive,
         composerPermission,
+        accountProviderId,
         dictationActive,
         onOpenSettings,
         onPickLocalFiles,
@@ -171,6 +175,16 @@ function ComposerFooterView(props: ComposerFooterProps) {
         );
     };
 
+    const accountControl = accountProviderId ? (
+        <EngineAccountMenu
+            providerId={accountProviderId}
+            isMobile={isMobile}
+            heightClass={isMobile ? 'h-8' : isVSCode ? 'h-6' : 'h-8'}
+            iconSizeClass={iconSizeClass}
+            textClass={isMobile ? 'typography-micro' : 'typography-meta'}
+        />
+    ) : null;
+
     const dictationEnabled = useConfigStore((state) => state.dictationEnabled);
     const [dictationSupported] = React.useState(() => !isVSCodeRuntime() && isDictationCaptureSupported());
     const showDictation = dictationEnabled && dictationSupported;
@@ -211,7 +225,8 @@ function ComposerFooterView(props: ComposerFooterProps) {
                                 filesOnly={isBtw}
                             />
                             {newSessionDraftOpen ? null : <ComposerHostChip />}
-                            {composerPermission.kind === 'engine' ? null : renderPermissionControl(false)}
+                            {renderPermissionControl(false)}
+                            {accountControl}
                         </div>
                         <div className="flex items-center min-w-0 gap-x-1 justify-end">
                             {waitingForOpenCode ? <OpenCodeStartupNote /> : null}
@@ -272,6 +287,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
                         />
                         {newSessionDraftOpen ? null : <ComposerHostChip />}
                         {renderPermissionControl(true)}
+                        {accountControl}
                     </div>
                     <div className={cn('flex items-center flex-1 justify-end', footerGapClass, 'md:gap-x-3')} data-dictation-chain="true">
                         {waitingForOpenCode ? <OpenCodeStartupNote className="flex-shrink-0" /> : null}

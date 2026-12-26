@@ -14,7 +14,7 @@ import { Icon } from '@/components/icon/Icon';
 import { StopIcon } from '@/components/icons/StopIcon';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { useMessageQueueStore } from '@/stores/messageQueueStore';
+import { useFollowUpBehavior } from '../state/useFollowUpBehavior';
 
 type ComposerActionButtonsProps = {
     isMobile: boolean;
@@ -48,7 +48,7 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
         sendLabel,
     } = props;
     const { t } = useI18n();
-    const queuesFollowUp = useMessageQueueStore((state) => state.followUpBehavior) === 'queue';
+    const queuesFollowUp = useFollowUpBehavior() === 'queue';
 
     const sendButton = (
         <button
