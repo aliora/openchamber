@@ -188,6 +188,17 @@ describe('createConversationLog masking', () => {
     expect(log.readHistory().lines.map((line) => line.id)).toEqual(['b']);
   });
 
+  it('erases lines from the files, and lets nap lines push no others out', () => {
+    const dir = tempDir();
+    const log = createConversationLog({ dir, now: () => NOON });
+    log.write('line', { id: 'a', role: 'user', text: 'Merhaba' });
+    for (let i = 0; i < 250; i += 1) log.write('line', { id: `said-${i}`, role: 'user', text: `not ${i}`, napping: true });
+    expect(log.readHistory().lines).toHaveLength(251);
+    log.erase(Array.from({ length: 250 }, (_, i) => `said-${i}`));
+    expect(log.readHistory().lines.map((line) => line.id)).toEqual(['a']);
+    expect(fs.readdirSync(dir).filter((name) => name.endsWith('.jsonl')).map((name) => fs.readFileSync(path.join(dir, name), 'utf8')).join()).not.toContain('not ');
+  });
+
   it('clears every day file and keeps logging afterwards', () => {
     const dir = tempDir();
     const log = createConversationLog({ dir, now: () => NOON });

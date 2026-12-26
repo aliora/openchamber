@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { sleepOrder, wakeOrder } from './nap-words.js';
+import { sleepOrder, wakeOrder, takeSleep } from './nap-words.js';
 
 /** A Wednesday, 14:20 local time. */
 const FROM = new Date(2026, 3, 15, 14, 20).getTime();
@@ -85,4 +85,25 @@ describe('order to wake', () => {
     'Vega uyan dersem uyanır', 'Vega uyan diye bağırdım', 'Vega uyan komutu çalışmıyor', 'Vega uyan ve uyu komutları nasıl?', 'Vega. Çocuk, uyan artık dedi.', 'Vega nerede? Uyan artık!',
     'Uyanık ol', 'Uyar', 'Beni uyar', 'Vega beni uyar', 'Uyarı geldi', 'Oyan', 'Duyan var mı?', 'Vega', 'Vega orada mısın?', 'Uyu', 'Vega uyu', 'Saat kaç?', 'Telefon uyandı mı?', 'Beni yedide uyandır', '', 'Uyku modu',
   ])('is not heard in "%s"', (sentence) => expect(wakeOrder(sentence)).toBeNull());
+});
+
+describe('a reply that puts Vega to sleep', () => {
+  it.each([
+    ['<uyu/>', ''],
+    ['Tamam. <uyu />', 'Tamam.'],
+    ['Tamam, susuyorum.', ''],
+    ['Peki, uykuya geçiyorum. Disk dolu.', 'Disk dolu.'],
+    ['Tamam Ayşe, uyuyorum.', ''],
+  ])('%s', (reply, rest) => {
+    expect(takeSleep(reply)).toEqual({ order: {}, text: rest });
+  });
+
+  it('reads the time in the tag', () => {
+    expect(takeSleep('<uyu>yarım saat</uyu>', 1000).order).toEqual({ until: 1000 + 30 * 60 * 1000 });
+    expect(takeSleep('<uyu>sonsuza dek</uyu>').order).toEqual({});
+  });
+
+  it.each(['Ali yazmış: evdeyim, uyuyorum.', 'Çocuk uyudu.', 'Uyku modunda susuyorum ama yazıyorum.', 'Bugün erken uyuyacaksın.', 'Sunucu uyku moduna geçiyor.'])('%s is only talk', (reply) => {
+    expect(takeSleep(reply)).toEqual({ order: null, text: reply });
+  });
 });

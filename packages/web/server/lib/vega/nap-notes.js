@@ -133,5 +133,4 @@ export const lateNotes = (notes, file) =>
 
 export const openingLine = (summary) => (summary === NOTHING_NEW_LINE ? 'Buradayım, söylediklerini okuyorum.' : `${summary} Şimdi söylediklerini okuyorum.`);
 export const NOTES_FULL_LINE = 'Uyku notlarında yer kalmadı, bundan sonra söylenenler yazılmıyor.';
-export const NOTES_CLEARED_LINE = 'Uyurken yazılanlar silindi.';
 export const unreadLine = (count) => `Uyurken söylediklerini henüz okuyamadım, ekranda duruyor: ${count} söz.`;

@@ -515,7 +515,7 @@ export function createBroker({
 
   const transcript = (role, text, final, id = nextId(role), labels = {}) => {
     showLine({ role, text, final, id, ...labels });
-    if (final) writeLine({ id, role, text, ...labels });
+    if (final) writeLine({ id, role, text, ...labels, ...(labels.at && { at: new Date(labels.at).toISOString() }) });
     return id;
   };
 
