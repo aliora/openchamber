@@ -37,6 +37,10 @@ The folder holds the sample files of the media scenes; without it they show file
 `testApprovalCard` also answers Face ID when the scripted computer runs with `VEGA_SIMULATOR=<device id>` and the test with
 `TEST_RUNNER_VEGA_FACE_ID=1`. `TEST_RUNNER_VEGA_SHOT_PREFIX` with `koyu` or `buyuk` in it draws the card dark or large.
 
+`testNotices` pairs, turns a notice on, and answers from the banner. It runs when the scripted computer has
+`VEGA_SIMULATOR=<device id>` and the test `TEST_RUNNER_VEGA_NOTICES=1`. `simctl` hands over the notices, so Apple's delivery
+is tested only on a real phone.
+
 Without the link the test is skipped. Its screenshots are attachments in the result bundle.
 
 The scripted computer also shows one state at a time on a connected phone: `curl localhost:3104/scene/work`. The scenes
@@ -55,6 +59,8 @@ are listed in the script; `story` plays a whole piece of work from the question 
 | `Sources/Speaking` | Which sound a call uses, the audio session, who may speak when, and playback |
 | `Sources/Conversation` | Protocol messages, the transcript, approvals, and the conversation state |
 | `Sources/Phone` | What Vega asks of the phone: calendar, reminders, alarms, contacts, places, windows and the device |
+| `Sources/Push` | Notices from the computer: opening them, this phone's address for them, their buttons, and the line that carries an answer |
+| `Push` | The extension that puts the sealed words into a notice before it shows |
 | `Sources/Media` | Files from and to the computer: the cache, the streaming player, uploads, and what waits to be sent |
 | `Sources/Screens` | SwiftUI views |
 | `Sources/Shared` | The live notification's data and buttons, compiled into the app and the extension |
@@ -149,6 +155,15 @@ are listed in the script; `story` plays a whole piece of work from the question 
   server reads the machine again before it takes an answer. The sheet goes back to the list only when it says `sent`; a
   request answered elsewhere is told as such. The pill over the chat opens the session itself when only one waits.
   With a server that leaves `sessionPanel` out of its state, a tap opens the OpenChamber app as before.
+- The app sends the `notices` capability. When the state says `phoneNotices`, it asks for permission once and registers its
+  address with a key of its own at `/api/push/apns-token` on every connection. Apple carries only sealed words: the
+  extension opens them, and a notice it cannot open keeps the general sentence. Unpairing takes the address and the key back.
+- A tap opens the session, or puts the words of a job that was not delivered back into the field. A tap before the
+  connection is there waits for it, until the app leaves the screen.
+- "Reddet" and "Yanıtla" work without the app. `NoticeCourier` opens a line of its own, and `NoticeReply` sends the answer
+  only while the same request still waits. A permission is never given there: "Aç ve onayla" opens the card, which asks for
+  Face ID. When an answer is lost or its arrival is uncertain, "Cevap gitmedi" says so.
+- The app tells the host what is on the screen (`notices.screen`), because what the owner looks at needs no notice.
 - A nap belongs to the server, so it outlives a dropped connection and a restarted app. With a server that leaves `nap`
   out of its state the app does not offer one.
 - A nap in a call keeps the microphone on, and dictation runs whenever somebody near it talks, so

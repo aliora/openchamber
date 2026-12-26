@@ -2,10 +2,11 @@ import SwiftUI
 
 @main
 struct VegaApp: App {
+    @UIApplicationDelegateAdaptor private var phone: PhoneDelegate
     @State private var conversation = PairedHostStore.load().map { Conversation(host: $0) }
     @Environment(\.scenePhase) private var scenePhase
 
-    init() { DeviceWork.showBannersInApp() }
+    init() { PhoneNotices.shared.start() }
 
     var body: some Scene {
         WindowGroup {
@@ -17,6 +18,7 @@ struct VegaApp: App {
                 }
             }
             .onChange(of: scenePhase, initial: true) { phaseChanged() }
+            .onChange(of: PhoneNotices.shared.tapped, initial: true) { followNotice() }
         }
     }
 
@@ -28,6 +30,12 @@ struct VegaApp: App {
         }
     }
 
+    private func followNotice() {
+        guard let target = PhoneNotices.shared.tapped else { return }
+        PhoneNotices.shared.tapped = nil
+        conversation?.follow(target)
+    }
+
     private func paired(_ host: PairedHost) {
         conversation = Conversation(host: host)
         conversation?.enteredForeground()
@@ -37,5 +45,16 @@ struct VegaApp: App {
         conversation?.leave()
         PairedHostStore.forget()
         conversation = nil
+    }
+}
+
+/// Only Apple's answers about the notices come this way.
+private final class PhoneDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        PhoneNotices.shared.received(deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        PhoneNotices.shared.registrationFailed()
     }
 }

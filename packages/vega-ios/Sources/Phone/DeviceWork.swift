@@ -7,7 +7,6 @@ enum DeviceWork {
     static let handlers: [String: PhoneHandler] = ["device.status": status, "clipboard.read": read, "clipboard.write": write, "notify.at": notify]
 
     /// Without it a notification that comes while the app is open is never seen.
-    private static let banners = Banners()
     private static let mostRead = 10_000
 
     private static func status(_ call: PhoneCall) async throws -> PhonePlan {
@@ -78,20 +77,9 @@ enum DeviceWork {
         }
     }
 
-    /// The delegate has to be there before the app has finished starting.
-    static func showBannersInApp() {
-        UNUserNotificationCenter.current().delegate = banners
-    }
-
     static func cancelNotification(_ id: String) async throws {
         let center = UNUserNotificationCenter.current()
         guard await center.pendingNotificationRequests().contains(where: { $0.identifier == id }) else { throw PhoneFailure.failed("The notification was already shown.") }
         center.removePendingNotificationRequests(withIdentifiers: [id])
-    }
-
-    private final class Banners: NSObject, UNUserNotificationCenterDelegate {
-        func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-            [.banner, .sound, .list]
-        }
     }
 }

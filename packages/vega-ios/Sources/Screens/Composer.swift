@@ -33,6 +33,11 @@ struct Composer: View {
             }
         }
         .disabled(isSending)
+        .onChange(of: conversation.draft, initial: true) { _, draft in
+            guard let draft else { return }
+            text = [text, draft].filter { !$0.isEmpty }.joined(separator: "\n")
+            conversation.draft = nil
+        }
     }
 
     private func send() {

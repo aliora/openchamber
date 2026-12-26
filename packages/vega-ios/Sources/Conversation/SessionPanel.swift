@@ -4,7 +4,7 @@ import Observation
 /// A session opened from the list: what it said last, and what it waits for, which is decided right here.
 @MainActor @Observable
 final class SessionPanel {
-    static let gone = "Bu istek artık beklemiyor. Başka bir cihazdan cevaplanmış ya da süresi dolmuş olabilir."
+    nonisolated static let gone = "Bu istek artık beklemiyor. Başka bir cihazdan cevaplanmış ya da süresi dolmuş olabilir."
     private static let unsent = "Cevabın iletilemedi, istek hâlâ bekliyor. Tekrar dene."
 
     let place: SessionPlace

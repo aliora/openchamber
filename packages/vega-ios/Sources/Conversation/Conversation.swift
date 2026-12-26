@@ -45,7 +45,13 @@ final class Conversation {
     private(set) var voiceLevel: Float = 0
     private(set) var hosts: [SessionHost] = []
     /// The session opened in the list.
-    private(set) var panel: SessionPanel?
+    private(set) var panel: SessionPanel? { didSet { reportScreen() } }
+    /// Nil with a host that cannot send notices to the phone.
+    private(set) var notices: NoticeChoices?
+    /// Where the last tapped notice led.
+    private(set) var visit: NoticeVisit?
+    /// The words of a job that never reached its machine, on their way back to the field.
+    var draft: String?
     /// Counts the answers that arrived from an opened session.
     private(set) var answeredInPanel = 0
     /// False with a host that cannot open a session yet.
@@ -98,11 +104,15 @@ final class Conversation {
     private var activeChatId: String?
     /// The history that comes next is of another chat.
     @ObservationIgnored private var isSwitching = false
-    @ObservationIgnored private var isInForeground = true
+    @ObservationIgnored private var isInForeground = true { didSet { reportScreen() } }
+    /// A tap comes before the line is there.
+    @ObservationIgnored private var tapped: SealedNotice.Target?
     /// The host answers a wake with a state other than asleep; until then asleep does not mean that it hung up.
     @ObservationIgnored private var isAwake = false
     /// The history comes before the first state and tells which sentences had arrived.
     @ObservationIgnored private var mustResend = false
+    /// Whether this line has told the host where the phone is and what it shows.
+    @ObservationIgnored private var isRegistered = false
 
     init(host: PairedHost, approval: Approval? = nil) {
         let connection = Connection(host: host)
@@ -193,6 +203,7 @@ final class Conversation {
     /// A call goes on behind the lock screen; without one there is nothing to keep the line for.
     func enteredBackground() {
         isInForeground = false
+        tapped = nil
         ChatStore.save(chat.lines)
         if !isInCall { leaveLine() }
     }
@@ -209,7 +220,10 @@ final class Conversation {
 
     func leave() {
         endCall()
-        connection.stop()
+        Task {
+            await PhoneNotices.shared.forget()
+            connection.stop()
+        }
         ChatStore.forget()
         ownQuestion = nil
         panel = nil
@@ -285,6 +299,41 @@ final class Conversation {
         self.hosts = hosts
         guard let panel, let now = row(panel.place) else { return }
         if now.status != before?.status || now.updatedAt != before?.updatedAt { panel.refresh() }
+    }
+
+    // MARK: - The notices
+
+    func follow(_ target: SealedNotice.Target) {
+        tapped = target
+        followTapped()
+    }
+
+    private func followTapped() {
+        guard let target = tapped else { return }
+        if target.kind == "undelivered" {
+            draft = target.draft
+        } else {
+            guard isOnline, canOpenSessions else { return }
+            if let hostId = target.hostId, let sessionId = target.sessionId { _ = openSession(SessionPlace(hostId: hostId, sessionId: sessionId)) }
+        }
+        tapped = nil
+        visit = NoticeVisit(showsSessions: target.kind != "undelivered")
+    }
+
+    func isMuted(_ place: SessionPlace) -> Bool { notices?.muted.contains(place) == true }
+
+    func mute(_ place: SessionPlace, _ isMuted: Bool) {
+        guard send(.mute(place, isMuted)) else { return }
+        notices?.muted.removeAll { $0 == place }
+        if isMuted { notices?.muted.append(place) }
+    }
+
+    func setNotice(_ event: String, _ isOn: Bool) {
+        if send(.setNotice(event, isOn)) { notices?.settings[event] = isOn }
+    }
+
+    private func reportScreen() {
+        if notices != nil { connection.send(.onScreen(isInForeground, panel?.place)) }
     }
 
     // MARK: - The chats
@@ -465,6 +514,7 @@ final class Conversation {
         }
         chat.dropUnfinished()
         mustResend = true
+        isRegistered = false
         outbox.cameOnline()
         panel?.lineCameBack()
     }
@@ -534,6 +584,12 @@ final class Conversation {
             phone.receive(call)
         case .phoneCancel(let id):
             phone.cancel(id)
+        case .notices(let choices):
+            let isNew = !isRegistered
+            (notices, isRegistered) = (choices, true)
+            guard isNew else { break }
+            reportScreen()
+            Task { await PhoneNotices.shared.register { [connection] in try await connection.http($0) } }
         case .phoneCards(let cards):
             chat.phoneCards = cards
         case .phoneCard(let card):
@@ -547,6 +603,8 @@ final class Conversation {
         voiceStages = state.voiceStages
         canSendFiles = state.files == true
         canOpenSessions = state.sessionPanel == true
+        if state.phoneNotices != true { notices = nil }
+        followTapped()
         if nap == nil, state.nap != nil {
             micLevel = 0
             // A sentence that began before the nap may have paused Vega's last words.
@@ -583,4 +641,10 @@ final class Conversation {
             if !Task.isCancelled { notice = nil }
         }
     }
+}
+
+/// Each tap is a visit of its own, also to the same place.
+struct NoticeVisit: Equatable {
+    let id = UUID()
+    let showsSessions: Bool
 }

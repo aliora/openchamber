@@ -49,9 +49,16 @@ targets:
         NSLocalNetworkUsageDescription: "Vega aynı ağdaki bilgisayarına doğrudan bağlanır."
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+    entitlements:
+      path: Vega.entitlements
+      properties:
+        aps-environment: development
+        com.apple.developer.usernotifications.time-sensitive: true
+        keychain-access-groups: [$(AppIdentifierPrefix)com.agft.vega]
     dependencies:
       - target: VegaLive
       - target: VegaShare
+      - target: VegaPush
   VegaLive:
     type: app-extension
     platform: iOS
@@ -69,6 +76,31 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  VegaPush:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Push
+      - Sources/App/AppIdentity.swift
+      - Sources/Pairing/KeychainItem.swift
+      - Sources/Push/SealedNotice.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.agft.vega.push
+    # The key that opens a notice is in the app's part of the Keychain.
+    entitlements:
+      path: Push/VegaPush.entitlements
+      properties:
+        keychain-access-groups: [$(AppIdentifierPrefix)com.agft.vega]
+    info:
+      path: Push/Info.plist
+      properties:
+        CFBundleDisplayName: Vega
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
   VegaShare:
     type: app-extension
     platform: iOS
@@ -82,6 +114,7 @@ targets:
       - Sources/Media
       - Sources/Phone/PhoneMessages.swift
       - Sources/Pairing/HostAddress.swift
+      - Sources/Pairing/KeychainItem.swift
       - Sources/Pairing/PairedHost.swift
       - Sources/Screens/AttachmentStrip.swift
       - Sources/Screens/MediaProgress.swift
