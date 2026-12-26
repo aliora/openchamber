@@ -124,4 +124,17 @@ describe("the usage task on a credential change", () => {
 
     expect(invalidate).toBe(true);
   });
+
+  test("still refreshes a tracker whose previous invalidated fetch is in flight", async () => {
+    const asked: string[][] = [];
+    useQuotaStore.setState({
+      results: [],
+      isFetchingProvider: { claude: true },
+      fetchQuotas: (async (ids: string[]) => { asked.push(ids); return true; }) as never,
+    });
+
+    await usageTask()();
+
+    expect(asked).toEqual([["claude"]]);
+  });
 });

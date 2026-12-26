@@ -26,12 +26,16 @@ export const isMultiAccountEngine = (engine: string | undefined): engine is Mult
   MULTI_ACCOUNT_ENGINES.some((candidate) => candidate === engine);
 
 const accountChangeListeners = defineHostValue(() => new Set<() => void>());
+const accountChangeRevision = defineHostValue(() => ({ value: 0 }));
 const draftAccounts = defineHostValue(() => new Map<string, string>());
 
 /** Catalog events also announce active-account changes made by another client. */
 export const notifyEngineAccountsChanged = (): void => {
+  accountChangeRevision().value += 1;
   for (const listener of accountChangeListeners()) listener();
 };
+
+export const readEngineAccountRevision = (): number => accountChangeRevision().value;
 
 export const subscribeEngineAccountChanges = (listener: () => void): (() => void) => {
   const listeners = accountChangeListeners();
@@ -65,6 +69,7 @@ export const changeEngineAccount = async (engine: string, action: 'add' | 'defau
     headers: { 'Content-Type': 'application/json' },
     body: action === 'add' ? JSON.stringify({ label }) : undefined,
   }));
+  notifyEngineAccountsChanged();
 };
 
 export const fetchSessionEngineAccount = async (sessionId: string): Promise<SessionEngineAccount> => {

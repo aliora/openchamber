@@ -5,11 +5,13 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { copyTextToClipboard, readClipboardText } from '@/lib/clipboard';
+import { isMultiAccountEngine, notifyEngineAccountsChanged } from '@/lib/engineAccounts';
 import type { HostRuntime } from '@/lib/hosts/runtime/types';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { useEngineReadinessStore } from '@/stores/useEngineReadinessStore';
+import { useQuotaStore } from '@/stores/useQuotaStore';
 import { useScopedHostRuntime } from '@/components/sections/providers/engineHost';
 import { useHostTerminalRunner } from '@/components/sections/providers/engineTerminal';
 import { useUIStore } from '@/stores/useUIStore';
@@ -46,10 +48,14 @@ const isActiveLogin = (login: EngineLogin | null): boolean => login === null || 
 const toMessage = (error: unknown): string | null => (error instanceof Error ? error.message : null);
 
 const refreshEngineState = (host: HostRuntime, engine: EngineId) => host.run(() => {
+  notifyEngineAccountsChanged();
   const setup = useEngineSetupStore.getState();
   void setup.refresh();
   void setup.refreshAuth(engine);
   void useEngineReadinessStore.getState().refresh();
+  if (isMultiAccountEngine(engine)) {
+    void useQuotaStore.getState().fetchProviderQuota(engine, true);
+  }
 });
 
 const useEngineLogin = (host: HostRuntime, engine: EngineId, attempt: number, accountId?: string): EngineLogin | null => {
