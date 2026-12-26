@@ -30,7 +30,7 @@ struct SessionPanelView: View {
             .padding(.vertical, 12)
         }
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle(panel.title)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .animation(.easeInOut(duration: 0.2), value: detail)
         .animation(.easeInOut(duration: 0.2), value: panel.notice)
