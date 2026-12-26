@@ -278,14 +278,14 @@ const changeChat = ({ type, id = '', name = '', archived = true }: Incoming) => 
       return show(chatList());
   }
 };
-/** Seals a notice as the server does and hands it to the simulator in Apple's place. */
+/** Hands a sealed notice to the simulator in Apple's place. `simctl push` starts no service extension, so the words come opened. */
 const notify = async (notice: Notice) => {
   const device = process.env.VEGA_SIMULATOR;
   if (!device || !pushKey) return console.error('no simulator or no registered phone');
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', Buffer.from(pushKey, 'base64'), nonce);
   const sealed = Buffer.concat([nonce, cipher.update(JSON.stringify(notice)), cipher.final(), cipher.getAuthTag()]);
-  const payload = { aps: { alert: { title: 'Vega', body: 'Yeni bir haber var.' }, sound: 'default', 'mutable-content': 1 }, enc: `v1.${sealed.toString('base64')}` };
+  const payload = { aps: { alert: { title: notice.title, body: notice.body }, sound: 'default', category: notice.data.kind }, enc: `v1.${sealed.toString('base64')}` };
   await Bun.spawn(['xcrun', 'simctl', 'push', device, 'com.agft.vega', '-'], { stdin: Buffer.from(JSON.stringify(payload)) }).exited;
 };
 // An answered request never comes back, so every showing is a new one.
@@ -304,6 +304,7 @@ const scenes = {
   sessionPermission: () => waitsFor([{ ...pending.get('izin')!, jobId: 'wait_0', approvalType: undefined }]),
   sessionTwo: () => waitsFor([questions.get('choice')!, { ...pending.get('izin')!, jobId: 'wait_1', approvalType: undefined }]),
   notices: () => { reset(); phoneNotices = true; setState('asleep'); showNotices(); },
+  noticesOver: () => { phoneNotices = false; reset(); },
   noticePermission: () => {
     waitsFor([{ ...pending.get('izin')!, jobId: 'wait_0', approvalType: undefined }]);
     return notify({ title: 'Ödeme ekranı düzeni', body: 'İznini bekliyor: Eski yedekleri sil', data: { kind: 'permission', hostId: 'a', sessionId: 'wait_0', itemId: 'p1' } });
@@ -423,8 +424,9 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
       send({ type: 'jobs', jobs });
       ask(null);
       state('asleep');
-      if (phoneNotices) showNotices();
-      return;
+      if (!phoneNotices) return;
+      send({ type: 'sessions', hosts });
+      return showNotices();
     case 'notices.set':
       noticeSettings = { ...noticeSettings, ...message.settings };
       return showNotices();
@@ -495,7 +497,7 @@ Bun.serve({
     const { pathname } = new URL(request.url);
     const scene = pathname.startsWith('/scene/') && new Map<string, () => void | Promise<void>>(Object.entries(scenes)).get(pathname.slice('/scene/'.length));
     if (scene) {
-      await scene();
+      void scene();
       return new Response('ok\n');
     }
     if (pathname === '/api/vega/ws' && server.upgrade(request)) return;
