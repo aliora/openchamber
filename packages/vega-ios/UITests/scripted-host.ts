@@ -1,6 +1,7 @@
 // Plays the computer for the UI tests and prints the link to pair with: bun packages/vega-ios/UITests/scripted-host.ts [port] [folder of files to show]
 // GET /scene/<name> shows one of the scenes below on the connected phone.
 import type { ServerWebSocket } from 'bun';
+import { createCipheriv, randomBytes } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
 
@@ -17,6 +18,8 @@ type Card = { id: string; title: string; status: string; startedAt: number; ende
 type Session = { id: string; title: string; status: string; parentID?: string; step?: string; updatedAt: number };
 type Opened = { lines: string[]; pending?: Item; failed?: 'unreachable'; message?: string };
 type SessionHost = { id: string; label: string; online: boolean; sessions: Session[] };
+type Muted = { hostId: string; sessionId: string };
+type Notice = { title: string; body: string; data: { kind: string; hostId: string; sessionId: string; itemId?: string; canReply?: boolean } };
 type Chat = { id: string; name: string; lastLine: string; usedAt: number; archived: boolean; empty: boolean; state: string };
 type Outgoing =
   | { type: 'chats'; activeId: string; chats: Chat[] }
@@ -30,10 +33,11 @@ type Outgoing =
   | { type: 'pending'; item: Item | null }
   | { type: 'question'; item: Item | null }
   | { type: 'approve.request'; itemId: string }
-  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; sessionPanel: true; nap: Nap | null }
+  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; sessionPanel: true; phoneNotices: boolean; nap: Nap | null }
+  | { type: 'notices'; settings: typeof noticeSettings; muted: Muted[] }
   | ({ type: 'transcript' } & Line);
 type Nap = { since: number; until?: number };
-type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; itemId?: string; name?: string; archived?: boolean; hostId?: string; sessionId?: string };
+type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; itemId?: string; name?: string; archived?: boolean; hostId?: string; sessionId?: string; settings?: Partial<typeof noticeSettings>; muted?: boolean };
 
 const port = Number(process.argv[2] ?? 3104);
 const LABEL = 'Deneme bilgisayarı';
@@ -136,10 +140,16 @@ const phones = new Set<ServerWebSocket>();
 const show = (body: Outgoing) => phones.forEach((phone) => phone.send(JSON.stringify(body)));
 let voiceState = 'asleep';
 let nap: Nap | null = null;
+// Off until a scene asks for it, because the phone's question about notices would cover the other tests.
+let phoneNotices = false;
+let pushKey = '';
+let noticeSettings = { asks: true, finished: true, failed: true, undelivered: true, accounts: true, scheduled: true, hostOffline: true, atComputer: true, scheduledStarted: false };
+let mutedSessions: Muted[] = [];
 const stateMessage = (name: string): Outgoing => {
   voiceState = name;
-  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, nap };
+  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, phoneNotices, nap };
 };
+const showNotices = () => show({ type: 'notices', settings: noticeSettings, muted: mutedSessions });
 const setState = (name: string) => show(stateMessage(name));
 const setNap = (next: Nap | null) => {
   nap = next;
@@ -266,6 +276,16 @@ const changeChat = ({ type, id = '', name = '', archived = true }: Incoming) => 
       return show(chatList());
   }
 };
+/** Hands a sealed notice to the simulator in Apple's place. `simctl push` starts no service extension, so the words come opened. */
+const notify = async (notice: Notice) => {
+  const device = process.env.VEGA_SIMULATOR;
+  if (!device || !pushKey) return console.error('no simulator or no registered phone');
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', Buffer.from(pushKey, 'base64'), nonce);
+  const sealed = Buffer.concat([nonce, cipher.update(JSON.stringify(notice)), cipher.final(), cipher.getAuthTag()]);
+  const payload = { aps: { alert: { title: notice.title, body: notice.body }, sound: 'default', category: notice.data.kind }, enc: `v1.${sealed.toString('base64')}` };
+  await Bun.spawn(['xcrun', 'simctl', 'push', device, 'com.agft.vega', '-'], { stdin: Buffer.from(JSON.stringify(payload)) }).exited;
+};
 // An answered request never comes back, so every showing is a new one.
 let mailId = '';
 const scenes = {
@@ -281,6 +301,17 @@ const scenes = {
   sessionQuestion: () => waitsFor([{ ...form, jobId: 'wait_0' }], sessionHosts()[0].sessions.slice(2, 3)),
   sessionPermission: () => waitsFor([{ ...pending.get('izin')!, jobId: 'wait_0', approvalType: undefined }]),
   sessionTwo: () => waitsFor([questions.get('choice')!, { ...pending.get('izin')!, jobId: 'wait_1', approvalType: undefined }]),
+  notices: () => { reset(); phoneNotices = true; setState('asleep'); showNotices(); },
+  noticesOver: () => { phoneNotices = false; reset(); },
+  noticePermission: () => {
+    waitsFor([{ ...pending.get('izin')!, jobId: 'wait_0', approvalType: undefined }]);
+    return notify({ title: 'Ödeme ekranı düzeni', body: 'İznini bekliyor: Eski yedekleri sil', data: { kind: 'permission', hostId: 'a', sessionId: 'wait_0', itemId: 'p1' } });
+  },
+  noticeQuestion: () => {
+    const item = { ...questions.get('open-question')!, jobId: 'wait_0' };
+    waitsFor([item]);
+    return notify({ title: 'Ödeme ekranı düzeni', body: item.title, data: { kind: 'question', hostId: 'a', sessionId: 'wait_0', itemId: item.id, canReply: true } });
+  },
   sessionSettled: () => settle('wait_0'),
   sessionAway: () => {
     opened.set('wait_0', { lines: [], failed: 'unreachable', message: `${LABEL} şu an cevap vermiyor.` });
@@ -385,7 +416,18 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
       send({ type: 'history', lines: history });
       send({ type: 'jobs', jobs });
       ask(null);
-      return state('asleep');
+      state('asleep');
+      if (!phoneNotices) return;
+      send({ type: 'sessions', hosts });
+      return showNotices();
+    case 'notices.set':
+      noticeSettings = { ...noticeSettings, ...message.settings };
+      return showNotices();
+    case 'notices.mute': {
+      const { hostId = '', sessionId = '', muted } = message;
+      mutedSessions = [...mutedSessions.filter((place) => place.hostId !== hostId || place.sessionId !== sessionId), ...(muted ? [{ hostId, sessionId }] : [])];
+      return showNotices();
+    }
     case 'nap':
       setNap(message.on === false ? null : { since: Date.now() });
       return say('vega', nap ? 'Tamam, uyuyorum.' : 'Pi5 yedeğini kontrol et işi bitti.', { source: 'system' });
@@ -433,7 +475,7 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
 Bun.serve({
   port,
   hostname: '127.0.0.1',
-  fetch(request, server) {
+  async fetch(request, server) {
     const { pathname } = new URL(request.url);
     const scene = pathname.startsWith('/scene/') && new Map<string, () => void | Promise<void>>(Object.entries(scenes)).get(pathname.slice('/scene/'.length));
     if (scene) {
@@ -451,6 +493,9 @@ Bun.serve({
         return Response.json({ server: { label: LABEL }, clientToken: 'scripted' });
       case '/api/client-auth/connection/candidates':
         return Response.json({ label: LABEL, candidates: [] });
+      case '/api/push/apns-token':
+        if (request.method === 'POST') ({ pushKey } = await request.json());
+        return Response.json({ ok: true });
       default:
         return new Response(null, { status: 404 });
     }

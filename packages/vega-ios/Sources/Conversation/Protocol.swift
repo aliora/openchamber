@@ -123,13 +123,15 @@ struct StateMessage: Decodable {
     var files: Bool?
     /// Whether a session can be opened and answered here; absent from an older server.
     var sessionPanel: Bool?
+    /// Whether the server can send notices to this phone; absent from an older server.
+    var phoneNotices: Bool?
     let nap: Nap?
     /// False with a server that does not know the nap and leaves the field out.
     let canNap: Bool
     /// Absent from a server that cannot have speech heard for the phone.
     let voiceStages: VoiceStages?
 
-    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, sessionPanel, nap, voiceStages }
+    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, sessionPanel, phoneNotices, nap, voiceStages }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -138,10 +140,17 @@ struct StateMessage: Decodable {
         reason = try fields.decodeIfPresent(String.self, forKey: .reason)
         files = try fields.decodeIfPresent(Bool.self, forKey: .files)
         sessionPanel = try fields.decodeIfPresent(Bool.self, forKey: .sessionPanel)
+        phoneNotices = try fields.decodeIfPresent(Bool.self, forKey: .phoneNotices)
         nap = try fields.decodeIfPresent(Nap.self, forKey: .nap)
         canNap = fields.contains(.nap)
         voiceStages = try? fields.decodeIfPresent(VoiceStages.self, forKey: .voiceStages)
     }
+}
+
+/// Which events the owner wants to hear of, by the server's names, and the sessions that stay silent.
+struct NoticeChoices: Decodable, Equatable {
+    var settings: [String: Bool]
+    var muted: [SessionPlace]
 }
 
 /// A list that loses only what cannot be read, never the message around it.
@@ -274,6 +283,7 @@ enum ServerMessage {
     /// The user said yes aloud; the approval still needs Face ID.
     case approveRequest(itemId: String)
     /// `itemId` names the card whose answer could not be carried out.
+    case notices(NoticeChoices)
     case error(String, itemId: String?)
     case names([String])
     case audioFlush
@@ -326,6 +336,7 @@ enum ServerMessage {
         case "pending": body(Pending.self).map { .pending($0.item) }
         case "question": body(Pending.self).map { .question($0.item) }
         case "approve.request": body(SpokenYes.self).map { .approveRequest(itemId: $0.itemId) }
+        case "notices": body(NoticeChoices.self).map(Self.notices)
         case "error": body(Problem.self).map { .error($0.message, itemId: $0.itemId) }
         case "names": body(Names.self).map { .names($0.names) }
         case "audio.flush": .audioFlush
@@ -356,7 +367,7 @@ enum ApprovalScope: String {
 
 indirect enum ClientMessage {
     /// What the app understands beyond plain lines.
-    static let capabilities = ["utterance", "work", "media", "nap", "confirm", "phone", "chats", "questions"]
+    static let capabilities = ["utterance", "work", "media", "nap", "confirm", "phone", "chats", "questions", "notices"]
 
     case hello(clientId: String, device: String? = nil, capabilities: [String] = ClientMessage.capabilities)
     /// `rejoin` marks a phone coming back after a drop; it never takes the call from another device.
@@ -389,6 +400,10 @@ indirect enum ClientMessage {
     case openSession(SessionPlace)
     /// An answer as its card gives it, for what this session waits for.
     case replyInSession(SessionPlace, ClientMessage)
+    case setNotice(String, Bool)
+    case mute(SessionPlace, Bool)
+    /// What the owner looks at, which needs no notice: a session, or the chat without one.
+    case onScreen(Bool, SessionPlace?)
 
     var json: String {
         let data = (try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys)) ?? Data()
@@ -451,6 +466,12 @@ indirect enum ClientMessage {
         case .replyInSession(let place, let answer):
             answer.body.filter { $0.key != "jobId" }
                 .merging(["type": "session.reply", "hostId": place.hostId, "sessionId": place.sessionId]) { $1 }
+        case .setNotice(let event, let isOn):
+            ["type": "notices.set", "settings": [event: isOn]]
+        case .mute(let place, let isMuted):
+            ["type": "notices.mute", "hostId": place.hostId, "sessionId": place.sessionId, "muted": isMuted]
+        case .onScreen(let isActive, let place):
+            ["type": "notices.screen", "active": isActive].merging(place.map { ["hostId": $0.hostId, "sessionId": $0.sessionId] } ?? [:]) { $1 }
         }
     }
 }

@@ -25,12 +25,12 @@ export const parsePushKey = (value) => {
   return Buffer.from(text, 'base64').length === KEY_BYTES ? text : null;
 };
 
-/** Seal `{ title, body }` for one device. */
+/** Seal `{ title, body }` for one device; `data` is added only when given, for what a tap needs to know. */
 export const sealPushContent = (pushKey, content) => {
   const key = Buffer.from(pushKey, 'base64');
   const nonce = crypto.randomBytes(NONCE_BYTES);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);
-  const plaintext = Buffer.from(JSON.stringify({ title: content.title ?? '', body: content.body ?? '' }), 'utf8');
+  const plaintext = Buffer.from(JSON.stringify({ title: content.title ?? '', body: content.body ?? '', data: content.data }), 'utf8');
   const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   return `${SEAL_VERSION}${Buffer.concat([nonce, ciphertext, cipher.getAuthTag()]).toString('base64')}`;
 };

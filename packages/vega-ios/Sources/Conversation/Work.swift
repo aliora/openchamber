@@ -94,7 +94,7 @@ struct SessionHost: Decodable, Equatable, Identifiable {
 }
 
 /// Where a session runs, which is all it takes to open it.
-struct SessionPlace: Hashable {
+struct SessionPlace: Codable, Hashable {
     let hostId: String
     let sessionId: String
 }

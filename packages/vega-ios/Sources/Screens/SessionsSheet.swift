@@ -35,7 +35,10 @@ struct SessionsSheet: View {
             .toolbar { close }
             .navigationDestination(for: SessionPanel.self) { panel in
                 SessionPanelView(panel: panel, isOnline: conversation.isOnline, onAnswer: conversation.answerInPanel) { elsewhere = panel.place.sessionId }
-                    .toolbar { close }
+                    .toolbar {
+                        if conversation.notices != nil { ToolbarItem { mute(panel.place) } }
+                        ToolbarItem { close }
+                    }
             }
         }
         .presentationDetents([.medium, .large], selection: $detent)
@@ -47,6 +50,13 @@ struct SessionsSheet: View {
     }
 
     private var close: some View { Button("Kapat", systemImage: "xmark", role: .close) { dismiss() } }
+
+    private func mute(_ place: SessionPlace) -> some View {
+        let isMuted = conversation.isMuted(place)
+        return Button(isMuted ? "Bildirimleri aç" : "Bildirimleri sustur", systemImage: isMuted ? "bell.slash" : "bell") {
+            conversation.mute(place, !isMuted)
+        }
+    }
 
     @ViewBuilder private func rows(_ host: SessionHost) -> some View {
         if !host.online {

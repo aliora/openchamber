@@ -23,6 +23,8 @@ const APNS_HOST_SANDBOX = 'https://api.sandbox.push.apple.com';
 // APNs rejects auth tokens older than 1h; refresh well inside that window.
 const JWT_TTL_MS = 50 * 60 * 1000;
 const DEFAULT_BUNDLE_ID = 'com.agft.openchamber';
+const VEGA_APP = 'vega';
+const VEGA_BUNDLE_ID = 'com.agft.vega';
 const KEY_FILE_PATTERN = /^AuthKey_([A-Z0-9]+)\.p8$/;
 const OTHER_USERS_ACCESS = 0o077;
 const DEFAULT_RELAY_URL = 'https://api.openchamber.dev/v1/push/send';
@@ -36,6 +38,9 @@ const parseClientConnectionId = (value) => {
   const id = value.trim();
   return id.length > 0 && id.length <= MAX_CLIENT_CONNECTION_ID_LENGTH ? id : undefined;
 };
+
+// The app a token belongs to; tokens without one are the OpenChamber app's.
+const parseApp = (value) => (value === VEGA_APP ? VEGA_APP : undefined);
 
 const trimmedEnv = (name) => {
   const value = process.env[name];
@@ -63,6 +68,7 @@ export const createApnsRuntime = (deps) => {
   let cachedJwt = null; // { token, issuedAtMs, keyId }
   let cachedRelayKey = null; // { generation, keypair: { privateKey, publicJwk } }
   let warnedUnconfigured = false;
+  let warnedVegaUnconfigured = false;
   const warnedOpenKeyFiles = new Set();
 
   // ---------------------------------------------------------------------------
@@ -187,6 +193,7 @@ export const createApnsRuntime = (deps) => {
           // apps from before it, which keep getting plain text.
           pushKey: parsePushKey(entry.pushKey) ?? undefined,
           clientConnectionId: parseClientConnectionId(entry.clientConnectionId),
+          app: parseApp(entry.app),
         };
       })
       .filter(Boolean);
@@ -198,7 +205,7 @@ export const createApnsRuntime = (deps) => {
 
   const normalizeEnvironment = (environment) => (environment === 'sandbox' ? 'sandbox' : 'production');
 
-  const addOrUpdateApnsToken = async (uiSessionToken, deviceToken, userAgent, platform, environment, pushKey, clientConnectionId) => {
+  const addOrUpdateApnsToken = async (uiSessionToken, deviceToken, userAgent, platform, environment, pushKey, clientConnectionId, app) => {
     if (!uiSessionToken || typeof deviceToken !== 'string' || deviceToken.trim().length === 0) return;
     const token = deviceToken.trim();
     const sessionKey = sessionKeyFor(uiSessionToken);
@@ -219,10 +226,14 @@ export const createApnsRuntime = (deps) => {
         environment: tokenEnvironment,
         pushKey: parsePushKey(pushKey) ?? undefined,
         clientConnectionId: parseClientConnectionId(clientConnectionId),
+        app: parseApp(app),
       });
       tokensBySession[sessionKey] = filtered.slice(0, MAX_TOKENS_PER_SESSION);
       return { version: APNS_TOKENS_VERSION, tokensBySession };
     });
+
+    // The relay cannot reach the Vega app's bundle.
+    if (parseApp(app) === VEGA_APP) return;
 
     // (Re)bind this token to our server on the relay so only we can push to it. The device
     // re-sends its token on each launch; this is an idempotent upsert relay-side, and binding
@@ -393,8 +404,9 @@ export const createApnsRuntime = (deps) => {
           body: typeof payload?.body === 'string' ? payload.body : undefined,
         },
         badge: Number.isFinite(payload?.badge) && payload.badge >= 0 ? Math.trunc(payload.badge) : undefined,
-        sound: 'default',
-        'thread-id': typeof payload?.tag === 'string' ? payload.tag : undefined,
+        sound: payload?.level === 'passive' ? undefined : 'default',
+        'interruption-level': payload?.level,
+        'thread-id': payload?.threadId ?? (typeof payload?.tag === 'string' ? payload.tag : undefined),
         // Wakes the Notification Service Extension so it can refresh the home/lock-screen
         // widgets (attention count + unread dot) from the push, even when the app is closed.
         // No extra network call — just an extra key on the push we already send.
@@ -596,7 +608,7 @@ export const createApnsRuntime = (deps) => {
     const seen = new Set();
     for (const record of Object.values(store.tokensBySession || {})) {
       for (const entry of normalizeTokens(record)) {
-        if (seen.has(entry.deviceToken)) continue;
+        if (entry.app === VEGA_APP || seen.has(entry.deviceToken)) continue;
         seen.add(entry.deviceToken);
         if (entry.pushKey || entry.clientConnectionId) {
           ownPayloadDevices.push(entry);
@@ -625,6 +637,34 @@ export const createApnsRuntime = (deps) => {
     for (const entry of ownPayloadDevices) {
       await sendViaDirectApns(new Map([[entry.environment, [entry.deviceToken]]]), devicePayloadFor(payload, sealedContent, entry), delivery.config);
     }
+  };
+
+  /**
+   * One notice to every phone with the Vega app. `payload` is what Apple may read; `sealed`
+   * (`{ title, body, data }`) goes only to phones that gave a key. Needs this server's own APNs key.
+   */
+  const sendApnsToVegaApps = async ({ sealed, ...payload }) => {
+    const store = await readTokensFromDisk();
+    const devices = new Map();
+    for (const record of Object.values(store.tokensBySession || {})) {
+      for (const entry of normalizeTokens(record)) {
+        if (entry.app === VEGA_APP && !devices.has(entry.deviceToken)) devices.set(entry.deviceToken, entry);
+      }
+    }
+    if (devices.size === 0) return;
+    const config = await resolveApnsConfig();
+    if (!config) {
+      if (!warnedVegaUnconfigured) {
+        warnedVegaUnconfigured = true;
+        console.warn(`[APNs] Vega notices need an APNs key in ${APNS_KEY_DIR || 'the OpenChamber config apns/ directory'}; the push relay cannot reach the Vega app.`);
+      }
+      return;
+    }
+    await Promise.all([...devices.values()].map((entry) => sendViaDirectApns(
+      new Map([[entry.environment, [entry.deviceToken]]]),
+      entry.pushKey ? { ...payload, data: { enc: sealPushContent(entry.pushKey, sealed) } } : payload,
+      { ...config, bundleId: VEGA_BUNDLE_ID },
+    )));
   };
 
   // What the relay and the push service see for a device with a key: the
@@ -656,6 +696,7 @@ export const createApnsRuntime = (deps) => {
     removeApnsToken,
     removeApnsTokenFromAllSessions,
     sendApnsToAllUiSessions,
+    sendApnsToVegaApps,
     resolveApnsConfig,
     // exposed for tests
     signApnsJwt,

@@ -3020,6 +3020,8 @@ async function main(options = {}) {
     getPort: () => tunnelRuntimeContext.getActivePort() || port,
     readSettingsFromDiskMigrated,
     dictationService: dictationRuntime?.service,
+    sendPhonePush: apnsRuntime.sendApnsToVegaApps,
+    isAtComputer: isAnyInteractiveClientVisible,
   });
 
   try {

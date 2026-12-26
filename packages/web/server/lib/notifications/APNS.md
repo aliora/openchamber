@@ -30,6 +30,14 @@ Pushes sent: turn finished (`ready`), error, question/input needed, permission r
 task start / finish / failure (`notifyOnScheduledTask`, tag `scheduled-<sessionId>`, deep link
 to the run's session). Every phone push is skipped while a desktop/web client is visible.
 
+### The Vega app
+
+The Vega iPhone app (`com.agft.vega`) registers on the same route with `app: 'vega'` and
+gets only what `lib/vega/phone-notices.js` sends (`sendApnsToVegaApps`), while the
+OpenChamber app keeps the pushes above. The same team key serves both topics. The relay
+does not know this app: a server without its own key sends it nothing. Its App ID needs
+the Push Notifications capability.
+
 ## How it works
 
 1. The app registers its APNs device token with **its own server** (`POST /api/push/apns-token`,

@@ -66,6 +66,8 @@ export function createVegaRuntime({
   env = process.env,
   createGemini = createGeminiLiveSession,
   dictationService,
+  sendPhonePush,
+  isAtComputer,
   platform = process.platform,
   fetchImpl = fetch,
   logger = console,
@@ -120,8 +122,9 @@ export function createVegaRuntime({
     const hosts = createHostRegistry({
       hosts: [{ id: LOCAL_HOST_ID, label: localHostLabel(), url: localUrl(), headers: internalAuthHeaders() }, ...remoteHosts],
       fetchImpl,
+      onConnect: (hostId) => broker?.hostConnected(hostId),
       onReconnect: (hostId) => void broker?.refreshHostJobs(hostId),
-      onDisconnect: (hostId) => broker?.hostChanged(hostId),
+      onDisconnect: (hostId) => broker?.hostLost(hostId),
       speakerOf: () => broker?.speaker() ?? {},
     });
     const accountChoice = createAccountChoice(path.join(vegaDir, 'accounts.json'));
@@ -243,6 +246,9 @@ export function createVegaRuntime({
       chats,
       mediaDir,
       phoneQueueFile: path.join(vegaDir, 'phone-queue.json'),
+      sendPhonePush,
+      isAtComputer,
+      phoneNoticesFile: path.join(vegaDir, 'phone-notices.json'),
       platform,
       logger,
     });

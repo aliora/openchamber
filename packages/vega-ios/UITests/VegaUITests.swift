@@ -523,6 +523,63 @@ final class VegaUITests: XCTestCase {
         try show("talk")
     }
 
+    /// The scripted computer hands the notices to the simulator in Apple's place, so it needs `VEGA_SIMULATOR`.
+    func testNotices() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let link = environment["VEGA_PAIRING_LINK"], environment["VEGA_NOTICES"] != nil else { throw XCTSkip("no scripted host") }
+        let name = environment["VEGA_SHOT_PREFIX"] ?? "acik"
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        continueAfterFailure = false
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+
+        try show("notices")
+        defer { try? show("noticesOver") }
+        allow()
+        app.buttons["Seçenekler"].tap()
+        app.buttons["Bildirimler"].tap()
+        let started = app.switches["scheduledStarted"]
+        XCTAssert(app.navigationBars["Bildirimler"].waitForExistence(timeout: 5))
+        sleep(1)
+        shoot("\(name)-bildirimler")
+        for _ in 0..<4 where !started.isHittable { app.swipeUp() }
+        XCTAssertEqual(started.value as? String, "0")
+        started.switches.firstMatch.tap()
+        wait(for: [expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: started)], timeout: 5)
+        app.buttons["Kapat"].tap()
+
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let notice = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Ödeme ekranı düzeni'")).firstMatch
+        XCUIDevice.shared.press(.home)
+        try show("noticePermission")
+        XCTAssert(notice.waitForExistence(timeout: 15))
+        shoot("\(name)-bildirim-izin")
+        notice.tap()
+        XCTAssert(app.staticTexts["Geri alınamaz"].waitForExistence(timeout: 20))
+        app.buttons["Bildirimleri sustur"].tap()
+        XCTAssert(app.buttons["Bildirimleri aç"].waitForExistence(timeout: 5))
+        shoot("\(name)-bildirim-oturumu")
+
+        XCUIDevice.shared.press(.home)
+        try show("noticeQuestion")
+        XCTAssert(notice.waitForExistence(timeout: 15))
+        notice.press(forDuration: 1.5)
+        let reply = springboard.buttons["Yanıtla"]
+        XCTAssert(reply.waitForExistence(timeout: 10))
+        shoot("\(name)-bildirim-soru")
+        reply.tap()
+        XCTAssert(springboard.keyboards.firstMatch.waitForExistence(timeout: 10))
+        springboard.typeText("Yedekleri kontrol et")
+        shoot("\(name)-bildirim-cevap")
+        springboard.buttons["Gönder"].tap()
+        XCTAssertFalse(springboard.staticTexts["Cevap gitmedi"].waitForExistence(timeout: 6))
+        app.activate()
+        XCTAssert(app.staticTexts["Çalışıyor · Deneme bilgisayarı"].firstMatch.waitForExistence(timeout: 10))
+    }
+
     /// What a session of the list waits for is answered in the same sheet. The shots carry `VEGA_SHOT_PREFIX`.
     func testSessionPanel() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }

@@ -140,6 +140,7 @@ const setup = async ({
   logDir,
   keepMedia = false,
   getApiKey = () => apiKey,
+  sendPhonePush,
 } = {}) => {
   const fake = await startFakeGeminiServer({ script });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-broker-'));
@@ -169,6 +170,8 @@ const setup = async ({
     alwaysApprovals,
     conversationLog,
     mediaDir: keepMedia ? path.join(dir, 'media') : undefined,
+    sendPhonePush,
+    phoneNoticesFile: path.join(dir, 'phone-notices.json'),
     logger: { warn: () => {}, info: () => {} },
     now,
     timers,
@@ -3128,4 +3131,93 @@ describe('main session watch', () => {
     await settle(env, 2000);
     expect(env.ws.lastState().state).toBe('asleep');
   });
+});
+
+describe('phone notices', () => {
+  const PHONE = ['utterance', 'work', 'notices'];
+  /** Hosts whose session list and open requests a test sets; every other read stays the shared fake's. */
+  const phoneHosts = ({ rows = [], permissions = [] } = {}) => {
+    const hosts = fakeHosts();
+    const readOther = hosts.getJson.getMockImplementation();
+    hosts.getJson.mockImplementation(async (hostId, route) => {
+      if (route === '/api/sessions/summary') return { sessions: hostId === 'pi5' ? rows : [] };
+      if (route.startsWith('/api/permission/request')) return { data: permissions };
+      if (/^\/api\/session\//.test(route)) return { data: [] };
+      return readOther(hostId, route);
+    });
+    return hosts;
+  };
+  const joinPhone = (env, capabilities = PHONE) => {
+    const client = new FakeClient();
+    env.broker.attachClient(client);
+    client.say({ type: 'hello', clientId: `phone-${capabilities.length}`, platform: 'ios', capabilities });
+    return client;
+  };
+
+  it('gives its settings only to a client that knows them, and only when it can send', async () => {
+    const env = await setup({ sendPhonePush: vi.fn() });
+    const phone = joinPhone(env);
+    const older = joinPhone(env, ['utterance']);
+    expect(phone.lastState().phoneNotices).toBe(true);
+    expect(phone.of('notices')).toEqual([{ type: 'notices', settings: expect.objectContaining({ asks: true, scheduledStarted: false }), muted: [] }]);
+    expect(older.of('notices')).toEqual([]);
+
+    const without = await setup();
+    const lone = joinPhone(without);
+    expect(lone.lastState().phoneNotices).toBe(false);
+    expect(lone.of('notices')).toEqual([]);
+    lone.say({ type: 'notices.set', settings: { asks: false } });
+    expect(lone.of('error')).toEqual([]);
+  });
+
+  it('shows a changed setting and a muted session on every phone', async () => {
+    const env = await setup({ sendPhonePush: vi.fn() });
+    const [first, second] = [joinPhone(env), joinPhone(env)];
+    first.say({ type: 'notices.set', settings: { finished: false } });
+    first.say({ type: 'notices.mute', hostId: 'pi5', sessionId: 's-1', muted: true });
+    expect(second.of('notices').at(-1)).toMatchObject({ settings: { finished: false }, muted: [{ hostId: 'pi5', sessionId: 's-1' }] });
+  });
+
+  it("tells a finished job once, in Vega's own words", async () => {
+    const sendPhonePush = vi.fn(async () => {});
+    const hosts = phoneHosts({ rows: [{ id: 's-1', title: 'Gate logları', state: 'idle' }] });
+    const env = await setup({ sendPhonePush, hosts });
+    await startJob(env);
+    hosts.emit('pi5', 'session.execution.started', {});
+    hosts.emit('pi5', 'session.execution.succeeded', {});
+    await waitFor(() => sendPhonePush.mock.calls.length === 1);
+    expect(sendPhonePush.mock.calls[0][0].sealed).toEqual({ title: 'Gate logları · Pi5', body: 'Loglarda hata yok.', data: { kind: 'finished', hostId: 'pi5', sessionId: 's-1' } });
+    await new Promise((resolve) => setTimeout(resolve, 4500));
+    expect(sendPhonePush).toHaveBeenCalledTimes(1);
+  }, 12_000);
+
+  it('hands a job that could not start back to the phone with its text', async () => {
+    const sendPhonePush = vi.fn(async () => {});
+    const hosts = phoneHosts();
+    hosts.createRestrictedSession.mockRejectedValue(new Error('Pi5 is unreachable'));
+    const env = await setup({ sendPhonePush, hosts });
+    await env.broker.handleToolCall({ name: 'delegate', args: { request: 'Pi5te gate loglarına bak' } });
+    await waitFor(() => sendPhonePush.mock.calls.length === 1);
+    expect(sendPhonePush.mock.calls[0][0].sealed).toMatchObject({ title: 'İletilemedi: Gate logları · Pi5', data: { kind: 'undelivered', draft: 'logları oku' } });
+  });
+
+  it('tells a waiting permission, but not while its session is on the phone', async () => {
+    const sendPhonePush = vi.fn(async () => {});
+    const permission = { id: 'p-1', sessionID: 's-1', action: 'bash', metadata: { input: { command: 'git push' } }, message: 'bash: git push' };
+    const hosts = phoneHosts({ rows: [{ id: 's-1', title: 'Gate logları', state: 'waiting' }], permissions: [permission] });
+    const env = await setup({ sendPhonePush, hosts });
+    const phone = joinPhone(env);
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 3400));
+
+    phone.say({ type: 'notices.screen', active: true, hostId: 'pi5', sessionId: 's-1' });
+    hosts.emit('pi5', 'permission.asked', permission);
+    await wait();
+    expect(sendPhonePush).not.toHaveBeenCalled();
+
+    phone.emit('close');
+    hosts.emit('pi5', 'permission.asked', permission);
+    await wait();
+    expect(sendPhonePush).toHaveBeenCalledTimes(1);
+    expect(sendPhonePush.mock.calls[0][0]).toMatchObject({ level: 'time-sensitive', sealed: { data: { kind: 'permission', hostId: 'pi5', sessionId: 's-1', itemId: 'p-1' } } });
+  }, 12_000);
 });

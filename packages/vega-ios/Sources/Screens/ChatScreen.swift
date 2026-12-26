@@ -7,6 +7,7 @@ struct ChatScreen: View {
     @State private var asksToUnpair = false
     @State private var showsSessions = false
     @State private var showsChats = false
+    @State private var showsNotices = false
     @State private var phase = CallPhase.connecting
 
     var body: some View {
@@ -31,6 +32,11 @@ struct ChatScreen: View {
             .sensoryFeedback(trigger: conversation.chatNotice) { _, notice in notice?.isApproval == true ? .warning : nil }
             .sheet(isPresented: $showsSessions) { SessionsSheet(conversation: conversation) }
             .sheet(isPresented: $showsChats) { ChatsSheet(conversation: conversation) }
+            .sheet(isPresented: $showsNotices) { NoticesSheet(conversation: conversation) }
+            .onChange(of: conversation.visit, initial: true) { _, visit in
+                guard let visit else { return }
+                (showsSessions, showsChats, showsNotices) = (visit.showsSessions, false, false)
+            }
             .confirmationDialog("Bu bilgisayarın eşleştirmesi kaldırılsın mı?", isPresented: $asksToUnpair, titleVisibility: .visible) {
                 Button("Eşleştirmeyi kaldır", role: .destructive, action: onUnpair)
             } message: {
@@ -52,6 +58,9 @@ struct ChatScreen: View {
                 }
                 if let chat = conversation.activeChat {
                     Button("Bağlamı sıfırla", systemImage: "arrow.counterclockwise", action: conversation.resetChat).disabled(chat.empty)
+                }
+                if conversation.notices != nil {
+                    Button("Bildirimler", systemImage: "bell") { showsNotices = true }
                 }
                 Button("Eşleştirmeyi kaldır", systemImage: "link.badge.minus", role: .destructive) { asksToUnpair = true }
             }

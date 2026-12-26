@@ -71,7 +71,9 @@ shows the conversation, the jobs and anything waiting for an answer.
   that only has the word in it,
   `session-list.js` reads the sessions of every host for a client that lists
   them, `session-panel.js` opens one of them with its last words and answers
-  what it waits for, `media.js` finds
+  what it waits for, `phone-notices.js` decides what the owner's phone is told
+  while the app is closed and `phone-notice-store.js` keeps its settings, muted
+  sessions and what was already told, `media.js` finds
   picture and clip paths, resolves them inside the allowed directories and takes the
   files out of a reply, `media-store.js` gives shown and sent files their ids,
   `media-info.js` reads their type, size and length from their first bytes,
@@ -287,6 +289,28 @@ for clients that do not know `mark`.
 Claude Code drops a tool call after 60 seconds (measured on 2026-12-23), so the
 bridge answers the brain within 45. A change or an open card goes on without it
 and leaves a card; a read fails.
+
+`state.phoneNotices` says whether this server can send notices to a phone. A
+client that sends `capabilities: ['notices']` then gets `notices {settings,
+muted: [{hostId, sessionId}]}` after `hello` and at every change. It changes them
+with `notices.set {settings}` (only the keys it names) and `notices.mute {hostId,
+sessionId, muted}`, and reports what it shows with `notices.screen {active,
+hostId?, sessionId?}`: no session means Vega's own chat, `active: false` a phone
+that is locked or in another app. The app registers its APNs token through
+`POST /api/push/apns-token` with `app: 'vega'` and a `pushKey`. The `data` inside
+the sealed part of a notice has a `kind` and what a tap opens:
+
+| `kind` | More `data` | A tap opens |
+| --- | --- | --- |
+| `permission`, `question` | `hostId`, `sessionId`, `itemId`, `canReply` | the open request of that session |
+| `finished`, `failed`, `started` | `hostId`, `sessionId` | that session |
+| `undelivered` | `draft` | Vega's chat with the text ready to send |
+| `account` | `hostId` | the accounts |
+| `offline` | `hostId` | the machines |
+| `several` | none | the session list |
+
+A page that waits for an answer is a `question` without `itemId`; it can only be
+answered in the session.
 
 `at` is the server's clock in milliseconds: when a line was first sent, or
 written for a history line. Clients place job cards between lines by it, so
@@ -734,6 +758,24 @@ capability ends the nap, because its call button is the only one it has.
   read before it.
   The line never wakes Vega or keeps it awake. What happens while it sleeps
   is said after the next wake, with the sessions waiting at that moment.
+- The phone gets one notice per event (`phone-notices.js`), and only for what
+  needs the owner or ends their work: a permission, a question, a finished,
+  failed or cut-off turn, a job that never reached its machine, an account at its
+  limit or signed out, and a machine gone for 5 minutes with unfinished work. A
+  sub-session that ends is never told, unless Vega follows it as a job. Turns the
+  owner stopped and turns a restart will resume are not told either.
+- An event only marks a session. The notice is written from the host's session
+  list 4 s later (3 s for a request), so a request answered meanwhile, a turn
+  that went on or a manager with busy workers sends nothing.
+- What was told outlives a restart (`phone-notices.json`, mode 0600). A turn's
+  record leaves the disk before its notice goes out: a crash can lose a notice,
+  never repeat it. A turn that ended while its host was not heard is told after
+  the next connect. Requests already open when a host is first seen are not news.
+- Nothing is sent for the session on the phone's screen or for a muted one. An
+  open Vega tab on a computer does not hold notices back, unless the owner turned
+  `atComputer` off; there a finished turn under 20 s counts as the owner's own chat.
+- Apple sees a fixed sentence per kind and hashed ids. Titles, machine names,
+  text and session ids are inside the seal only.
 - During a nap no text or speech of the user reaches a model. Speech is dropped
   without a log entry, and a written line is shown with `napping` and left out
   of every context given to a model, also after waking. The order to sleep or
@@ -1055,6 +1097,13 @@ stay beside the jobs and take a job in as an indented step.
 reply to a turn still running. Apps already read it as the end of the call and
 stop the microphone. The nap needs both to go on, so it is sent beside
 `state`, and an app that does not know it sees an ordinary quiet call.
+
+### Why the Vega server sends every notice and not each machine
+
+The app is paired with one server. A machine that sent its own notices would need
+the phone's token and key and could not know what is on the phone's screen, what
+is muted, or that Vega already said it aloud. The price is that nothing arrives
+while that server is down.
 
 ### Why a chat scope and not a `chatId` parameter
 
