@@ -16,12 +16,14 @@ final class SessionPanel {
     private(set) var isDone = false
     let approval: Approval
 
+    /// A session opened as a chat hears of every change until it closes.
+    @ObservationIgnored private let watches: Bool
     @ObservationIgnored private let send: (ClientMessage) -> Bool
     /// An answer sent before the line dropped may never have arrived.
     @ObservationIgnored private var isAnswerUncertain = false
 
-    init(place: SessionPlace, row: SessionRow?, approval: Approval, send: @escaping (ClientMessage) -> Bool) {
-        (self.place, self.row, self.approval, self.send) = (place, row, approval, send)
+    init(place: SessionPlace, row: SessionRow?, approval: Approval, watches: Bool = false, send: @escaping (ClientMessage) -> Bool) {
+        (self.place, self.row, self.approval, self.watches, self.send) = (place, row, approval, watches, send)
         approval.send = { [weak self] in self?.reply($0) ?? false }
         refresh()
     }
@@ -30,7 +32,7 @@ final class SessionPanel {
     var status: WorkStatus? { detail?.status ?? row?.status }
     var question: PendingItem? { detail?.pending.flatMap { $0.isPermission ? nil : $0 } }
 
-    func refresh() { _ = send(.openSession(place)) }
+    func refresh() { _ = send(watches ? .watchSession(place) : .openSession(place)) }
 
     func lineCameBack() {
         isAnswerUncertain = answeredId != nil

@@ -29,6 +29,7 @@ struct Transcript: View {
                     case .line(let line):
                         if conversation.chat.isShown(line, waiting: waiting) { LineRow(line: line, conversation: conversation) }
                     case .job(let job): JobRow(job: job) { place in
+                        if conversation.openSessionChat(place) { return true }
                         guard conversation.openSession(place) else { return false }
                         onSession()
                         return true

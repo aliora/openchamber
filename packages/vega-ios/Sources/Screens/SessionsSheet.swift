@@ -34,7 +34,8 @@ struct SessionsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { close }
             .navigationDestination(for: SessionPanel.self) { panel in
-                SessionPanelView(panel: panel, isOnline: conversation.isOnline, onAnswer: conversation.answerInPanel) { elsewhere = panel.place.sessionId }
+                SessionPanelView(panel: panel, isOnline: conversation.isOnline, onAnswer: conversation.answerInPanel,
+                                 onChat: conversation.canChatWithSessions ? { openChat(panel.place) } : nil) { elsewhere = panel.place.sessionId }
                     .toolbar {
                         if conversation.notices != nil { ToolbarItem { mute(panel.place) } }
                         ToolbarItem { close }
@@ -47,6 +48,10 @@ struct SessionsSheet: View {
         .onChange(of: conversation.answeredInPanel) { AccessibilityNotification.Announcement("Cevabın iletildi").post() }
         .onDisappear(perform: conversation.closeSession)
         .opensInOpenChamber($elsewhere)
+    }
+
+    private func openChat(_ place: SessionPlace) {
+        if conversation.openSessionChat(place, fromList: true) { dismiss() }
     }
 
     private var close: some View { Button("Kapat", systemImage: "xmark", role: .close) { dismiss() } }
@@ -65,7 +70,7 @@ struct SessionsSheet: View {
             Text("Şu an iş yok").foregroundStyle(.secondary)
         } else {
             ForEach(host.tree) { place in
-                Button { open(SessionPlace(hostId: host.id, sessionId: place.row.id)) } label: {
+                Button { open(SessionPlace(hostId: host.id, sessionId: place.row.id), place.row.status) } label: {
                     SessionLine(title: place.row.title, status: place.row.status, step: place.row.step)
                 }
                 .tint(.primary)
@@ -75,7 +80,9 @@ struct SessionsSheet: View {
         }
     }
 
-    private func open(_ place: SessionPlace) {
+    /// What waits is answered right here; anything else opens to be read.
+    private func open(_ place: SessionPlace, _ status: WorkStatus) {
+        if status != .waiting, conversation.canChatWithSessions { return openChat(place) }
         if !conversation.openSession(place) { elsewhere = place.sessionId }
     }
 }

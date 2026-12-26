@@ -1,0 +1,256 @@
+import SwiftUI
+
+/// Vega's chat, with a session opened over it as a full screen.
+struct HomeScreen: View {
+    let conversation: Conversation
+    let onUnpair: () -> Void
+
+    private var path: Binding<[SessionChat]> {
+        Binding { conversation.session.map { [$0] } ?? [] } set: { if $0.isEmpty { conversation.closeSessionChat() } }
+    }
+
+    var body: some View {
+        NavigationStack(path: path) {
+            ChatScreen(conversation: conversation, onUnpair: onUnpair)
+                .toolbarVisibility(.hidden, for: .navigationBar)
+                .navigationDestination(for: SessionChat.self) { SessionChatScreen(chat: $0, conversation: conversation) }
+        }
+    }
+}
+
+/// One session, read and written to like any chat. It follows the end until the user scrolls up.
+struct SessionChatScreen: View {
+    let chat: SessionChat
+    let conversation: Conversation
+    @State private var elsewhere: String?
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var isFollowing = true
+    @State private var isNearEnd = true
+
+    private static let endZone: CGFloat = 60
+
+    private var isOnline: Bool { conversation.isOnline }
+    private var detail: SessionDetail? { chat.panel.detail }
+
+    var body: some View {
+        ScrollView {
+            // Not lazy, for the reason the transcript is not; a session brings 30 messages at most.
+            VStack(alignment: .leading, spacing: 12) {
+                if chat.hasOlder {
+                    Text("Daha eski mesajlar burada görünmüyor").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                }
+                ForEach(chat.messages ?? []) { SessionMessageRow(message: $0).equatable() }
+                ForEach(chat.mail) { mail in
+                    MailRow(mail: mail, isOnline: isOnline) { chat.sendAgain(mail) } onTakeBack: { chat.takeBack(mail) }
+                }
+                if chat.panel.status == .running, isOnline, detail?.failed == nil {
+                    Label { Text("Çalışıyor") } icon: { ProgressView().controlSize(.small) }.font(.footnote).foregroundStyle(.secondary)
+                }
+                request
+                if let notice = chat.panel.notice { note(notice, symbol: "info.circle") }
+                if let problem = chat.problem { note(problem, symbol: "exclamationmark.triangle") }
+                if let stale { note(stale, symbol: chat.isGone ? "questionmark.folder" : "wifi.slash") }
+                if isOnline, detail?.failed != nil, !chat.isGone {
+                    Button("Yeniden dene", action: chat.panel.refresh).buttonStyle(WideButton(fill: .accentColor.opacity(0.16), ink: .primary))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .scrollPosition($position)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(isFollowing ? .bottom : nil, for: .sizeChanges)
+        .scrollDismissesKeyboard(.interactively)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.visibleRect.maxY + $0.contentInsets.bottom } action: { _, distance in
+            isNearEnd = distance < Self.endZone
+            if isNearEnd { isFollowing = true } else if position.isPositionedByUser { isFollowing = false }
+        }
+        .onChange(of: chat.mail.last?.id) { _, id in if id != nil { follow() } }
+        .overlay { if chat.messages == nil, chat.mail.isEmpty, isOnline, detail?.failed == nil { ProgressView() } }
+        .overlay(alignment: .bottomTrailing) {
+            if !isFollowing, !isNearEnd {
+                RoundButton(title: "En son mesaja in", symbol: "arrow.down", fill: Color(.systemGray5)) { follow() }.padding(12)
+            }
+        }
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            SessionComposer(chat: chat, isOnline: isOnline).padding(.horizontal, 12).padding(.bottom, 8)
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) { title }
+            ToolbarItem(placement: .topBarTrailing) { menu }
+        }
+        .opensInOpenChamber($elsewhere)
+        .onChange(of: chat.panel.notice ?? chat.problem) { _, notice in
+            if let notice { AccessibilityNotification.Announcement(notice).post() }
+        }
+    }
+
+    private func follow() {
+        isFollowing = true
+        withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(edge: .bottom) }
+    }
+
+    private var title: some View {
+        VStack(spacing: 1) {
+            Text(chat.panel.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+            HStack(spacing: 5) {
+                if isOnline, let detail, detail.failed == nil { Circle().fill(.green).frame(width: 6, height: 6).accessibilityHidden(true) }
+                Text([detail?.hostLabel, chat.project].compactMap { $0 }.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var menu: some View {
+        Menu("Seçenekler", systemImage: "ellipsis") {
+            if conversation.notices != nil {
+                let isMuted = conversation.isMuted(chat.place)
+                Button(isMuted ? "Bildirimleri aç" : "Bildirimleri sustur", systemImage: isMuted ? "bell" : "bell.slash") {
+                    conversation.mute(chat.place, !isMuted)
+                }
+            }
+            Button("OpenChamber'da aç", systemImage: "arrow.up.right") { elsewhere = chat.place.sessionId }
+        }
+    }
+
+    @ViewBuilder private var request: some View {
+        let panel = chat.panel
+        if let question = panel.question {
+            QuestionCard(item: question, isSent: panel.answeredId == question.id) { conversation.answerInPanel(question, $0) }.id(question.id)
+        } else if let permission = panel.approval.item {
+            PermissionCard(item: permission, approval: panel.approval, asker: permission.jobId == "vega" ? "Vega" : "Bu oturum").id(permission.id)
+        } else if let pending = detail?.pending, panel.answeredId == pending.id {
+            Label { Text("Cevabın iletiliyor") } icon: { ProgressView() }.font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Why what is on the screen may be behind the session.
+    private var stale: String? {
+        let since = chat.readAt.map { ", son hâli \($0.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()))" } ?? ""
+        if !isOnline { return "Bağlantı yok\(since)" }
+        guard let detail, detail.failed != nil else { return nil }
+        if chat.isGone { return "Bu oturum artık yok." }
+        return "\(detail.hostLabel ?? "Bu makine") şu an ulaşılamıyor\(since)"
+    }
+
+    private func note(_ text: String, symbol: String) -> some View {
+        Label(text, systemImage: symbol).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct SessionMessageRow: View, Equatable {
+    let message: SessionMessage
+
+    var body: some View {
+        if message.isUser {
+            VStack(alignment: .trailing, spacing: 4) {
+                if let text = message.text, !text.isEmpty { UserBubble(text: text) }
+                ForEach(Array((message.files ?? []).enumerated()), id: \.offset) { _, name in
+                    Label(name, systemImage: "paperclip").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 44)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array((message.parts?.items ?? []).enumerated()), id: \.offset) { _, part in row(part) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private func row(_ part: SessionMessage.Part) -> some View {
+        switch part.type {
+        case "text":
+            MarkdownView(part.text ?? "").equatable()
+        case "steps":
+            Label { Text(part.steps).foregroundStyle(.secondary) } icon: { Image(systemName: "checkmark").foregroundStyle(.green) }
+                .font(.footnote)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 14))
+        case "failure":
+            Label(part.text ?? "Oturum hata verdi.", systemImage: "xmark.circle.fill").font(.callout).foregroundStyle(.red)
+        case "stopped":
+            Label("Durduruldu", systemImage: "stop.circle").font(.footnote).foregroundStyle(.secondary)
+        default:
+            EmptyView()
+        }
+    }
+}
+
+private struct UserBubble: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .textSelection(.enabled)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(Color.accentColor.opacity(0.22), in: UnevenRoundedRectangle(cornerRadii: LineRow.bubble))
+            .accessibilityLabel("Sen: \(text)")
+    }
+}
+
+/// A message the session does not show itself yet.
+private struct MailRow: View {
+    let mail: SessionMail
+    let isOnline: Bool
+    let onRetry: () -> Void
+    let onTakeBack: () -> Void
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            UserBubble(text: mail.text).opacity(mail.stage == .sent ? 1 : 0.6)
+            switch mail.stage {
+            case .waiting: Text(isOnline ? "Gönderiliyor" : "Bağlantı gelince gidecek").font(.caption).foregroundStyle(.secondary)
+            case .sent: EmptyView()
+            case .failed(let problem):
+                Text(problem).font(.caption).foregroundStyle(.red).multilineTextAlignment(.trailing)
+                HStack(spacing: 16) {
+                    Button("Düzenle", action: onTakeBack)
+                    Button("Yeniden dene", action: onRetry)
+                }
+                .font(.footnote.weight(.semibold))
+                .frame(minHeight: 44)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 44)
+    }
+}
+
+/// A view of its own, so typing does not draw the messages again.
+private struct SessionComposer: View {
+    @Bindable var chat: SessionChat
+    let isOnline: Bool
+
+    private var hasText: Bool { !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// A long title would not fit in the field.
+    private var placeholder: String {
+        chat.isGone ? "Bu oturum artık yok" : chat.panel.title.count <= 18 ? "\(chat.panel.title) oturumuna yaz" : "Bu oturuma yaz"
+    }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField(placeholder, text: $chat.draft, axis: .vertical)
+                .lineLimit(1...6)
+                .accessibilityIdentifier("session-composer")
+                .padding(.leading, 12)
+                .padding(.vertical, 11)
+            if chat.isRunning, !hasText {
+                RoundButton(title: "Oturumu durdur", symbol: "stop.fill", fill: .red, ink: .white, action: chat.stop)
+                    .disabled(!isOnline || chat.isStopping)
+                    .opacity(!isOnline || chat.isStopping ? 0.4 : 1)
+            } else {
+                SendButton(isSending: false, action: chat.write).disabled(!hasText).opacity(hasText ? 1 : 0.4)
+            }
+        }
+        .padding(8)
+        .glassEffect(.regular, in: .rect(cornerRadius: 32))
+        .disabled(chat.isGone)
+    }
+}

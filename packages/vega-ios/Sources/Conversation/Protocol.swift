@@ -123,6 +123,8 @@ struct StateMessage: Decodable {
     var files: Bool?
     /// Whether a session can be opened and answered here; absent from an older server.
     var sessionPanel: Bool?
+    /// Whether a session can be opened as a chat, written to and stopped; absent from an older server.
+    var sessions: Bool?
     /// Whether the server can send notices to this phone; absent from an older server.
     var phoneNotices: Bool?
     let nap: Nap?
@@ -131,7 +133,7 @@ struct StateMessage: Decodable {
     /// Absent from a server that cannot have speech heard for the phone.
     let voiceStages: VoiceStages?
 
-    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, sessionPanel, phoneNotices, nap, voiceStages }
+    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, sessionPanel, sessions, phoneNotices, nap, voiceStages }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -140,6 +142,7 @@ struct StateMessage: Decodable {
         reason = try fields.decodeIfPresent(String.self, forKey: .reason)
         files = try fields.decodeIfPresent(Bool.self, forKey: .files)
         sessionPanel = try fields.decodeIfPresent(Bool.self, forKey: .sessionPanel)
+        sessions = try fields.decodeIfPresent(Bool.self, forKey: .sessions)
         phoneNotices = try fields.decodeIfPresent(Bool.self, forKey: .phoneNotices)
         nap = try fields.decodeIfPresent(Nap.self, forKey: .nap)
         canNap = fields.contains(.nap)
@@ -274,6 +277,7 @@ enum ServerMessage {
     case sessions([SessionHost])
     /// The session the user opened, or what became of the answer given there.
     case session(SessionDetail)
+    case sessionDone(SessionDone)
     /// Every chat, the most recently used first; before the history of the active one.
     case chats(activeId: String, [ChatRow])
     case chatNotice(ChatNotice)
@@ -331,6 +335,7 @@ enum ServerMessage {
             ?? body(Withdrawn.self).flatMap { $0.card.status == "withdrawn" ? .workWithdrawn($0.card.id) : nil }
         case "sessions": body(Sessions.self).map { .sessions($0.hosts) }
         case "session": body(SessionDetail.self).map(Self.session)
+        case "session.done": body(SessionDone.self).map(Self.sessionDone)
         case "chats": body(Chats.self).map { .chats(activeId: $0.activeId, $0.chats.items) }
         case "chat.notice": body(ChatNotice.self).map(Self.chatNotice)
         case "pending": body(Pending.self).map { .pending($0.item) }
@@ -400,6 +405,11 @@ indirect enum ClientMessage {
     case openSession(SessionPlace)
     /// An answer as its card gives it, for what this session waits for.
     case replyInSession(SessionPlace, ClientMessage)
+    /// The session on the screen, one at a time, until `unwatchSession`.
+    case watchSession(SessionPlace)
+    case unwatchSession
+    case sendToSession(SessionMail)
+    case stopSession(SessionPlace)
     case setNotice(String, Bool)
     case mute(SessionPlace, Bool)
     /// What the owner looks at, which needs no notice: a session, or the chat without one.
@@ -466,6 +476,14 @@ indirect enum ClientMessage {
         case .replyInSession(let place, let answer):
             answer.body.filter { $0.key != "jobId" }
                 .merging(["type": "session.reply", "hostId": place.hostId, "sessionId": place.sessionId]) { $1 }
+        case .watchSession(let place):
+            ["type": "session.watch", "hostId": place.hostId, "sessionId": place.sessionId]
+        case .unwatchSession:
+            ["type": "session.unwatch"]
+        case .sendToSession(let mail):
+            ["type": "session.send", "hostId": mail.place.hostId, "sessionId": mail.place.sessionId, "messageId": mail.id, "text": mail.text]
+        case .stopSession(let place):
+            ["type": "session.stop", "hostId": place.hostId, "sessionId": place.sessionId]
         case .setNotice(let event, let isOn):
             ["type": "notices.set", "settings": [event: isOn]]
         case .mute(let place, let isMuted):

@@ -17,6 +17,8 @@ type Step = { id: string; text: string; status: string; steps?: Step[] };
 type Card = { id: string; title: string; status: string; startedAt: number; endedAt?: number; steps: Step[] };
 type Session = { id: string; title: string; status: string; parentID?: string; step?: string; updatedAt: number };
 type Opened = { lines: string[]; pending?: Item; failed?: 'unreachable'; message?: string };
+type Part = { type: 'text' | 'failure'; text: string } | { type: 'steps'; count: number; seconds: number } | { type: 'stopped' };
+type Said = { id: string; role: 'user'; at: number; text: string; files: string[] } | { id: string; role: 'assistant'; at: number; parts: Part[] };
 type SessionHost = { id: string; label: string; online: boolean; sessions: Session[] };
 type Muted = { hostId: string; sessionId: string };
 type Notice = { title: string; body: string; data: { kind: string; hostId: string; sessionId: string; itemId?: string; canReply?: boolean } };
@@ -27,17 +29,18 @@ type Outgoing =
   | { type: 'work'; cards: Card[] }
   | { type: 'work.card'; card: Card }
   | { type: 'sessions'; hosts: SessionHost[] }
-  | { type: 'session'; hostId: string; sessionId: string; hostLabel?: string; title?: string; status?: string; pending: Item | null; lines: string[]; failed?: string; message?: string; answer?: { itemId: string; result: string } }
+  | { type: 'session'; hostId: string; sessionId: string; hostLabel?: string; title?: string; status?: string; pending: Item | null; lines: string[]; failed?: string; message?: string; answer?: { itemId: string; result: string }; project?: string; hasOlder?: boolean; messages?: Said[] }
+  | { type: 'session.done'; hostId: string; sessionId: string; action: 'send' | 'stop'; messageId?: string; ok: boolean; message?: string }
   | { type: 'history'; lines: Line[] }
   | { type: 'jobs'; jobs: typeof jobs }
   | { type: 'pending'; item: Item | null }
   | { type: 'question'; item: Item | null }
   | { type: 'approve.request'; itemId: string }
-  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; sessionPanel: true; phoneNotices: boolean; nap: Nap | null }
+  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; sessionPanel: true; sessions?: boolean; phoneNotices: boolean; nap: Nap | null }
   | { type: 'notices'; settings: typeof noticeSettings; muted: Muted[] }
   | ({ type: 'transcript' } & Line);
 type Nap = { since: number; until?: number };
-type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; itemId?: string; name?: string; archived?: boolean; hostId?: string; sessionId?: string; settings?: Partial<typeof noticeSettings>; muted?: boolean };
+type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; itemId?: string; name?: string; archived?: boolean; hostId?: string; sessionId?: string; messageId?: string; settings?: Partial<typeof noticeSettings>; muted?: boolean };
 
 const port = Number(process.argv[2] ?? 3104);
 const LABEL = 'Deneme bilgisayarı';
@@ -139,6 +142,8 @@ const serveMedia = async (request: Request, id: string) => {
 const phones = new Set<ServerWebSocket>();
 const show = (body: Outgoing) => phones.forEach((phone) => phone.send(JSON.stringify(body)));
 let voiceState = 'asleep';
+// An older computer shows a session only in the panel.
+let hasChats = true;
 let nap: Nap | null = null;
 // Off until a scene asks for it, because the phone's question about notices would cover the other tests.
 let phoneNotices = false;
@@ -147,7 +152,7 @@ let noticeSettings = { asks: true, finished: true, failed: true, undelivered: tr
 let mutedSessions: Muted[] = [];
 const stateMessage = (name: string): Outgoing => {
   voiceState = name;
-  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, phoneNotices, nap };
+  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, sessions: hasChats || undefined, phoneNotices, nap };
 };
 const showNotices = () => show({ type: 'notices', settings: noticeSettings, muted: mutedSessions });
 const setState = (name: string) => show(stateMessage(name));
@@ -193,11 +198,42 @@ const waitsFor = (items: Item[], others: Session[] = []) => {
   waiting.forEach(({ id }, index) => opened.set(id, { lines: ['Ekranı küçük telefonda ölçtüm.', 'Düğme iki renkte de okunuyor, seçimi sana bırakıyorum.'], pending: items[index] }));
   showSessions([{ id: 'a', label: LABEL, online: true, sessions: [...waiting, ...others] }, { id: 'b', label: 'Ev sunucusu', online: true, sessions: [] }, { id: 'c', label: 'Oyun bilgisayarı', online: false, sessions: [] }]);
 };
-const sessionMessage = (hostId: string, sessionId: string, answer?: { itemId: string; result: string }): Outgoing => {
+const sessionMessage = (hostId: string, sessionId: string, answer?: { itemId: string; result: string }, chat?: { project: string; hasOlder: boolean; messages: Said[] }): Outgoing => {
   const host = hosts.find(({ id }) => id === hostId);
   const row = host?.sessions.find(({ id }) => id === sessionId);
   const { pending: item = null, ...rest } = opened.get(sessionId) ?? { lines: ['Üç dosya değişti, testlerin hepsi geçti.'] };
-  return { type: 'session', hostId, sessionId, hostLabel: host?.label, title: row?.title, status: row?.status, pending: item, ...rest, answer };
+  return { type: 'session', hostId, sessionId, hostLabel: host?.label, title: row?.title, status: row?.status, pending: item, ...rest, answer, ...chat };
+};
+// What was said in the sessions opened as a chat. Text `kop` is taken and then the line drops before the phone hears of it.
+const sessionTalk = new Map<string, Said[]>();
+let watched: Muted | null = null;
+let isLineCut = false;
+const saidIn = (sessionId: string) => {
+  const messages = sessionTalk.get(sessionId) ?? [
+    { id: 'm1', role: 'user', at: Date.now() - 400_000, text: 'Ödeme ekranını küçük telefonda da düzelt', files: ['ekran.png'] },
+    { id: 'm2', role: 'assistant', at: Date.now() - 390_000, parts: [{ type: 'steps', count: 12, seconds: 48 }, { type: 'text', text: RICH }] },
+    { id: 'm3', role: 'user', at: Date.now() - 60_000, text: 'Testleri de çalıştır', files: [] },
+    { id: 'm4', role: 'assistant', at: Date.now() - 50_000, parts: [{ type: 'steps', count: 3, seconds: 9 }, { type: 'text', text: 'Üç dosya değişti, testlerin hepsi geçti.' }] },
+  ];
+  sessionTalk.set(sessionId, messages);
+  return messages;
+};
+const showWatched = () => {
+  if (watched) show(sessionMessage(watched.hostId, watched.sessionId, undefined, { project: 'magaza', hasOlder: true, messages: saidIn(watched.sessionId) }));
+};
+const setStatus = (sessionId: string, status: string) => {
+  showSessions(hosts.map((host) => ({ ...host, sessions: host.sessions.map((row) => (row.id === sessionId ? { ...row, status, step: undefined, updatedAt: Date.now() } : row)) })));
+  showWatched();
+};
+const writeTo = async (sessionId: string, id: string, text: string) => {
+  const messages = saidIn(sessionId);
+  if (messages.some((message) => message.id === id)) return;
+  messages.push({ id, role: 'user', at: Date.now(), text, files: [] });
+  setStatus(sessionId, 'running');
+  if (text === 'uzun') return;
+  await Bun.sleep(2500);
+  messages.push({ id: `${id}a`, role: 'assistant', at: Date.now(), parts: [{ type: 'steps', count: 2, seconds: 3 }, { type: 'text', text: `Tamam: ${text}` }] });
+  setStatus(sessionId, 'done');
 };
 const settle = (sessionId: string) => {
   const session = opened.get(sessionId);
@@ -293,6 +329,7 @@ const scenes = {
   talk: () => { reset(); show({ type: 'work', cards: [] }); },
   work: () => { reset(); show({ type: 'work', cards: [card()] }); show({ type: 'sessions', hosts: sessionHosts().slice(1) }); },
   sub: () => { reset(); show({ type: 'work', cards: [subSessions()] }); showSessions(sessionHosts()); },
+  jobRow: () => { reset(); showSessions(sessionHosts()); show({ type: 'jobs', jobs: jobs.slice(0, 1).map((job) => ({ ...job, hostId: 'a' })) }); },
   longWork: () => { reset(); show({ type: 'work', cards: [card({ title: 'Küçük telefonlarda iki satıra sığmayan ödeme açıklamasını kısalt, satır aralığını aç ve öteki ekranlara da uygula', steps: [...steps, running('s4', 'Bütün ekranların küçük telefon ölçüsündeki görüntülerini tek tek karşılaştırıyor')] })] }); },
   error: () => { reset(); show({ type: 'work', cards: [card({ status: 'error', endedAt: Date.now(), steps: [...steps.slice(0, 2), { id: 's3', text: 'Makineye ulaşılamadı', status: 'error' }] })] }); },
   yesNo: () => askOwn('yes-no'),
@@ -312,6 +349,11 @@ const scenes = {
     waitsFor([item]);
     return notify({ title: 'Ödeme ekranı düzeni', body: item.title, data: { kind: 'question', hostId: 'a', sessionId: 'wait_0', itemId: item.id, canReply: true } });
   },
+  oldServer: () => { hasChats = false; setState('asleep'); },
+  newServer: () => { hasChats = true; sessionTalk.clear(); setState('asleep'); },
+  // The computer goes for a while; the phone keeps knocking.
+  lineCut: () => { isLineCut = true; phones.forEach((phone) => phone.close()); },
+  lineBack: () => { isLineCut = false; },
   sessionSettled: () => settle('wait_0'),
   sessionAway: () => {
     opened.set('wait_0', { lines: [], failed: 'unreachable', message: `${LABEL} şu an cevap vermiyor.` });
@@ -442,6 +484,26 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
       return say('narrator', message.decision === 'approve' ? `Onayın geldi, iş sürüyor. ${message.scope ?? 'once'} ${message.method}` : 'Reddettin, iş durdu.');
     case 'session.open':
       return send(sessionMessage(message.hostId ?? '', message.sessionId ?? ''));
+    case 'session.watch':
+      watched = { hostId: message.hostId ?? '', sessionId: message.sessionId ?? '' };
+      return showWatched();
+    case 'session.unwatch':
+      watched = null;
+      return;
+    case 'session.send': {
+      const { hostId = '', sessionId = '', messageId = '', text } = message;
+      if (text === 'olmaz') return send({ type: 'session.done', hostId, sessionId, action: 'send', messageId, ok: false, message: 'Oturum bu mesajı almadı.' });
+      const isNew = !saidIn(sessionId).some(({ id }) => id === messageId);
+      void writeTo(sessionId, messageId, text);
+      if (text === 'kop' && isNew) return ws.close();
+      return send({ type: 'session.done', hostId, sessionId, action: 'send', messageId, ok: true });
+    }
+    case 'session.stop': {
+      const { hostId = '', sessionId = '' } = message;
+      saidIn(sessionId).push({ id: `stop${Date.now()}`, role: 'assistant', at: Date.now(), parts: [{ type: 'stopped' }] });
+      setStatus(sessionId, 'stopped');
+      return send({ type: 'session.done', hostId, sessionId, action: 'stop', ok: true });
+    }
     case 'session.reply': {
       const { hostId = '', sessionId = '', itemId = '' } = message;
       const isWaiting = opened.get(sessionId)?.pending?.id === itemId;
@@ -482,7 +544,7 @@ Bun.serve({
       void scene();
       return new Response('ok\n');
     }
-    if (pathname === '/api/vega/ws' && server.upgrade(request)) return;
+    if (pathname === '/api/vega/ws' && !isLineCut && server.upgrade(request)) return;
     if (pathname.startsWith('/api/vega/media')) return serveMedia(request, decodeURIComponent(pathname.split('/')[4] ?? ''));
     switch (pathname) {
       case '/health':

@@ -12,7 +12,7 @@ struct VegaApp: App {
         WindowGroup {
             Group {
                 if let conversation {
-                    ChatScreen(conversation: conversation, onUnpair: unpair)
+                    HomeScreen(conversation: conversation, onUnpair: unpair)
                 } else {
                     PairingScreen(onPaired: paired)
                 }

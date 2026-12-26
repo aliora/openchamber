@@ -31,6 +31,7 @@ TEST_RUNNER_VEGA_PAIRING_LINK="$(cat /tmp/vega-link)" xcodebuild -project Vega.x
 The folder holds the sample files of the media scenes; without it they show files that are gone.
 
 `testSessionPanel` answers from the list of sessions, dark or large with the same prefix.
+`testSessionChat` reads, writes to, stops and decides in a session, through a dropped line, with the same prefix.
 
 `testQuestionCards` shows every kind of question card and what is left of it, dark or large with the same prefix.
 
@@ -155,6 +156,13 @@ are listed in the script; `story` plays a whole piece of work from the question 
   server reads the machine again before it takes an answer. The sheet goes back to the list only when it says `sent`; a
   request answered elsewhere is told as such. The pill over the chat opens the session itself when only one waits.
   With a server that leaves `sessionPanel` out of its state, a tap opens the OpenChamber app as before.
+- With `sessions` in the state, a session that waits for nothing opens as a full chat (`SessionChat`), and so do the panel's
+  button, Vega's work row and a tapped notice. It never mixes with Vega's chat. Leaving it returns to the list if it
+  was opened there. A server without `sessions` keeps the panel.
+- What is written to a session waits in `SessionOutbox`, which outlives the screen but not the app. A message keeps its id
+  and goes again after a drop until its machine has it, so it appears once. An answer to a question or a permission is
+  never kept for later: it is given to what waits now.
+- A drop or an unreachable machine leaves the last messages on the screen with the time they were read.
 - The app sends the `notices` capability. When the state says `phoneNotices`, it asks for permission once and registers its
   address with a key of its own at `/api/push/apns-token` on every connection. Apple carries only sealed words: the
   extension opens them, and a notice it cannot open keeps the general sentence. Unpairing takes the address and the key back.

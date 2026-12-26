@@ -559,7 +559,11 @@ final class VegaUITests: XCTestCase {
         shoot("\(name)-bildirim-izin")
         notice.tap()
         XCTAssert(app.staticTexts["Geri alınamaz"].waitForExistence(timeout: 20))
+        XCTAssert(app.textFields["session-composer"].exists)
+        let options = app.navigationBars.buttons["Seçenekler"]
+        options.tap()
         app.buttons["Bildirimleri sustur"].tap()
+        options.tap()
         XCTAssert(app.buttons["Bildirimleri aç"].waitForExistence(timeout: 5))
         shoot("\(name)-bildirim-oturumu")
 
@@ -577,7 +581,7 @@ final class VegaUITests: XCTestCase {
         springboard.buttons["Gönder"].tap()
         XCTAssertFalse(springboard.staticTexts["Cevap gitmedi"].waitForExistence(timeout: 6))
         app.activate()
-        XCTAssert(app.staticTexts["Çalışıyor · Deneme bilgisayarı"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssert(app.staticTexts["Çalışıyor"].firstMatch.waitForExistence(timeout: 10))
     }
 
     /// What a session of the list waits for is answered in the same sheet. The shots carry `VEGA_SHOT_PREFIX`.
@@ -594,6 +598,8 @@ final class VegaUITests: XCTestCase {
         let list = app.navigationBars["Oturumlar"]
         let send = app.buttons["send-answers"]
 
+        // An older computer has no chat to open, so its finished sessions open here too.
+        try show("oldServer")
         try show("sessionQuestion")
         app.buttons["1 iş seni bekliyor"].tap()
         XCTAssert(send.waitForExistence(timeout: 10))
@@ -643,7 +649,119 @@ final class VegaUITests: XCTestCase {
         app.navigationBars.buttons["Oturumlar"].tap()
         XCTAssert(row("Eski yedekler, Seni bekliyor").waitForExistence(timeout: 5))
         app.buttons["Kapat"].tap()
+        try show("newServer")
         try show("talk")
+    }
+
+    /// A session opened as a chat: read, written to through a drop, stopped, and decided. The shots carry `VEGA_SHOT_PREFIX`.
+    func testSessionChat() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "acik"
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        continueAfterFailure = false
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        let list = app.navigationBars["Oturumlar"]
+
+        try show("newServer")
+        try show("sub")
+        app.buttons["Seçenekler"].tap()
+        app.buttons["Oturumlar"].tap()
+        XCTAssert(list.waitForExistence(timeout: 10))
+        let done = row("Test yardımcısı")
+        if !done.isHittable { app.collectionViews.firstMatch.swipeUp() }
+        done.tap()
+        XCTAssert(line("Üç dosya değişti, testlerin hepsi geçti.").waitForExistence(timeout: 10))
+        XCTAssert(app.staticTexts["3 adım · 0:09"].exists)
+        sleep(1)
+        shoot("\(name)-sohbet")
+        app.scrollViews.firstMatch.swipeDown(velocity: .fast)
+        app.scrollViews.firstMatch.swipeDown(velocity: .fast)
+        sleep(1)
+        shoot("\(name)-sohbet-basi")
+
+        tell("Rapora ekle")
+        XCTAssert(line("Tamam: Rapora ekle").waitForExistence(timeout: 10))
+        XCTAssertEqual(said("Rapora ekle"), 1)
+
+        // Taken, and the line dropped before the phone heard of it.
+        tell("kop")
+        XCTAssert(line("Tamam: kop").waitForExistence(timeout: 30))
+        XCTAssertEqual(said("kop"), 1)
+
+        try show("lineCut")
+        XCTAssert(line("Bağlantı yok, son hâli").waitForExistence(timeout: 20))
+        tell("sonra")
+        XCTAssert(app.staticTexts["Bağlantı gelince gidecek"].waitForExistence(timeout: 5))
+        sleep(1)
+        shoot("\(name)-sohbet-baglanti-yok")
+        try show("lineBack")
+        XCTAssert(line("Tamam: sonra").waitForExistence(timeout: 60))
+        XCTAssertEqual(said("sonra"), 1)
+        XCTAssertFalse(app.staticTexts["Bağlantı gelince gidecek"].exists)
+
+        tell("olmaz")
+        XCTAssert(app.staticTexts["Oturum bu mesajı almadı."].waitForExistence(timeout: 10))
+        shoot("\(name)-sohbet-iletilmedi")
+        app.buttons["Düzenle"].tap()
+        XCTAssertEqual(app.textFields["session-composer"].value as? String, "olmaz")
+        app.textFields["session-composer"].typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue)
+
+        tell("uzun")
+        let stop = app.buttons["Oturumu durdur"]
+        XCTAssert(stop.waitForExistence(timeout: 10))
+        sleep(1)
+        shoot("\(name)-sohbet-calisiyor")
+        stop.tap()
+        XCTAssert(app.staticTexts["Durduruldu"].waitForExistence(timeout: 10))
+        XCTAssert(stop.waitForNonExistence(timeout: 5))
+        shoot("\(name)-sohbet-durdu")
+
+        // Back leads to the list it was opened from.
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(list.waitForExistence(timeout: 10))
+        app.buttons["Kapat"].tap()
+        XCTAssert(list.waitForNonExistence(timeout: 5))
+
+        try show("sessionPermission")
+        app.buttons["1 iş seni bekliyor"].tap()
+        XCTAssert(app.staticTexts["Geri alınamaz"].waitForExistence(timeout: 10))
+        reach(app.buttons["Sohbeti aç"])
+        XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 10))
+        XCTAssert(app.buttons["Reddet"].waitForExistence(timeout: 10))
+        sleep(1)
+        shoot("\(name)-sohbet-izin")
+        reach(app.buttons["Reddet"])
+        XCTAssert(app.buttons["Reddet"].waitForNonExistence(timeout: 10))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(list.waitForExistence(timeout: 10))
+        app.buttons["Kapat"].tap()
+        XCTAssert(list.waitForNonExistence(timeout: 5))
+
+        // A line of Vega's own work opens the chat over the talk.
+        try show("jobRow")
+        let job = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Ödeme ekranı düzeni'")).firstMatch
+        XCTAssert(job.waitForExistence(timeout: 10))
+        job.tap()
+        XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 10))
+        XCTAssert(app.staticTexts["Çalışıyor"].firstMatch.waitForExistence(timeout: 10))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(app.textFields["session-composer"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(list.exists)
+        try show("talk")
+    }
+
+    private func tell(_ text: String) {
+        app.textFields["session-composer"].tap()
+        app.textFields["session-composer"].typeText(text)
+        app.buttons["Gönder"].tap()
+    }
+
+    private func said(_ text: String) -> Int {
+        app.staticTexts.matching(NSPredicate(format: "label == %@", "Sen: \(text)")).count
     }
 
     private func reach(_ button: XCUIElement) {

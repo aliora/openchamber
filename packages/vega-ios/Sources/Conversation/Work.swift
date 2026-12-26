@@ -116,6 +116,10 @@ struct SessionDetail: Decodable, Equatable {
     var status: WorkStatus?
     var pending: PendingItem?
     var lines: [String]?
+    /// Only on a watched session, together with `messages` and `hasOlder`.
+    var project: String?
+    var messages: Lossy<SessionMessage>?
+    var hasOlder: Bool?
     /// Why there is nothing to show; `missing` when the session is gone.
     var failed: String?
     var message: String?
@@ -158,4 +162,54 @@ extension WorkCount {
         }
         self.init(active: count(\.isActive), waiting: count { $0 == .waiting })
     }
+}
+
+/// One message of a session: a prompt, or everything the session said until the next one.
+struct SessionMessage: Codable, Equatable, Identifiable {
+    /// `text`, `steps`, `failure` or `stopped`; one from a newer server is not shown.
+    struct Part: Codable, Equatable {
+        let type: String
+        var text: String?
+        var count: Int?
+        var seconds: Double?
+
+        /// "12 adım · 0:48"
+        var steps: String {
+            let time = seconds.flatMap { $0 < 1 ? nil : Duration.seconds($0).formatted(.time(pattern: $0 < 3600 ? .minuteSecond : .hourMinuteSecond)) }
+            return ["\(count ?? 1) adım", time].compactMap { $0 }.joined(separator: " · ")
+        }
+    }
+
+    let id: String
+    let role: String
+    var text: String?
+    var files: [String]?
+    var parts: Lossy<Part>?
+
+    var isUser: Bool { role == "user" }
+}
+
+/// A message written to a session, kept until its machine has it.
+struct SessionMail: Equatable, Identifiable {
+    enum Stage: Equatable {
+        case waiting
+        /// The machine has it; the session's own copy is on its way.
+        case sent
+        case failed(String)
+    }
+
+    let id: String
+    let place: SessionPlace
+    let text: String
+    var stage = Stage.waiting
+}
+
+/// What became of a message or a stop.
+struct SessionDone: Decodable, Equatable {
+    let hostId: String
+    let sessionId: String
+    let action: String
+    var messageId: String?
+    let ok: Bool
+    var message: String?
 }

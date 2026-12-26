@@ -46,6 +46,10 @@ final class Conversation {
     private(set) var hosts: [SessionHost] = []
     /// The session opened in the list.
     private(set) var panel: SessionPanel? { didSet { reportScreen() } }
+    /// The session opened as a full screen, instead of the panel.
+    private(set) var session: SessionChat? { didSet { reportScreen() } }
+    /// Silent about a drop: the message itself shows that it waits.
+    @ObservationIgnored private(set) lazy var sessionOutbox = SessionOutbox { [weak self] in self?.connection.send($0) ?? false }
     /// Nil with a host that cannot send notices to the phone.
     private(set) var notices: NoticeChoices?
     /// Where the last tapped notice led.
@@ -56,6 +60,8 @@ final class Conversation {
     private(set) var answeredInPanel = 0
     /// False with a host that cannot open a session yet.
     private(set) var canOpenSessions = false
+    /// False with a host that shows a session only in the panel.
+    private(set) var canChatWithSessions = false
     /// What a job asks.
     private(set) var question: PendingItem?
     /// What Vega itself asks in this chat.
@@ -226,7 +232,8 @@ final class Conversation {
         }
         ChatStore.forget()
         ownQuestion = nil
-        panel = nil
+        (panel, session) = (nil, nil)
+        sessionOutbox.clear()
         phone.forget()
         player.stop()
         outbox.clear()
@@ -284,10 +291,28 @@ final class Conversation {
 
     func closeSession() { panel = nil }
 
+    /// False when the host cannot show it as a chat.
+    func openSessionChat(_ place: SessionPlace, fromList: Bool = false) -> Bool {
+        guard canChatWithSessions else { return false }
+        guard session?.place != place else { return true }
+        panel = nil
+        session = SessionChat(place: place, row: row(place), approval: approval.another(), outbox: sessionOutbox) { [weak self] in self?.connection.send($0) ?? false }
+        session?.cameFromList = fromList
+        return true
+    }
+
+    /// Back leads to where the session was opened.
+    func closeSessionChat() {
+        guard let closing = session else { return }
+        closing.close()
+        session = nil
+        if closing.cameFromList { visit = NoticeVisit(showsSessions: true) }
+    }
+
     /// Like its card in the chat, it silences Vega.
     func answerInPanel(_ item: PendingItem, _ answers: QuestionAnswers) {
         interrupt()
-        panel?.answer(item, answers)
+        (session?.panel ?? panel)?.answer(item, answers)
     }
 
     private func row(_ place: SessionPlace) -> SessionRow? {
@@ -311,13 +336,19 @@ final class Conversation {
     private func followTapped() {
         guard let target = tapped else { return }
         if target.kind == "undelivered" {
+            // Vega's own chat is behind it.
+            session?.close()
+            session = nil
             draft = target.draft
         } else {
             guard isOnline, canOpenSessions else { return }
-            if let hostId = target.hostId, let sessionId = target.sessionId { _ = openSession(SessionPlace(hostId: hostId, sessionId: sessionId)) }
+            if let hostId = target.hostId, let sessionId = target.sessionId {
+                let place = SessionPlace(hostId: hostId, sessionId: sessionId)
+                if !openSessionChat(place) { _ = openSession(place) }
+            }
         }
         tapped = nil
-        visit = NoticeVisit(showsSessions: target.kind != "undelivered")
+        visit = NoticeVisit(showsSessions: target.kind != "undelivered" && session == nil)
     }
 
     func isMuted(_ place: SessionPlace) -> Bool { notices?.muted.contains(place) == true }
@@ -333,7 +364,7 @@ final class Conversation {
     }
 
     private func reportScreen() {
-        if notices != nil { connection.send(.onScreen(isInForeground, panel?.place)) }
+        if notices != nil { connection.send(.onScreen(isInForeground, session?.place ?? panel?.place)) }
     }
 
     // MARK: - The chats
@@ -517,6 +548,7 @@ final class Conversation {
         isRegistered = false
         outbox.cameOnline()
         panel?.lineCameBack()
+        session?.lineCameBack()
     }
 
     func receive(_ frame: SocketFrame) {
@@ -552,8 +584,12 @@ final class Conversation {
         case .sessions(let hosts):
             sessionsChanged(hosts)
         case .session(let detail):
+            session?.receive(detail)
             panel?.receive(detail)
             if panel?.isDone == true { (panel, answeredInPanel) = (nil, answeredInPanel + 1) }
+        case .sessionDone(let done):
+            sessionOutbox.receive(done)
+            session?.receive(done)
         case .chats(let activeId, let chats):
             chatsChanged(chats, activeId: activeId)
         case .chatNotice(let notice):
@@ -603,6 +639,7 @@ final class Conversation {
         voiceStages = state.voiceStages
         canSendFiles = state.files == true
         canOpenSessions = state.sessionPanel == true
+        canChatWithSessions = state.sessions == true
         if state.phoneNotices != true { notices = nil }
         followTapped()
         if nap == nil, state.nap != nil {
@@ -615,6 +652,7 @@ final class Conversation {
         voiceProblem = state.voiceAvailable ? nil : state.reason ?? "Ses şu an kapalı."
         if mustResend {
             mustResend = false
+            sessionOutbox.lineCameBack()
             for utterance in spoken.undelivered { connection.send(.utterance(utterance, final: true)) }
         }
         guard isInCall else { return }
