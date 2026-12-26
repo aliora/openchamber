@@ -90,8 +90,9 @@ are listed in the script; `story` plays a whole piece of work from the question 
   headset that offers nothing but the hands-free profile gets a phone call's sound.
 - With headphones, and on phones that offer echo cancelled input, the user can speak over Vega. On the speaker of the
   others, such as iPhone 14, the microphone would hear her, so the two take turns (`TurnTaking`): while she speaks no
-  sound reaches dictation or a service, the screen says so, and "Sustur" on the screen, the lock screen and the island
-  stops her. What was said meanwhile is lost.
+  sound reaches dictation or a service, and a tap on the cube, or "Sustur" on the lock screen and the island, stops her.
+  The line under the cube says so. What was said meanwhile is lost.
+- The cube stands in the middle of the call panel, and the panel keeps its height whatever Vega does, so no button moves.
 - The microphone opens 0.15 s after her last sample plus the output's latency. For another 0.15 s sound cannot begin a
   sentence, but it is kept as the beginning of one. Within a turn the pauses do not open it, up to 2.5 s.
 - iOS does not tell a Bluetooth speaker or a car from headphones. `EchoWatch` compares the microphone with Vega's voice.
