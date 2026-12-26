@@ -10,6 +10,7 @@ import { createChats } from './chats.js';
 import { createConversationLog } from './conversation-log.js';
 import { createFallbackVoiceSession } from './fallback-voice.js';
 import { createJobStore } from './jobs.js';
+import { OWN_WORK_PHRASES } from './narrator-phrases.js';
 import { createSpeechOut } from './speech-out.js';
 import { ACK_LINES } from './spoken-reply.js';
 import { VoiceServiceError } from './voice-service.js';
@@ -505,7 +506,7 @@ describe('work of a chat that is not on the screen', () => {
     expect(client.screen()).toEqual([]);
   }, 10_000);
 
-  it('has no line in between until the user is back in its chat', async () => {
+  it('promises the result once, when the user is back in its chat', async () => {
     const { ask, call, move, event, voice, chats } = await setup({ capabilities: APP, talker: handingTalker() });
     await call();
     const first = chats.activeId;
@@ -522,7 +523,12 @@ describe('work of a chat that is not on the screen', () => {
       expect(voice.spoken).toHaveLength(said);
       await move('chat.open', { id: first });
       await vi.advanceTimersByTimeAsync(65_000);
-      expect(voice.spoken.slice(said)).toEqual([expect.stringContaining('dakikadır sürüyor')]);
+      expect(voice.spoken.slice(said)).toEqual([expect.toSatisfy((text) => OWN_WORK_PHRASES.long.includes(text))]);
+      await move('chat.new');
+      await vi.advanceTimersByTimeAsync(5000);
+      await move('chat.open', { id: first });
+      await vi.advanceTimersByTimeAsync(200_000);
+      expect(voice.spoken).toHaveLength(said + 1);
     } finally {
       vi.useRealTimers();
     }

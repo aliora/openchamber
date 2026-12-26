@@ -222,7 +222,6 @@ export function createBroker({
   let lastUserSpeechAt = -Infinity;
   let userTurnEndedAt = -Infinity;
   let sleepTimer = null;
-  let lastSoundAt = -Infinity;
   let ownerGoneTimer = null;
   let bufferedAudio = [];
   const injectQueue = [];
@@ -826,8 +825,6 @@ export function createBroker({
     setTimeout: (fn, ms) => timers.setTimeout(fn, ms),
     clearTimeout: (timer) => timers.clearTimeout(timer),
     say: (text, { kind } = {}) => injectText(sanitizeSpeech(text).text, { role: 'narrator', wakes: !BACKGROUND_LINE_KINDS.has(kind), kind, asks: kind === 'question' && lastRead?.kind === 'form' ? lastRead.itemId : undefined }),
-    lastHeardAt: () => lastSoundAt,
-    runningStep: () => desk.cardsOf(chats?.activeId).runningStep(),
     isQuiet: () => isQuiet() && (!ownerHears() || (voiceLive() && !pendingTurn && !heldTurn && !currentPending())),
   });
 
@@ -972,7 +969,6 @@ export function createBroker({
       checkGrounding();
       if (dropModelAudio) return;
       modelSpeaking = true;
-      lastSoundAt = now();
       if (turnUtterance) soundBegan(turnUtterance, turnSource);
       if (state !== 'speaking') setState('speaking');
       if (owner?.readyState === 1) owner.send(chunk);
@@ -1814,9 +1810,9 @@ export function createBroker({
 
   /** The user is back at work that went on without them, after a nap or in another chat. */
   const narrateOpenWork = () => {
-    const startedAt = desk.cardsOf(chats?.activeId).openSince();
-    if (nap.current() || state === 'asleep' || !brainRequestId || !startedAt) return;
-    if (ownerHears() && ownerTurn(chats?.activeId).isOwners) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true, startedAt });
+    const work = desk.cardsOf(chats?.activeId).openWork();
+    if (nap.current() || state === 'asleep' || !brainRequestId || !work) return;
+    if (ownerHears() && ownerTurn(chats?.activeId).isOwners) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true, workId: work.id, startedAt: work.startedAt });
   };
 
   /** In order, so that work taken back is stopped before the work that takes its place is sent. */
@@ -1898,7 +1894,7 @@ export function createBroker({
     brainTurn = utterance;
     const workId = cards.open(sentence);
     if (utterance) utterance.workId = workId;
-    narrator.requestStarted(requestId, { acknowledged: true, ownWork: ownerHears() });
+    narrator.requestStarted(requestId, { acknowledged: true, ownWork: ownerHears(), workId });
     settleState();
     void sendToBrain(target, task, utterance).catch(async (error) => {
       if (utterance?.joined) return;
@@ -2027,7 +2023,7 @@ export function createBroker({
     const asked = openQuestions.current(chats?.here);
     if (asked?.form?.form.id === asking.form.id) openQuestions.close(chats?.here, asked.id);
     desk.cards.toolFinished(formStep(asking));
-    if (isLive && brainWorks() && ownerHears() && !nap.current()) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true });
+    if (isLive && brainWorks() && ownerHears() && !nap.current()) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true, workId: desk.cards.openWork()?.id });
     settleState();
   };
 
@@ -2181,7 +2177,7 @@ export function createBroker({
         // A second task waits in the session until the first is done, and that end closed the request.
         if (ownerHears() && !brainRequestId) {
           brainRequestId = nextId('brain');
-          if (ownerTurn().isOwners && !nap.current()) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true });
+          if (ownerTurn().isOwners && !nap.current()) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true, workId: desk.cards.openWork()?.id });
         }
         settleState();
         return;

@@ -688,10 +688,11 @@ capability ends the nap, because its call button is the only one it has.
   starts does not count.
 - While the brain works for such a client, the narrator says few lines
   (`ownWork`): the step after 10 s when it reads files or logs or connects to a
-  machine, once after 25 s that the work goes on, and later a changed step, 30 s
-  or more after the line before it. When nothing at all was heard for 40 s (60 s once
-  the work is 2 minutes old, 90 s after 5 minutes), `formatWait` says the step running
-  now and how long the work has taken. They wait while the user speaks, while the fast session answers
+  machine, once after 25 s that the work goes on and that its result will be told,
+  and later a changed step, 30 s or more after the line before it. The promise is
+  said once per work (`workId`), also after a nap, a question or a return to its
+  chat, and no line says how long the work has taken.
+  They wait while the user speaks, while the fast session answers
   and while a permission or question is open. The end of the work, `interrupt` and
   work taken back cancel them; one not heard yet is not said before the answer.
 - Handed-over work starts once the answer is heard, or at once when nothing
@@ -857,15 +858,15 @@ pools tied to real events can be tested for honesty (`BANNED_PATTERNS`) and for
 repetition. There is no "found it" cluster: v1 cannot tell whether the job found
 what was asked, so it never claims to.
 
-### Why handed-over work is not silent
+### Why handed-over work says one promise and then stays silent
 
 The state `thinking` is only visible, and the user of a voice client often does
 not look at the screen: work of a minute or more sounded like a lost connection.
 The lines for other jobs were too many for this. "Çalışıyor." and "Yeni bir adıma
-geçti." say nothing about the work, so `OWN_WORK_PHRASES` has no such lines. One command of
-minutes brings no new step, so the limit on silence counts from the last sound the
-user heard and does not wait for an event. Its line holds only what is known: the step
-the card shows and the time passed, rounded down.
+geçti." say nothing about the work, so `OWN_WORK_PHRASES` has no such lines. A line
+with the time passed every 40 to 90 s was tried and removed: the user found it
+tiring. One command of minutes is therefore one promise that the result will be told,
+and then silence until a new kind of step or the result.
 
 ### Why injection uses `clientContent` with a `realtimeInput.text` fallback
 
