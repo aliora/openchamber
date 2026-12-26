@@ -516,7 +516,7 @@ final class VegaUITests: XCTestCase {
         }
         XCTAssert(send.isEnabled)
         shoot("\(name)-cok-secim")
-        for _ in 0..<4 where !send.isHittable { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
+        for _ in 0..<4 where send.frame.maxY > app.textFields["composer"].frame.minY { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
         send.tap()
         XCTAssert(line("Vega: Yanıtın iletildi: Mavi, Ödeme, Ayarlar").waitForExistence(timeout: 5))
         shoot("\(name)-cok-cevaplandi")
