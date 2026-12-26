@@ -11,6 +11,8 @@ const RESET = /resets\s+(?:(\w{3})\s+(\d{1,2})\s+at\s+)?(\d{1,2})(?::(\d{2}))?\s
 const MONTHS = { jan: 'Ocak', feb: 'Şubat', mar: 'Mart', apr: 'Nisan', may: 'Mayıs', jun: 'Haziran', jul: 'Temmuz', aug: 'Ağustos', sep: 'Eylül', oct: 'Ekim', nov: 'Kasım', dec: 'Aralık' };
 const MAX_DETAIL_CHARS = 80;
 const RECENT_RECORDS = 3;
+// Engines other than Claude Code, by the name their account goes by.
+const ENGINE_NAMES = { codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode' };
 
 const pad = (value) => String(value).padStart(2, '0');
 
@@ -33,17 +35,19 @@ export const failureDetail = (text) => {
 
 /**
  * What went wrong, said in one short Turkish sentence: what happened, when it clears, what can be done.
+ * `engine` is whose account failed, Claude's when it is not known.
  * `kind` is quota | auth | unreachable | timeout | stopped | permission | failed.
  */
-export function describeFailure(message, { hostLabel } = {}) {
+export function describeFailure(message, { hostLabel, engine } = {}) {
   const text = String(message ?? '');
+  const other = ENGINE_NAMES[engine];
   if (QUOTA.test(text)) {
     const resetsAt = parseReset(text);
     const windowName = WEEKLY.test(text) ? 'haftalık' : '5 saatlik';
     const when = resetsAt ? `${resetsAt} itibarıyla yenileniyor` : 'ne zaman yenileneceğini söylemedi';
-    return { kind: 'quota', resetsAt, line: `Claude'un ${windowName} kotası doldu; ${when}.` };
+    return { kind: 'quota', resetsAt, line: `${other ? `${other} hesabının` : `Claude'un ${windowName}`} kotası doldu; ${when}.` };
   }
-  if (AUTH.test(text)) return { kind: 'auth', resetsAt: null, line: 'Claude hesabının girişi düşmüş; ekrandan yeniden giriş yapman lazım.' };
+  if (AUTH.test(text)) return { kind: 'auth', resetsAt: null, line: `${other ?? 'Claude'} hesabının girişi düşmüş; ekrandan yeniden giriş yapman lazım.` };
   if (UNREACHABLE.test(text)) {
     const where = hostLabel ? `${hostLabel} makinesine` : 'Makineye';
     return { kind: 'unreachable', resetsAt: null, line: `${where} ulaşamıyorum; kapalı olabilir ya da ağ yok.` };

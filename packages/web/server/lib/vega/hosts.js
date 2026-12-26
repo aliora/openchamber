@@ -117,7 +117,11 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     host.online = true;
     const text = await response.text();
     const data = text ? JSON.parse(text) : null;
-    if (!response.ok) throw new Error(`${host.label}: ${data?.error ?? data?.message ?? `HTTP ${response.status}`}`);
+    if (!response.ok) {
+      const error = new Error(`${host.label}: ${data?.error ?? data?.message ?? `HTTP ${response.status}`}`);
+      error.tag = data?._tag;
+      throw error;
+    }
     return data;
   };
 
@@ -329,6 +333,11 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
 
     setSessionAccount(hostId, sessionId, accountId) {
       return request(hostOf(hostId), 'POST', `/api/session/${encodeURIComponent(sessionId)}/account`, { accountId });
+    },
+
+    /** A prompt under the id its writer gave it: the session refuses the same id a second time with a `ConflictError`. */
+    promptSession(hostId, sessionId, { id, text }) {
+      return request(hostOf(hostId), 'POST', `/api/session/${encodeURIComponent(sessionId)}/prompt`, { id, text });
     },
 
     /** Stops the turn a session is running; the session stays usable. */

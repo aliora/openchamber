@@ -29,6 +29,7 @@ import { chatCommand, chatToOpen } from './chat-commands.js';
 import { answeredPairs, formReply, matchOption, questionInWords, questionItem, questionsOfForm, takeQuestion } from './questions.js';
 import { compareReading } from './read-drift.js';
 import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
+import { createOpenSessions } from './open-sessions.js';
 import { createPhoneNotices } from './phone-notices.js';
 import { createSessionList, describeRow } from './session-list.js';
 import { createSessionPanel } from './session-panel.js';
@@ -322,6 +323,7 @@ export function createBroker({
       files: Boolean(media),
       nap: nap.current(),
       sessionPanel: true,
+      sessions: true,
       phoneNotices: Boolean(phoneNotices),
       voiceAvailable,
       voiceEngine: engine,
@@ -2643,7 +2645,13 @@ export function createBroker({
     return maskSecrets(speech || screen).trim();
   };
 
-  const describePanel = { row: describeRow, pending: panelItem, line: shownLine };
+  /** The same words in full, for the session's own chat: what is for the screen follows what is said. */
+  const wholeText = (text) => {
+    const { speech, screen } = splitReply(takeQuestion(takePage(takeFiles(text ?? '').text).text).text);
+    return maskSecrets([speech, screen].filter(Boolean).join('\n\n'));
+  };
+
+  const describePanel = { row: describeRow, pending: panelItem, line: shownLine, text: wholeText, prompt: maskSecrets };
 
   const phoneNotices = sendPhonePush
     ? createPhoneNotices({
@@ -2679,6 +2687,8 @@ export function createBroker({
     });
 
   const openSession = async (ws, { hostId, sessionId }) => send(ws, await panelFor(ws).read({ hostId, sessionId }));
+
+  const openSessions = createOpenSessions({ read: (ws, place) => panelFor(ws).readChat(place), send, timers });
 
   const answerSession = async (ws, message) => {
     send(ws, await panelFor(ws).answer(message));
@@ -2920,6 +2930,7 @@ export function createBroker({
     if (event?.type) {
       sessionList.onEvent(hostId, event);
       phoneNotices?.onEvent(hostId, event);
+      openSessions.onEvent(hostId, sessionId, event.type);
     }
     if (event?.type && sessionId) followWork(hostId, sessionId, { type: event.type, data });
     const parentId = event?.type === 'session.created' ? (data.info?.parentID ?? data.parentID) : undefined;
@@ -3031,6 +3042,7 @@ export function createBroker({
 
   const refreshHostJobs = async (hostId) => {
     sessionList.hostChanged(hostId);
+    openSessions.hostChanged(hostId);
     for (const job of jobs.list()) {
       if (job.hostId !== hostId || (job.status !== 'running' && job.status !== 'waiting')) continue;
       try {
@@ -3175,6 +3187,18 @@ export function createBroker({
         return;
       case 'session.reply':
         void answerSession(ws, message);
+        return;
+      case 'session.watch':
+        void openSessions.open(ws, message);
+        return;
+      case 'session.unwatch':
+        openSessions.close(ws);
+        return;
+      case 'session.send':
+        void panelFor(ws).send(message).then((done) => send(ws, done));
+        return;
+      case 'session.stop':
+        void panelFor(ws).stop(message).then((done) => send(ws, done));
         return;
       case 'notices.screen':
         phoneNotices?.screen(ws, message);
@@ -3677,6 +3701,7 @@ export function createBroker({
       ws.on('close', () => {
         clients.get(ws)?.hearing?.drop();
         phoneNotices?.clientLeft(ws);
+        openSessions.close(ws);
         clients.delete(ws);
         if (owner !== ws) return;
         dropGrant('owner-gone');
@@ -3712,6 +3737,7 @@ export function createBroker({
       narrator.dispose();
       jobSteps.dispose();
       sessionList.dispose();
+      openSessions.dispose();
       sessionWatch.sleep();
       nap.dispose();
       phoneBridge.dispose();

@@ -26,7 +26,7 @@ const setup = ({ forms = [], permissions = [], rows = [{ id: 'ses_1', directory:
       if (down) throw new Error('MSI is unreachable: fetch failed');
       return rows.find(({ id }) => id === sessionId) ?? null;
     },
-    describe: { row: () => ({ title: 'Boss tasarımı', status: 'waiting' }), pending: (_host, _session, { kind, id }) => ({ kind, id }), line: (text) => text },
+    describe: { row: () => ({ title: 'Boss tasarımı', status: 'waiting' }), pending: (_host, _session, { kind, id }) => ({ kind, id }), line: (text) => text, text: (text) => text, prompt: (text) => text },
     reply,
   });
   return { panel, reply, waiting, hosts };
@@ -92,5 +92,62 @@ describe('an answer given in the list', () => {
     const { panel, reply } = setup(waiting);
     expect(await panel.answer({ ...HERE, ...answer })).toMatchObject({ answer: { result: 'failed' } });
     expect(reply).not.toHaveBeenCalled();
+  });
+});
+
+describe('a session opened as a chat', () => {
+  const withWords = (options) => {
+    const env = setup(options);
+    const waiting = env.hosts.getJson.getMockImplementation();
+    env.hosts.getJson.mockImplementation(async (host, route) =>
+      route.includes('/message?') ? { data: [{ id: 'msg_1', type: 'user', time: { created: 1 }, text: 'Başla' }], cursor: { next: null } } : waiting(host, route),
+    );
+    env.hosts.promptSession = vi.fn(async () => ({}));
+    env.hosts.interruptSession = vi.fn(async () => ({ interrupted: true }));
+    return env;
+  };
+  const message = { ...HERE, messageId: 'msg_a1', text: 'Devam et' };
+
+  it('brings the messages, the project and what it waits for', async () => {
+    const { panel } = withWords({ permissions: [PERMISSION] });
+    expect(await panel.readChat(HERE)).toMatchObject({ type: 'session', project: 'iş', status: 'waiting', pending: { id: 'p-1' }, messages: [{ id: 'msg_1', text: 'Başla' }], hasOlder: false });
+  });
+
+  it('says so when its messages cannot be read, so the phone keeps the ones it has', async () => {
+    const { panel, hosts } = withWords();
+    hosts.getJson.mockRejectedValue(new Error('MSI is unreachable: fetch failed'));
+    const session = await panel.readChat(HERE);
+    expect(session).toMatchObject({ failed: 'unreachable' });
+    expect(session.messages).toBeUndefined();
+  });
+
+  it('sends a message under the id of the phone, and counts one it already has as sent', async () => {
+    const { panel, hosts } = withWords({ rows: [{ id: 'ses_1', directory: '/iş', engine: 'codex' }] });
+    expect(await panel.send(message)).toEqual({ type: 'session.done', ...HERE, action: 'send', messageId: 'msg_a1', ok: true });
+    expect(hosts.promptSession).toHaveBeenCalledWith('msi', 'ses_1', { id: 'msg_a1', text: 'Devam et' });
+    hosts.promptSession.mockRejectedValue(Object.assign(new Error('MSI: The session already has a message msg_a1'), { tag: 'ConflictError' }));
+    expect(await panel.send(message)).toMatchObject({ ok: true });
+    hosts.promptSession.mockRejectedValue(new Error('MSI is unreachable: fetch failed'));
+    expect(await panel.send(message)).toMatchObject({ ok: false, message: expect.stringContaining('MSI') });
+
+    // Another refusal under the same status is no proof that the message is there.
+    hosts.promptSession.mockRejectedValue(new Error('MSI: Sign in to this session\'s Codex account before sending a message.'));
+    expect(await panel.send(message)).toMatchObject({ ok: false, message: expect.stringMatching(/^Codex hesabının girişi düşmüş/) });
+  });
+
+  it('writes to no session that is not there, and nothing empty', async () => {
+    const { panel, hosts } = withWords();
+    expect(await panel.send({ ...message, sessionId: 'ses_9' })).toMatchObject({ ok: false });
+    expect(await panel.send({ ...message, text: ' ' })).toMatchObject({ ok: false });
+    expect(await panel.send({ ...message, messageId: undefined })).toMatchObject({ ok: false });
+    expect(await panel.stop({ ...HERE, sessionId: 'ses_9' })).toMatchObject({ action: 'stop', ok: false });
+    expect(hosts.promptSession).not.toHaveBeenCalled();
+    expect(hosts.interruptSession).not.toHaveBeenCalled();
+  });
+
+  it('is stopped', async () => {
+    const { panel, hosts } = withWords();
+    expect(await panel.stop(HERE)).toMatchObject({ action: 'stop', ok: true });
+    expect(hosts.interruptSession).toHaveBeenCalledExactlyOnceWith('msi', 'ses_1');
   });
 });

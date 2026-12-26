@@ -70,8 +70,10 @@ shows the conversation, the jobs and anything waiting for an answer.
   said on waking, `nap-words.js` tells an order to sleep or wake from a sentence
   that only has the word in it,
   `session-list.js` reads the sessions of every host for a client that lists
-  them, `session-panel.js` opens one of them with its last words and answers
-  what it waits for, `phone-notices.js` decides what the owner's phone is told
+  them, `session-panel.js` opens one of them, answers what it waits for, writes
+  to it and stops it, `session-transcript.js` turns its records into the
+  messages of a chat, `open-sessions.js` keeps the one each client has open up
+  to date, `phone-notices.js` decides what the owner's phone is told
   while the app is closed and `phone-notice-store.js` keeps its settings, muted
   sessions and what was already told, `media.js` finds
   picture and clip paths, resolves them inside the allowed directories and takes the
@@ -230,6 +232,28 @@ waits for it, or `failed`. What Vega holds itself is answered by the same code a
 its card. A permission it does not hold passes only once, never for today or
 always.
 
+A server where a session can also be read as a chat and written to says
+`sessions: true` in `state`, next to `sessionPanel`.
+
+- `session.watch {hostId, sessionId}` brings `session` at once and again whenever
+  a turn starts or ends, a prompt arrives, a question or permission changes, or
+  its machine comes back. A client watches one session at a time;
+  `session.unwatch` ends it.
+- A watched `session` has the fields above, with empty `lines`, and `project`,
+  `hasOlder` and `messages`: the last 30 of both sides, oldest first.
+  `{id, role: 'user', at, text, files}` is a prompt with the names of its files.
+  `{id, role: 'assistant', at, parts}` is everything the session said until the
+  next prompt, as parts `text {text}`, `steps {count, seconds}`,
+  `failure {text}` and `stopped`. Its `id` is that of its first record, so it
+  stays while the turn grows. A client skips a part it does not know.
+- With `failed`, and in the answer to `session.reply`, `messages` is absent and
+  the client keeps what it shows.
+- `session.send {hostId, sessionId, messageId, text}` writes to the session and
+  `session.stop {hostId, sessionId}` ends its turn. Each is answered by
+  `session.done {hostId, sessionId, action, messageId?, ok, message?}`. The client
+  makes `messageId` in the ascending `msg_` format of OpenChamber's own prompts,
+  and after a dropped line sends the same id again until it is `ok`.
+
 A client that draws questions sends `capabilities: ['questions']`. After `hello`,
 on a change of chat and whenever it changes it gets `question {item}`, what Vega
 itself asks in the active chat, or `null`. The item has `jobId: 'vega'`, `kind:
@@ -321,6 +345,13 @@ capability ends the nap, because its call button is the only one it has.
 
 ## Invariants
 
+- A prompt written to a session arrives once: its machine takes a `messageId` once,
+  and the 409 `ConflictError` it gives the second time counts as sent. Any other 409
+  is a failure.
+- A session opened as a chat never touches Vega's own chats: nothing of it reaches the
+  brain, the conversation log or the narrator. Vega's hidden brain sessions cannot be
+  opened, written to or stopped this way.
+- Secrets are masked in both sides of a session's messages before they leave the server.
 - A question card comes only from a `<soru>` block of the brain or the fast session
   (`questions.js`) or from the form of a job or of the brain; a question mark in the
   text makes none.
@@ -1108,3 +1139,12 @@ that forgets it writing into the wrong chat without an error. `chats.run` puts t
 work in an `AsyncLocalStorage` scope, and whatever it starts writes to its own
 chat. The price is that something long-lived created inside a scope (the call,
 its timers, a socket) would inherit it, so those are started in `desk.outside`.
+
+### Why a watched session is read again and not followed event by event
+
+The events of a machine differ by engine and are not repeated after a drop, so a
+client that built the chat from them would show gaps that nobody notices. Each
+change makes `open-sessions.js` read the last messages again from the session's own
+machine, and the phone replaces what it shows. Changes within 300 ms share one
+read. The price is that a long answer appears when it is finished and not while
+it is written; live text can be sent next to this without changing it.

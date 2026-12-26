@@ -1441,6 +1441,27 @@ describe('a question Vega asks', () => {
     expect(env.brain.sent).toHaveLength(1);
   });
 
+  it('is written to and stopped as a chat of its own, and never reaches the brain', async () => {
+    const env = await setup({ capabilities: APP });
+    inPanel(env, {});
+    const summary = env.hosts.getJson.getMockImplementation();
+    const records = [{ id: 'msg_1', type: 'user', time: { created: 1 }, text: 'Başla' }];
+    env.hosts.getJson.mockImplementation(async (host, route) => (route.includes('/message?') ? { data: records.toReversed(), cursor: { next: null } } : summary(host, route)));
+    env.hosts.promptSession = vi.fn(async (_host, _session, { id, text }) => void records.push({ id, type: 'user', time: { created: 2 }, text }));
+    const place = { hostId: 'local', sessionId: 'ses_x' };
+    expect(env.client.of('state').at(-1).sessions).toBe(true);
+    env.client.say({ type: 'session.watch', ...place });
+    await vi.waitFor(() => expect(env.client.of('session').at(-1).messages).toHaveLength(1));
+    env.client.say({ type: 'session.send', ...place, messageId: 'msg_a', text: 'Devam et' });
+    await vi.waitFor(() => expect(env.client.of('session.done').at(-1)).toMatchObject({ action: 'send', messageId: 'msg_a', ok: true }));
+    records.push({ id: 'msg_b', type: 'assistant', time: { created: 3, completed: 4 }, content: [{ type: 'text', text: 'Rapor.\n\n<ekran>\n| a |\n</ekran>' }] });
+    env.emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_x' } });
+    await vi.waitFor(() => expect(env.client.of('session').at(-1).messages.at(-1)).toMatchObject({ role: 'assistant', parts: [{ type: 'text', text: 'Rapor.\n\n| a |' }] }));
+    env.client.say({ type: 'session.stop', ...place });
+    await vi.waitFor(() => expect(env.hosts.interruptSession).toHaveBeenCalledWith('local', 'ses_x'));
+    expect(env.brain.sent).toEqual([]);
+  });
+
   it('of a job is answered from the session list and leaves its card', async () => {
     const fields = FIELDS.slice(0, 1);
     const env = await askedByJob(fields);
