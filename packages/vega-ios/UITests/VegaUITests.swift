@@ -383,10 +383,21 @@ final class VegaUITests: XCTestCase {
         XCTAssert(wake.waitForExistence(timeout: 10))
         XCTAssert(line("Uyuyor · 1 iş sürüyor").exists)
         write("Bunu sonra okursun")
-        XCTAssert(app.staticTexts["Vega uyurken yazıldı"].waitForExistence(timeout: 10))
-        app.swipeDown()
+        let heading = app.staticTexts["Uyurken söylediklerin"]
+        XCTAssert(heading.waitForExistence(timeout: 10))
+        try show("napNotes")
+        let all = app.buttons["Tümünü göster (9)"]
+        XCTAssert(all.waitForExistence(timeout: 10))
         sleep(1)
         shoot("uyuyor")
+        all.tap()
+        XCTAssert(app.buttons["Bitti"].waitForExistence(timeout: 5))
+        sleep(1)
+        shoot("uyuyor-notlar")
+        app.buttons["Bitti"].tap()
+        XCTAssert(app.buttons["Bitti"].waitForNonExistence(timeout: 5))
+        app.buttons["Uyku notlarını sil"].tap()
+        XCTAssert(heading.waitForNonExistence(timeout: 5))
         app.terminate()
         app.launch()
         XCTAssert(wake.waitForExistence(timeout: 20))
@@ -749,11 +760,23 @@ final class VegaUITests: XCTestCase {
         if !field.waitForExistence(timeout: 5) { unpair() }
         XCTAssert(field.waitForExistence(timeout: 5))
         shoot("eslestirme")
-        field.tap()
-        // The sheet that unpaired may still be closing and take the first tap.
-        if !app.keyboards.firstMatch.waitForExistence(timeout: 5) { field.tap() }
-        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        // The sheet that unpaired may still be closing and take the first tap, and a cold simulator can
+        // show the keyboard and drop it again: it counts once it is still there a moment later.
+        let keyboard = app.keyboards.firstMatch
+        for _ in 0..<6 {
+            field.tap()
+            if keyboard.waitForExistence(timeout: 5) {
+                sleep(2)
+                if keyboard.exists { break }
+            }
+        }
+        XCTAssert(keyboard.exists)
         field.typeText(link + "\n")
+        // On a busy Mac the first request of a cold app can outlast the app's 1.5 s look for the host.
+        for _ in 0..<3 {
+            guard line("Bilgisayara ulaşılamadı").waitForExistence(timeout: 6) else { break }
+            app.buttons["Bağlan"].tap()
+        }
     }
 
     /// The Keychain outlives a deleted app, so an earlier run may have left its computer.

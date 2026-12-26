@@ -80,7 +80,7 @@ private struct CallText: View {
 
     private var detail: String {
         if call.isStale { return "Sürdürmek için Vega'yı aç" }
-        if call.state.phase == .napping { return call.state.napDetail ?? "Uyan deyince uyanır" }
+        if call.state.phase == .napping { return call.state.napDetail ?? "“Vega uyan” deyince uyanır" }
         if call.state.isDeaf { return "Şu an seni dinlemiyor" }
         if let work = call.state.work { return work.step ?? work.title }
         return call.state.isMuted ? "Mikrofon kapalı" : "Görüşme sürüyor"

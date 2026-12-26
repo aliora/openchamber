@@ -48,6 +48,6 @@ struct SpokenTurns {
     /// A sentence that another one went on with is withdrawn, which shows that it arrived too.
     mutating func received(_ line: Line) {
         guard line.isUser, line.final else { return }
-        undelivered.removeAll { line.id == "said-\($0.id)" }
+        undelivered.removeAll { line.id == $0.lineId }
     }
 }

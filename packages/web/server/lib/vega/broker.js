@@ -17,8 +17,9 @@ import { buildHistoryContext } from './history-context.js';
 import { LOCAL_HOST_ID } from './hosts.js';
 import { createChatDesk } from './chat-desk.js';
 import { createJobSteps } from './job-steps.js';
-import { createNap, napLine, wakeSummary } from './nap.js';
-import { isWakeOrder, sleepOrder } from './nap-words.js';
+import { NOTHING_NEW_LINE, createNap, napLine, wakeSummary } from './nap.js';
+import { NOTES_FULL_LINE, createNapNotes, lateNotes, notesTask, openingLine, unreadLine } from './nap-notes.js';
+import { sleepOrder, takeSleep, wakeOrder } from './nap-words.js';
 import { mediaKindOf, mediaPathsIn, mediaUrl, resolveMediaFile, takeFiles } from './media.js';
 import { createMediaStore } from './media-store.js';
 import { createNarrator as createDefaultNarrator } from './narrator.js';
@@ -93,7 +94,7 @@ const HOLD_LIMIT_MS = 8000;
 const MAX_REMEMBERED_UTTERANCES = 100;
 
 // A double quote inside the line would end the quoted frame early and the model would read only its tail.
-const NO_LOG = { write() {}, start() {}, end() {}, readHistory: () => ({ lines: [], summary: null, work: [] }), writePage: () => null, readPage: () => null, clear() {} };
+const NO_LOG = { write() {}, start() {}, end() {}, readHistory: () => ({ lines: [], summary: null, work: [] }), writePage: () => null, readPage: () => null, erase() {}, clear() {} };
 
 const normalizeSpoken = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 
@@ -192,6 +193,7 @@ export function createBroker({
   injectMode = 'clientContent',
   honestyLogPath,
   napPath,
+  napNotesPath,
   auditLogPath,
   isConversationGrantAllowed = () => true,
   alwaysApprovals = NO_ALWAYS_APPROVALS,
@@ -299,6 +301,9 @@ export function createBroker({
   const mediaByTool = new Map();
   const shownMedia = new Set();
   const nap = createNap({ file: napPath, now, timers, logger, onTimeUp: () => void endNap() });
+  const napNotes = createNapNotes({ file: napNotesPath, now, logger });
+  /** The notes the brain is reading, until it has answered. */
+  let reading = null;
   /** Files and pages that came during the nap, shown when it ends. */
   const heldShows = [];
   const audit = createApprovalAudit({ logPath: auditLogPath, now, logger });
@@ -328,6 +333,7 @@ export function createBroker({
       state,
       files: Boolean(media),
       nap: nap.current(),
+      napNotes: true,
       sessionPanel: true,
       phoneNotices: Boolean(phoneNotices),
       voiceAvailable,
@@ -516,7 +522,7 @@ export function createBroker({
 
   const transcript = (role, text, final, id = nextId(role), labels = {}) => {
     showLine({ role, text, final, id, ...labels });
-    if (final) writeLine({ id, role, text, ...labels });
+    if (final) writeLine({ id, role, text, ...labels, ...(labels.at && { at: new Date(labels.at).toISOString() }) });
     return id;
   };
 
@@ -612,7 +618,7 @@ export function createBroker({
   let historyEpoch = 0;
   const historyMessage = () => {
     try {
-      const lines = withPages(withScreens(conversationLog.readHistory().lines), conversationLog.readPage).map(({ id, role, text, source, flags, spoken, napping, at, page, screen, mark, media: files, asks, reply }) => ({ id, role, text, final: true, source, flags: flags ?? [], spoken: Boolean(spoken), napping, at: Date.parse(at) || undefined, page, screen, mark, media: files, asks, reply }));
+      const lines = withPages(withScreens(conversationLog.readHistory().lines), conversationLog.readPage).map(({ id, role, text, source, flags, spoken, napping, at, page, screen, mark, media: files, asks, reply }) => ({ id, role, text, final: true, source, flags: flags ?? [], spoken: Boolean(spoken), napping, at: Date.parse(at) || undefined, page, screen, mark, media: files, asks, reply })).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
       return { type: 'history', lines };
     } catch (error) {
       logger.warn('[vega] conversation history read failed:', error.message);
@@ -1049,11 +1055,19 @@ export function createBroker({
       if (session !== voice) return;
       const { acknowledged, startedAt } = unheardUtterances.shift() ?? { acknowledged: false, startedAt: now() };
       const sentence = text.trim();
-      if (hearsOrder(sentence)) return;
+      if (nap.current()) {
+        wakesWith(sentence, () => {});
+        return;
+      }
+      const order = sleepOrder(sentence, now());
+      if (order && !order.before) {
+        startNap(order);
+        return;
+      }
       if (obeyChatCommand(sentence, { withdraw: withdrawHeardLine })) return;
       if (brain && sentence) {
         if (!answersWhatWasRead(sentence, startedAt)) takeAsAnswer(sentence, startedAt).close?.();
-        void answerOrForward(sentence, { acknowledged }, startedAt);
+        void answerOrForward(order?.before ?? sentence, { acknowledged }, startedAt).then(() => order && startNap(order));
       }
       else if (acknowledged) injectText(NOT_HEARD_LINE, { role: 'vega', source: 'system' });
       flushInjections();
@@ -1447,7 +1461,7 @@ export function createBroker({
   };
 
   /** Vega stays in the call and its work goes on; from here on nothing reaches a model and nothing is said. */
-  const startNap = ({ until } = {}) => {
+  const startNap = ({ until, after, said = '' } = {}) => {
     if (nap.current()) return;
     timers.clearTimeout(sleepToolTimer);
     stopTalking();
@@ -1456,8 +1470,10 @@ export function createBroker({
     for (const { hearing } of clients.values()) hearing?.drop();
     if (lastRead) lastRead.voiceAnswerOpen = false;
     if (latestUtterance) latestUtterance.answered = true;
-    injectText(napLine(until), { role: 'vega', source: 'system', kind: 'start', wakes: false });
+    injectText([said, napLine(until)].filter(Boolean).join(' '), { role: 'vega', source: 'system', kind: 'start', wakes: false });
     nap.start(until);
+    // Said in one breath with the order, so it is for later too; its words are on the screen already.
+    if (after) napNotes.add({ id: nextId('after'), text: after, at: now() });
     unsaid.forEach(keepForWaking);
     startHeldTask();
     releaseBrain();
@@ -1482,7 +1498,68 @@ export function createBroker({
     setState('asleep');
   };
 
-  const endNap = () => desk.outside(async () => {
+  /** Writes down what was said during a nap. The line it becomes tells the phone that the words arrived. */
+  const takeNote = (ws, { id, text, at }) => {
+    const line = `said-${id}`;
+    const taken = napNotes.add({ id: line, text, at: Math.min(at, now()) });
+    // Unconfirmed, so the phone sends it again.
+    if (taken === 'failed') return;
+    if (taken === 'added') {
+      transcript('user', text, true, line, { napping: true, at: Math.min(at, now()) });
+      return;
+    }
+    const kept = napNotes.get(line);
+    send(ws, { type: 'transcript', role: 'user', text: kept?.text ?? '', final: true, id: line, ...(kept && { napping: true, at: kept.at }) });
+    if (taken === 'filled') transcript('vega', NOTES_FULL_LINE, true, undefined, { source: 'system', flags: [], napping: true });
+  };
+
+  const unreadNotes = () => napNotes.unread().filter(({ id }) => !reading?.ids.includes(id));
+  /** Long notes go to the brain as a file, which it can open only on this machine. */
+  const notesFile = () => ((brain.here?.() ?? brain).hostId === LOCAL_HOST_ID ? napNotesPath : undefined);
+
+  const notesRead = () => {
+    if (reading) napNotes.markRead(reading.ids);
+    reading = null;
+  };
+
+  /** The brain could not be reached or broke off; the notes stay for the next words. */
+  const notesUnread = () => {
+    if (!reading) return;
+    reading = null;
+    injectText(unreadLine(napNotes.unread().length), { role: 'vega', source: 'system' });
+  };
+
+  /** Every note goes to the brain, which says what it understood of them; they count as read once it has answered. */
+  const readNotes = ({ opening, said, doIt }) => {
+    const notes = unreadNotes();
+    const task = notesTask({ notes, file: notesFile(), opening, said, doIt, isFull: napNotes.isFull });
+    injectText(opening, { role: 'vega', source: 'system', kind: 'start' });
+    forwardUserTurn('Uyurken söylediklerin', { acknowledged: true, task, readsNotes: true });
+    reading = { ids: notes.map(({ id }) => id) };
+  };
+
+  /** Notes of a nap that ended with nobody in the call. */
+  const readLeftNotes = () => {
+    if (brain && !nap.current() && !reading && ownerHears() && unreadNotes().length > 0) readNotes({ opening: openingLine(NOTHING_NEW_LINE) });
+  };
+
+  const clearNapNotes = () => {
+    let ids;
+    try {
+      const said = conversationLog.readHistory().lines.filter(({ role, napping }) => napping && role === 'user');
+      ids = [...new Set([...napNotes.clear(), ...said.map(({ id }) => id)])];
+      conversationLog.erase(ids);
+    } catch (error) {
+      logger.warn('[vega] nap notes were not deleted:', error.message);
+      injectText('Uyku notlarını silemedim.', { role: 'vega', source: 'system', wakes: false });
+      return;
+    }
+    reading = null;
+    ids.forEach(withdrawLine);
+    desk.publish();
+  };
+
+  const endNap = ({ said, doIt = false } = {}) => desk.outside(async () => {
     const ended = nap.end();
     if (!ended) return;
     publishState();
@@ -1495,7 +1572,11 @@ export function createBroker({
     for (const { role, text, chatId, ...labels } of ended.held) desk.run(chatId, () => showOrKeep(role, text, labels));
     const summary = wakeSummary(ended, { cards: desk.allCards(), news: news ?? [], approvalOpen: Boolean(actionCard ?? ownerAsks.current()) });
     userTurnEndedAt = now();
-    injectText(summary, { role: 'vega', source: 'system', kind: 'start' });
+    const count = unreadNotes().length;
+    // The notes are read to the user, so somebody has to be in the call.
+    if (count > 0 && brain && owner && state === 'asleep') await wake();
+    if (count > 0 && brain && ownerHears()) readNotes({ opening: openingLine(summary), said, doIt });
+    else injectText(count > 0 ? `${summary} ${unreadLine(count)}` : summary, { role: 'vega', source: 'system', kind: 'start' });
     narrateOpenWork();
     if (clients.size === 0) notify('Vega', summary);
     if (ownerHears()) warmTalker();
@@ -1513,15 +1594,13 @@ export function createBroker({
     nap.resume(open.map(({ id }) => id));
   };
 
-  /** True when the sentence was only about the nap, or was said during one and is therefore not for Vega. */
-  const hearsOrder = (sentence) => {
-    if (nap.current()) {
-      if (isWakeOrder(sentence)) void endNap();
-      return true;
-    }
-    const order = sleepOrder(sentence, now());
-    if (order) startNap(order);
-    return Boolean(order);
+  /** During a nap: true when the sentence is the order to wake up. */
+  const wakesWith = (sentence, write) => {
+    const order = wakeOrder(sentence);
+    if (!order) return false;
+    write();
+    void endNap({ said: sentence, doIt: order.doIt });
+    return true;
   };
 
   /** With nobody left the call ends after a moment, but not over a card that waits for the owner. */
@@ -1542,6 +1621,12 @@ export function createBroker({
     leftBrains.clear();
     if (state !== 'asleep' || nap.current()) await goToSleep({ remember: false });
     nap.forget();
+    reading = null;
+    try {
+      napNotes.clear();
+    } catch (error) {
+      logger.warn('[vega] nap notes were not deleted:', error.message);
+    }
     heldShows.length = 0;
     conversation.splice(0);
     resumeHandle = undefined;
@@ -1723,7 +1808,9 @@ export function createBroker({
     const turn = heldTurn;
     letGoOfTurn();
     if (turn) userTurnEndedAt = now();
-    if (turn?.sentences?.length) {
+    if (turn?.sleeps) {
+      if (turn.settled) fallAsleep(turn);
+    } else if (turn?.sentences?.length) {
       turn.sentences.forEach((sentence) => sayAnswer(sentence, turn));
       openTalkerQuestion(turn);
     }
@@ -1732,6 +1819,14 @@ export function createBroker({
       if (turn?.slow) fillSilence(turn);
     }
     flushInjections();
+  };
+
+  /** The nap a turn ends in; what was answered besides is said in one breath with it. */
+  const fallAsleep = (turn) => {
+    const { sleeps, sentences } = turn;
+    dropQueued((line) => line.turn === turn);
+    turn.answered = true;
+    startNap({ ...sleeps, said: sentences.map(({ text }) => text).join(' ') });
   };
 
   const sayAnswer = ({ text, asks }, turn) => injectText(text, { role: 'vega', source: 'talker', kind: 'start', asks, turn });
@@ -1772,19 +1867,35 @@ export function createBroker({
     timers.clearTimeout(slowAnswerTimer);
     slowAnswerTimer = timers.setTimeout(() => fillSilence(utterance), Math.max(0, FILLER_AFTER_MS - (now() - utterance.endedAt)));
     const outcome = await talker.say({ text: utterance.text, snapshot: snapshot(), joined: utterance.continued, history: historyContext }, (sentence, { asks } = {}) => desk.outside(() => {
-      const { text } = sanitizeSpeech(sentence);
+      // Said, "uyuyorum" has to be true: the line is left to the nap itself.
+      const { order, text: rest } = takeSleep(sentence, now());
+      if (order && !utterance.joined) utterance.sleeps ??= order;
+      const { text } = sanitizeSpeech(rest);
       if (!text || utterance.joined) return;
       if (asks) utterance.askId = nextId('question');
       const answer = { text, asks: asks ? utterance.askId : undefined };
       utterance.sentences.push(answer);
-      if (heldTurn !== utterance) sayAnswer(answer, utterance);
+      if (heldTurn !== utterance && !utterance.sleeps) sayAnswer(answer, utterance);
     }));
     // The timer belongs to the newer sentence by now.
-    if (outcome.status === 'replaced' || utterance.joined) return;
+    if (utterance.joined) return;
+    if (outcome.status === 'replaced') {
+      if (utterance.sleeps) fallAsleep(utterance);
+      return;
+    }
     pendingTurn = null;
     void refreshSessionRows();
     if (outcome.status !== 'done') logger.warn(`[vega] fast answer ${outcome.status}:`, outcome.error ?? '');
+    if (outcome.sleeps) utterance.sleeps ??= outcome.sleeps;
     const task = outcome.status === 'done' ? outcome.handoff : utterance.text;
+    if (utterance.sleeps) {
+      utterance.settled = true;
+      timers.clearTimeout(slowAnswerTimer);
+      if (task) heldTask = { utterance, task };
+      if (heldTurn !== utterance) fallAsleep(utterance);
+      settleState();
+      return;
+    }
     if (task) {
       // The user may still go on with this sentence; until they hear something of the answer the work waits.
       heldTask = { utterance, task };
@@ -1885,7 +1996,7 @@ export function createBroker({
    * The heard sentence goes to the brain as it is; a cached acknowledgement covers the wait for its reply. Work the
    * fast model hands over (`utterance`) gets one only when the user heard nothing yet.
    */
-  const forwardUserTurn = (sentence, { acknowledged = false, utterance, task = sentence } = {}) => {
+  const forwardUserTurn = (sentence, { acknowledged = false, utterance, task = sentence, readsNotes = false } = {}) => {
     releaseBrain();
     userTurnEndedAt = now();
     const target = brain.here?.() ?? brain;
@@ -1908,13 +2019,20 @@ export function createBroker({
     if (utterance) utterance.workId = workId;
     narrator.requestStarted(requestId, { acknowledged: true, ownWork: ownerHears(), workId });
     settleState();
-    void sendToBrain(target, task, utterance).catch(async (error) => {
+    // Notes nobody has read yet go along with the first words after the nap.
+    const late = nap.current() || readsNotes ? [] : unreadNotes();
+    if (late.length > 0) reading = { ids: late.map(({ id }) => id) };
+    const whole = late.length > 0 ? `${lateNotes(late, notesFile())}\n\n${task}` : task;
+    void sendToBrain(target, whole, utterance).catch(async (error) => {
       if (utterance?.joined) return;
       cards.workEnded('error', workId);
       narrator.cancel(requestId);
       if (brainRequestId === requestId) endBrainRequest();
       const line = await failureLine(error.message, 'Beyin oturumuna ulaşamadım');
-      desk.run(chatId, () => injectText(line, { role: 'vega', source: 'system' }));
+      desk.run(chatId, () => {
+        injectText(line, { role: 'vega', source: 'system' });
+        notesUnread();
+      });
     });
   };
 
@@ -2040,6 +2158,8 @@ export function createBroker({
   };
 
   const readBrainReply = async (hostId, sessionId, left) => {
+    // An order in the reply is obeyed only as the answer to the user's last words.
+    const isLatest = Boolean(brainRequestId) && !pendingTurn && (!brainTurn || brainTurn === latestUtterance || !utterances.has(brainTurn.id));
     if (!left && brain.isBrain(hostId, sessionId)) endBrainRequest();
     const epoch = historyEpoch;
     try {
@@ -2053,7 +2173,8 @@ export function createBroker({
       if (files.length > 0) void inOrder(() => showFiles(files));
       await showing;
       const { speech, screen } = splitReply(text);
-      const { text: told, question } = takeQuestion(speech);
+      const { order, text: awake } = takeSleep(speech, now());
+      const { text: told, question } = takeQuestion(awake);
       const spoken = sanitizeSpeech(told);
       // Sleep closes the brain; what it brings after that is only written, so that it does not wake Vega.
       if (left || !brainChat(hostId, sessionId)) {
@@ -2065,6 +2186,11 @@ export function createBroker({
       if (spoken.removed.length) audit({ event: 'speech_sanitized', removed: spoken.removed, before: speech, after: spoken.text });
       // A question from the brain said after the permission takes the next yes or no.
       if ((spoken.text || question) && lastRead && desk.isShown()) lastRead.voiceAnswerOpen = false;
+      if (order && isLatest && !nap.current()) {
+        if (screen) showOrKeep('vega', '', { source: 'brain', screen });
+        startNap({ ...order, said: [spoken.text, question?.text].filter(Boolean).join(' ') });
+        return;
+      }
       if (spoken.text) injectText(spoken.text, { role: 'vega', source: 'brain', wakes: !chats || state !== 'asleep', screen: screen || undefined });
       else if (screen) showOrKeep('vega', '', { source: 'brain', screen });
       if (question) askFromBrain(question, { wakes: !chats || state !== 'asleep', aloud: true });
@@ -2238,6 +2364,7 @@ export function createBroker({
         return;
       case 'session.execution.interrupted':
         if (isLive) {
+          notesRead();
           endBrainRequest();
           settleState();
         }
@@ -2249,10 +2376,14 @@ export function createBroker({
           settleState();
         }
         reportFailedPage(sessionKey);
-        void failureLine(data.error?.message ?? '', 'Beyin oturumu hata verdi', hostId).then((line) => injectText(line, { role: 'vega', source: 'system' }));
+        void failureLine(data.error?.message ?? '', 'Beyin oturumu hata verdi', hostId).then((line) => {
+          injectText(line, { role: 'vega', source: 'system' });
+          if (isLive) notesUnread();
+        });
         return;
       case 'session.execution.succeeded':
         reportFailedPage(sessionKey);
+        if (isLive) notesRead();
         void readBrainReply(hostId, data.sessionID);
         return;
       default:
@@ -3118,15 +3249,20 @@ export function createBroker({
         if (message.rejoin === true && speakingElsewhere(ws)) return;
         claimOwner(ws);
         micMuted = false;
-        void wake();
+        void Promise.resolve(wake()).then(() => message.rejoin !== true && readLeftNotes());
         // An app that knows no nap has only its call button to wake Vega with; one that comes back by itself does not.
         if (message.rejoin !== true && !clients.get(ws)?.naps) void endNap();
         return;
       case 'nap':
         if (message.on === false) {
           if (!owner) claimOwner(ws);
-          void endNap();
+          const said = String(message.said ?? '').trim();
+          if (said && nap.current()) transcript('user', said, true, message.id ? `said-${message.id}` : undefined);
+          void endNap({ said, doIt: Boolean(said) && wakeOrder(said)?.doIt === true });
         } else startNap();
+        return;
+      case 'nap.notes.clear':
+        clearNapNotes();
         return;
       case 'mic':
         setMicMuted(ws, message.on === false);
@@ -3243,19 +3379,26 @@ export function createBroker({
     const text = String(message.text ?? '').trim();
     if (!clients.get(ws)?.hears || !id) return;
     const line = `said-${id}`;
+    const startedAt = now() - (Number(message.startedAgoMs) || 0);
+    // What the phone heard during a nap stays a note, however late it arrives.
+    if (message.nap === true) {
+      if (message.final && text) takeNote(ws, { id, text, at: startedAt });
+      return;
+    }
     if (utterances.has(id)) {
       if (utterances.get(id).joined) withdrawLine(line);
       return;
     }
     if (nap.current()) {
       if (!message.final) return;
-      utterances.set(id, { joined: true });
-      withdrawLine(line);
-      hearsOrder(text);
+      if (!text) withdrawLine(line);
+      else if (!wakesWith(text, () => {
+        utterances.set(id, { joined: false });
+        transcript('user', text, true, line);
+      })) takeNote(ws, { id, text, at: startedAt });
       return;
     }
     const { clientId } = clients.get(ws);
-    const startedAt = now() - (Number(message.startedAgoMs) || 0);
     const before = latestUtterance;
     const joins = before?.answered === false && before.clientId === clientId && !answersWhatWasRead(text, startedAt) && !(message.final && chatCommand(text));
     if (!message.final && !text && !joins) return;
@@ -3274,12 +3417,13 @@ export function createBroker({
       resumeTurn();
       return;
     }
-    if (sleepOrder(text, now())) {
+    const order = sleepOrder(text, now());
+    if (order && !order.before) {
       utterances.set(id, { joined: false });
       conversationLog.write('user', { text });
       transcript('user', text, true, line);
       resumeTurn();
-      hearsOrder(text);
+      startNap(order);
       return;
     }
     stopTalking();
@@ -3292,7 +3436,10 @@ export function createBroker({
     } else resumeTurn();
     const utterance = {
       id,
-      text: joins ? `${before.text} ${text}` : text,
+      // What was said before the order is answered first; the nap follows the answer.
+      text: joins ? `${before.text} ${order?.before ?? text}` : order?.before ?? text,
+      written: joins ? `${before.written ?? before.text} ${text}` : text,
+      sleeps: order ?? (joins ? before.sleeps : undefined),
       clientId,
       startedAt: joins ? before.startedAt : startedAt,
       endedAt: now(),
@@ -3308,17 +3455,19 @@ export function createBroker({
     if (lastRead) lastRead.userSpoke = true;
     await wake();
     if (utterance.joined) return;
-    if (obeyChatCommand(utterance.text, { withdraw: () => withdrawLine(line), write: () => transcript('user', utterance.text, true, line) })) return;
-    conversationLog.write('user', { text: utterance.text });
+    if (obeyChatCommand(utterance.text, { withdraw: () => withdrawLine(line), write: () => transcript('user', utterance.written, true, line) })) return;
+    conversationLog.write('user', { text: utterance.written });
     const { labels, close, answer, talkBefore } = answersWhatWasRead(text, startedAt) && lastRead?.kind !== 'form' ? {} : takeAsAnswer(utterance.text, startedAt, { utterance, before: joins ? before : null });
     utterance.talkBefore = talkBefore ?? (joins ? before.talkBefore : undefined);
-    transcript('user', utterance.text, true, line, labels);
+    transcript('user', utterance.written, true, line, labels);
     close?.();
-    if (answer) {
-      await answer();
-      return;
-    }
-    await answerOrForward(utterance.text, {}, utterance.startedAt, () => void talk(utterance));
+    let talks = false;
+    if (answer) await answer();
+    else await answerOrForward(utterance.text, {}, utterance.startedAt, () => {
+      talks = true;
+      void talk(utterance);
+    });
+    if (!talks && utterance.sleeps && !utterance.joined) startNap(utterance.sleeps);
   };
 
   const replyLabel = (id, questions, answers) => ({ reply: { id, questions: answeredPairs(questions, answers) } });
@@ -3438,7 +3587,10 @@ export function createBroker({
       return;
     }
     if (nap.current()) {
-      writeMediaLine('user', files.map(({ item }) => item), text, { napping: true });
+      const id = nextId('user');
+      const list = files.map(({ item, path: file }) => `${item.name} (${file})`).join(', ');
+      napNotes.add({ id, text: `${text} [dosya gönderdi: ${list}]`.trim(), at: now() });
+      writeMediaLine('user', files.map(({ item }) => item), text, { napping: true, id });
       return;
     }
     claimOwner(ws, from);
@@ -3460,26 +3612,36 @@ export function createBroker({
 
   const handleText = async (ws, text, from) => {
     if (!text) return;
-    if (nap.current() && !isWakeOrder(text)) {
-      transcript('user', text, true, undefined, { napping: true });
+    if (nap.current()) {
+      const wakes = wakesWith(text, () => {
+        claimOwner(ws, from);
+        transcript('user', text, true);
+      });
+      if (!wakes) takeNote(ws, { id: nextId('typed'), text, at: now() });
       return;
     }
     claimOwner(ws, from);
-    if (nap.current() || sleepOrder(text, now())) {
+    const order = sleepOrder(text, now());
+    if (order && (!order.before || !brain)) {
       transcript('user', text, true);
-      hearsOrder(text);
+      startNap(order);
       return;
     }
     const live = await wake();
     if (obeyChatCommand(text, { write: () => transcript('user', text, true) })) return;
     conversationLog.write('user', { text, typed: true });
     if (brain) {
-      const { labels, close, answer, talkBefore } = takeAsAnswer(text, now(), { typed: true });
+      const words = order?.before ?? text;
+      const { labels, close, answer, talkBefore } = takeAsAnswer(words, now(), { typed: true });
       transcript('user', text, true, undefined, labels);
       close?.();
+      if (!answer && clients.get(ws)?.hears) {
+        void talk({ id: nextId('typed'), text: words, talkBefore, sleeps: order ?? undefined, endedAt: now() });
+        return;
+      }
       if (answer) await answer();
-      else if (clients.get(ws)?.hears) void talk({ id: nextId('typed'), text, talkBefore, endedAt: now() });
-      else forwardUserTurn(text);
+      else forwardUserTurn(words);
+      if (order) startNap(order);
       return;
     }
     if (live) {

@@ -51,4 +51,10 @@ describe('createReplyStream', () => {
     expect(reply.finish()).toMatchObject({ handoff: 'Takvime bak' });
     expect(reply.finish().question).toBeUndefined();
   });
+
+  it('never speaks the order to sleep and gives it back', () => {
+    const { said, reply } = stream('Olur. <uy', 'u>yarım saat</u', 'yu>');
+    expect(reply.finish().sleeps).toEqual({ until: expect.any(Number) });
+    expect(said).toEqual(['Olur.']);
+  });
 });

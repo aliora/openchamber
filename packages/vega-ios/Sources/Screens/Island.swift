@@ -72,8 +72,8 @@ private struct NapRow: View {
     private var detail: (text: String, isProblem: Bool) {
         if !conversation.isOnline { return ("Bilgisayara bağlanıyor", true) }
         if let end = conversation.nap?.end { return ("\(end.formatted(date: .omitted, time: .shortened)) uyanır", false) }
-        if !conversation.isInCall { return ("Yazdıkların okunmaz", false) }
-        return conversation.isMuted ? ("Mikrofon kapalı, düğmeyle uyandır", true) : ("“Uyan” deyince uyanır", false)
+        if !conversation.isInCall { return ("Yazdıklarını uyanınca okur", false) }
+        return conversation.isMuted ? ("Mikrofon kapalı, düğmeyle uyandır", true) : ("“Vega uyan” deyince uyanır", false)
     }
 }
 

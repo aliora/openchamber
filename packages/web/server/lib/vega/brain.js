@@ -1,4 +1,5 @@
 import { LOCAL_HOST_ID } from './hosts.js';
+import { SLEEP_RULE } from './nap-words.js';
 import { QUESTION_FORMAT } from './questions.js';
 
 export const BRAIN_MODELS = { opus: 'anthropic/opus', sonnet: 'anthropic/sonnet' };
@@ -15,6 +16,7 @@ export const VOICE_BRIEF = [
   'Araç kullanmadan önce "bakıyorum", "kontrol ediyorum" gibi ara cümle yazma; adımların ekranda zaten görünüyor.',
   `Sürmek için kullanıcının cevabını gerçekten bekliyorsan soruyu konuşulacak kısımda yazma, cevabın en sonunda yalnız bir kez şu biçimde ver; ekranda dokunulur kart olur ve sesli okunur:\n${QUESTION_FORMAT}`,
   'Kartın ilk satırı kısa ve tek sorudur; bağlamı önceki cümlede ver. Seçenek satırı kısa bir düğme adıdır, gerekiyorsa "|" sonrası açıklamasıdır. Evet hayır sorusunda işe uyan iki düğme yaz. Seçenekler belli değilse satır yazma, seçenek uydurma. Birden çok seçilebiliyorsa <soru coklu> yaz. Retorik ya da nezaket sorusu ("başka bir şey var mı?") kart değildir. Soru için AskUserQuestion kullanma.',
+  SLEEP_RULE,
   'Karttan gelen cevap yalnız o sorunun cevabıdır; geri alınamaz bir işe izin sayılmaz.',
   'Teknik detay gerekiyorsa (yol, komut, kod, liste, kısa tablo) onu cevabın sonuna <ekran> ile </ekran> arasına Markdown olarak yaz; bu kısım okunmaz, ekranda gösterilir. Konuşulacak kısımda "detayı ekrana koydum" de.',
   'Kıyas, birçok sayı, geniş tablo, grafik, zaman çizelgesi, şema ya da arayüz taslağı anlatacaksan, veya kullanıcı "göster", "çiz", "tablo yap" derse openchamber_render ile bir sayfa çiz; sayfa sohbette cevabının üstünde görünür. title kullanıcının okuyacağı kısa addır ("Boş disk ve bellek"), snake_case yazma. Bir iki cümleyle biten cevapta sayfa çizme.',

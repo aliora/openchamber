@@ -7,9 +7,15 @@ struct Chat {
         case job(Job)
         case work(WorkCard)
         case phone(PhoneCard)
+        /// What was said during a nap, one after another.
+        case napNotes([Line])
 
         var isFromUser: Bool {
-            if case .line(let line) = self { line.isUser } else { false }
+            switch self {
+            case .line(let line): line.isUser
+            case .napNotes: true
+            case .job, .work, .phone: false
+            }
         }
 
         var id: String {
@@ -18,6 +24,7 @@ struct Chat {
             case .job(let job): "job:\(job.id)"
             case .work(let card): "work:\(card.id)"
             case .phone(let card): "phone:\(card.id)"
+            case .napNotes(let notes): "nap:\(notes.first?.id ?? "")"
             }
         }
 
@@ -28,6 +35,7 @@ struct Chat {
             case .job(let job): job.startedAt ?? .infinity
             case .work(let card): card.startedAt
             case .phone(let card): card.at
+            case .napNotes(let notes): notes.first?.at ?? -.infinity
             }
         }
     }
@@ -53,7 +61,10 @@ struct Chat {
             line.at = lines[index].at ?? line.at
             lines[index] = line
         } else {
-            lines = (lines + [line]).suffix(Self.limit)
+            // A note may come long after it was said.
+            let place = line.isNapNote ? lines.firstIndex { ($0.at ?? 0) > (line.at ?? .infinity) } : nil
+            lines.insert(line, at: place ?? lines.endIndex)
+            trim()
             if !line.isUser { arriving.insert(line.id) }
         }
     }
@@ -86,7 +97,23 @@ struct Chat {
     /// The host's saved lines replace every finished one; a line still being written stays after them.
     mutating func restore(_ saved: [Line]) {
         let known = Set(saved.map(\.id))
-        lines = (saved + lines.filter { !$0.final && !known.contains($0.id) }).suffix(Self.limit)
+        lines = saved + lines.filter { !$0.final && !known.contains($0.id) }
+        trim()
+    }
+
+    /// A long nap pushes nothing out and loses no note: its lines do not count.
+    private mutating func trim() {
+        var excess = lines.count { !$0.isNapNote } - Self.limit
+        guard excess > 0 else { return }
+        lines.removeAll { line in
+            guard excess > 0, !line.isNapNote else { return false }
+            excess -= 1
+            return true
+        }
+    }
+
+    mutating func clearNapNotes() {
+        lines.removeAll(where: \.isNapNote)
     }
 
     /// The end of a half-written line is lost with the connection; the host sends the whole one again.
@@ -116,7 +143,15 @@ struct Chat {
                 entries.append(work)
                 waiting.removeFirst()
             }
-            entries.append(.line(line))
+            guard line.isNapNote else {
+                entries.append(.line(line))
+                continue
+            }
+            if case .napNotes(let notes) = entries.last {
+                entries[entries.endIndex - 1] = .napNotes(notes + [line])
+            } else {
+                entries.append(.napNotes([line]))
+            }
         }
         return entries + waiting
     }

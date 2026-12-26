@@ -7,12 +7,15 @@ struct NapEarTests {
     private var ear = NapEar()
     private let now = Date()
 
-    @Test mutating func nothingSaidDuringANapLeavesThePhone() {
+    private func said(_ id: String, _ text: String) -> Utterance { Utterance(id: id, text: text, startedAt: now) }
+
+    @Test mutating func whatIsSaidDuringANapIsANote() {
         ear.isNapping = true
         #expect(ear.hear(.began(id: "a", startedAt: now)) == .keptHere)
         #expect(ear.hear(.words(id: "a", text: "Akşama ne yesek")) == .keptHere)
         #expect(ear.hear(.noise(id: "a")) == .keptHere)
-        #expect(ear.hear(.ended(id: "a", text: "Akşama ne yesek?")) == .keptHere)
+        #expect(ear.hear(.ended(id: "a", text: "Akşama ne yesek?")) == .note(said("a", "Akşama ne yesek?")))
+        #expect(ear.hear(.ended(id: "c", text: "Uyan")) == .note(said("c", "Uyan")))
         #expect(ear.hear(.ended(id: "b", text: "")) == .keptHere)
         #expect(ear.hear(.missed) == .keptHere)
     }
@@ -20,20 +23,20 @@ struct NapEarTests {
     @Test mutating func theOrderWakesAndTheNextSentenceIsForVega() {
         ear.isNapping = true
         _ = ear.hear(.began(id: "a", startedAt: now))
-        #expect(ear.hear(.ended(id: "a", text: "Vega, uyan.")) == .wakes)
+        #expect(ear.hear(.ended(id: "a", text: "Vega, uyan.")) == .wakes(said("a", "Vega, uyan.")))
         ear.isNapping = false
         #expect(ear.hear(.began(id: "b", startedAt: now)) == .forVega)
         #expect(ear.hear(.ended(id: "b", text: "Vega, uyan.")) == .forVega)
     }
 
-    @Test mutating func aSentenceTheNapOnlyTouchedStaysToo() {
+    @Test mutating func aSentenceTheNapOnlyTouchedIsANoteToo() {
         _ = ear.hear(.began(id: "a", startedAt: now))
         ear.isNapping = true
         #expect(ear.hear(.words(id: "a", text: "Bir de şunu")) == .keptHere)
-        #expect(ear.hear(.ended(id: "a", text: "Bir de şunu")) == .keptHere)
+        #expect(ear.hear(.ended(id: "a", text: "Bir de şunu")) == .note(said("a", "Bir de şunu")))
         _ = ear.hear(.began(id: "b", startedAt: now))
         ear.isNapping = false
-        #expect(ear.hear(.ended(id: "b", text: "evde konuşulan")) == .keptHere)
+        #expect(ear.hear(.ended(id: "b", text: "evde konuşulan")) == .note(said("b", "evde konuşulan")))
     }
 
     /// A state that left the host before the order still says that Vega is awake.
@@ -41,8 +44,8 @@ struct NapEarTests {
         ear.isOrdered = true
         ear.isNapping = false
         #expect(!ear.isAwake)
-        #expect(ear.hear(.began(id: "a", startedAt: Date())) == .keptHere)
-        #expect(ear.hear(.ended(id: "a", text: "Bunu kimse duymasın")) == .keptHere)
+        #expect(ear.hear(.began(id: "a", startedAt: now)) == .keptHere)
+        #expect(ear.hear(.ended(id: "a", text: "Bunu kimse duymasın")) == .note(said("a", "Bunu kimse duymasın")))
         ear.isNapping = true
         #expect(!ear.isAwake)
         ear.isNapping = false
@@ -51,16 +54,23 @@ struct NapEarTests {
 
     /// The sentences of `nap-words.test.js`.
     @Test(arguments: [
-        "Uyan", "uyan.", "UYAN!", "Vega uyan", "Vega, uyan.", "Uyan Vega", "Hey Vega uyan", "Hadi uyan", "Hadi uyan artık Vega", "Uyan uyan",
-        "Uyanabilirsin", "Vega uyanabilirsin artık", "Uyansana", "Uyanır mısın?", "Uykudan uyan", "Uyku modundan çık", "Uyku modunu kapat",
-        "Veka uyan", "Vegas uyan", "U yan", "Vega uyar", "Vega oyan", "Wega, uyan", "Mega uyan", "Okay Vega uyan bilirsin",
+        "Vega uyan", "Vega, uyan.", "Uyan Vega", "Hey Vega uyan", "Hadi uyan artık Vega", "VEGA UYAN!", "Vega'yı uyan", "Vega bir uyan", "Vega uyan uyan",
+        "Hadi Vega uyan artık", "Vega uyanabilirsin artık", "Vega uyansana", "Vega uyanır mısın?", "Vega uyku modundan çık", "Vega uyku modunu kapat", "Veka uyan",
+        "Vegas uyan", "Vega u yan", "Vega uyar", "Vega oyan", "Wega, uyan", "Mega uyan", "Veka oyan", "Okay Vega uyan bilirsin", "Vega uyan ve dediklerimi oku",
+        "Vega uyan, dediklerimi oku.", "Vega uyan dediklerimi oku", "Vega uyan. Neler söyledim?", "Yarın ekmek al. Vega uyan.", "yarın ekmek al vega uyan",
+        "Vega uyan ve dediklerimi yap", "Vega uyan, dediklerimi yap.", "Vega uyan. Söylediklerimin hepsini yap.", "Vega uyan söylediklerimi hallet",
+        "Vega uyan ve notlarımı uygula", "Vega uyan, dediklerimi yapma.", "Vega uyan ve dediklerimi yapma, sadece oku", "Dediklerimi yap dedi. Vega uyan.",
+        "Vega uyan ve bir çay yap",
     ])
     func hearsTheOrder(_ sentence: String) { #expect(WakeWord.isHeard(in: sentence)) }
 
     @Test(arguments: [
-        "Sabah erken uyandım.", "Çocuk uyandı mı?", "Uyanma", "Vega uyanma", "Uyanınca beni ara", "Yarın yedide uyan dedi", "Annem uyan diye bağırdı", "Uyan deyince cevap verecek",
-        "Vega uyan deyince uyanıyor", "Vega uyuyor", "Uyanık ol", "Uyar", "Beni uyar", "Uyarı geldi", "Oyan", "Duyan var mı?", "Vega", "Vega orada mısın?", "Uyu", "Saat kaç?",
-        "Telefon uyandı mı?", "Beni yedide uyandır", "", "Uyku modu",
+        "Uyan", "uyan.", "UYAN!", "Hadi uyan", "Uyan uyan", "Uyanabilirsin", "Uyansana", "Uyanır mısın?", "Uykudan uyan", "Uyku modundan çık", "Uyku modunu kapat",
+        "U yan", "Uyan ve dediklerimi oku", "Uyan artık. Dediklerimi yap.", "Sabah erken uyandım.", "Çocuk uyandı mı?", "Uyanma", "Vega uyanma", "Uyanınca beni ara",
+        "Yarın yedide uyan dedi", "Annem uyan diye bağırdı", "Uyan deyince cevap verecek", "Vega uyan deyince uyanıyor", "Vega uyan, deyince uyanıyor", "Vega uyuyor",
+        "Vega uyan dersem uyanır", "Vega uyan diye bağırdım", "Vega uyan komutu çalışmıyor", "Vega uyan ve uyu komutları nasıl?", "Vega. Çocuk, uyan artık dedi.",
+        "Vega nerede? Uyan artık!", "Uyanık ol", "Uyar", "Beni uyar", "Vega beni uyar", "Uyarı geldi", "Oyan", "Duyan var mı?", "Vega", "Vega orada mısın?", "Uyu",
+        "Vega uyu", "Saat kaç?", "Telefon uyandı mı?", "Beni yedide uyandır", "", "Uyku modu",
     ])
     func leavesOtherSentencesAlone(_ sentence: String) { #expect(!WakeWord.isHeard(in: sentence)) }
 }
