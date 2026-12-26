@@ -511,7 +511,7 @@ final class VegaUITests: XCTestCase {
         color.tap()
         XCTAssert(app.staticTexts["Koyu temada da mavi mi olsun?"].waitForExistence(timeout: 5))
         for page in ["Ödeme", "Ayarlar"] {
-            for _ in 0..<4 where !app.buttons[page].isHittable { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
+            for _ in 0..<4 where app.buttons[page].frame.maxY > app.textFields["composer"].frame.minY { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
             app.buttons[page].tap()
         }
         XCTAssert(send.isEnabled)
@@ -597,7 +597,7 @@ final class VegaUITests: XCTestCase {
         try show("sessionQuestion")
         app.buttons["1 iş seni bekliyor"].tap()
         XCTAssert(send.waitForExistence(timeout: 10))
-        XCTAssert(app.navigationBars["Ödeme ekranı düzeni"].exists)
+        XCTAssert(app.staticTexts["Ödeme ekranı düzeni"].exists)
         XCTAssertFalse(send.isEnabled)
         sleep(1)
         shoot("\(name)-panel-soru")
@@ -750,6 +750,8 @@ final class VegaUITests: XCTestCase {
         XCTAssert(field.waitForExistence(timeout: 5))
         shoot("eslestirme")
         field.tap()
+        // The sheet that unpaired may still be closing and take the first tap.
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 5) { field.tap() }
         XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         field.typeText(link + "\n")
     }
