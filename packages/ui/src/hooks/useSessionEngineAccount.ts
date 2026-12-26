@@ -1,5 +1,6 @@
 import React from 'react';
 import { useScopedHostRuntime } from '@/components/sections/providers/engineHost';
+import { defineHostValue } from '@/lib/hosts/runtime/host-bindings';
 import { useI18n } from '@/lib/i18n';
 import {
   engineAccountName,
@@ -7,6 +8,7 @@ import {
   fetchSessionEngineAccount,
   MULTI_ACCOUNT_ENGINES,
   readDraftEngineAccount,
+  readEngineAccountRevision,
   subscribeEngineAccountChanges,
   type SessionEngineAccount,
 } from '@/lib/engineAccounts';
@@ -15,28 +17,37 @@ import { useEngineControlsStore } from '@/stores/useEngineControlsStore';
 import { useQuotaStore } from '@/stores/useQuotaStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
+const quotaScopeMounts = defineHostValue(() => ({ count: 0 }));
+
 const useEngineAccountRevision = () => {
   const host = useScopedHostRuntime();
-  const [revision, setRevision] = React.useState(0);
-  React.useEffect(() => host.run(() => subscribeEngineAccountChanges(() => setRevision((value) => value + 1))), [host]);
+  const [revision, setRevision] = React.useState(() => host.run(readEngineAccountRevision));
+  React.useEffect(() => {
+    setRevision(host.run(readEngineAccountRevision));
+    return host.run(() => subscribeEngineAccountChanges(() => setRevision(host.run(readEngineAccountRevision))));
+  }, [host]);
   return revision;
 };
 
-/** The account the open session is bound to, read again whenever an account changes or `refreshKey` does. */
-export const useSessionEngineAccount = (sessionId: string | null, refreshKey?: string) => {
+const useSessionEngineAccountState = (sessionId: string | null, refreshKey?: string) => {
   const host = useScopedHostRuntime();
   const revision = useEngineAccountRevision();
-  const [loaded, setLoaded] = React.useState<{ sessionId: string; account: SessionEngineAccount } | null>(null);
+  const [loaded, setLoaded] = React.useState<{ host: typeof host; sessionId: string; revision: number; account: SessionEngineAccount } | null>(null);
   React.useEffect(() => {
     if (!sessionId) return;
     let disposed = false;
     void host.run(() => fetchSessionEngineAccount(sessionId)).then((account) => {
-      if (!disposed && !host.disposed) setLoaded({ sessionId, account });
+      if (!disposed && !host.disposed) setLoaded({ host, sessionId, revision, account });
     }, () => undefined);
     return () => { disposed = true; };
   }, [host, sessionId, revision, refreshKey]);
-  return sessionId && loaded?.sessionId === sessionId ? loaded.account : null;
+  const matched = sessionId && loaded?.host === host && loaded.sessionId === sessionId ? loaded : null;
+  return { account: matched?.account ?? null, revision: matched?.revision ?? null };
 };
+
+/** The account the open session is bound to, read again whenever an account changes or `refreshKey` does. */
+export const useSessionEngineAccount = (sessionId: string | null, refreshKey?: string) =>
+  useSessionEngineAccountState(sessionId, refreshKey).account;
 
 export type ComposerEngineAccount = {
   sessionId: string | null;
@@ -64,17 +75,27 @@ export const useSessionQuotaScope = () => {
   const sessionId = useSessionUIStore((state) => state.currentSessionId);
   const host = useScopedHostRuntime();
   const revision = useEngineAccountRevision();
-  const session = useSessionEngineAccount(sessionId);
+  const { account: session, revision: sessionRevision } = useSessionEngineAccountState(sessionId);
   const setAccountScope = useQuotaStore((state) => state.setAccountScope);
   React.useEffect(() => {
-    if (sessionId && !session) return;
+    const mounts = host.run(quotaScopeMounts);
+    mounts.count += 1;
+    return () => {
+      mounts.count -= 1;
+      if (mounts.count === 0 && !host.disposed) {
+        host.run(() => useQuotaStore.getState().clearAccountScopes());
+      }
+    };
+  }, [host]);
+  React.useEffect(() => {
+    if (sessionId && (!session || sessionRevision !== revision)) return;
     for (const engine of MULTI_ACCOUNT_ENGINES) {
       const accountId = sessionId
         ? (session?.engine === engine ? session.accountId : undefined)
         : host.run(() => readDraftEngineAccount(engine));
-      setAccountScope(engine, accountId);
+      setAccountScope(engine, accountId, revision);
     }
-  }, [host, sessionId, session, revision, setAccountScope]);
+  }, [host, sessionId, session, sessionRevision, revision, setAccountScope]);
 };
 
 /** Account names by `engine:accountId`, so a usage readout can say whose limits it shows. */

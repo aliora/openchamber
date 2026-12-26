@@ -187,6 +187,16 @@ describe("A provider-account switch re-reads the trackers", () => {
     expect(useQuotaStore.getState().refreshErrors.claude).toBeTruthy()
   })
 
+  test("a revision bump refetches even when the scope stays on the host default", async () => {
+    useQuotaStore.setState({ dropdownProviderIds: ["claude"] })
+    useQuotaStore.getState().setAccountScope("claude", undefined, 0)
+    expect(fetched).toHaveLength(0)
+
+    useQuotaStore.getState().setAccountScope("claude", undefined, 1)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fetched).toEqual(["/api/quota/claude"])
+  })
+
   test("a switch does not reuse a request in flight for the previous account", async () => {
     await useQuotaStore.getState().ensureLoadedForRuntime()
     fetched.length = 0

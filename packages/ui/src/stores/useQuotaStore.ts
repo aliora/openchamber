@@ -46,16 +46,18 @@ interface QuotaStore extends QuotaSettingsState {
   refreshErrors: Partial<Record<QuotaProviderId, string>>;
   /** The engine account each provider's usage is read for; absent reads the host default. */
   accountScopes: Partial<Record<QuotaProviderId, string>>;
+  accountScopeRevisions: Partial<Record<QuotaProviderId, number>>;
 
   loadSettings: () => Promise<void>;
-  fetchAllQuotas: () => Promise<void>;
+  fetchAllQuotas: (options?: { invalidate?: boolean }) => Promise<void>;
   /** Resolves true when at least one provider answered — see `ensureLoadedForRuntime`. */
   fetchQuotas: (providerIds: QuotaProviderId[], options?: { invalidate?: boolean }) => Promise<boolean>;
   /** Resolves true when the instance answered, false on a transport failure. */
   fetchProviderQuota: (providerId: QuotaProviderId, invalidate?: boolean) => Promise<boolean>;
   setSelectedProvider: (providerId: QuotaProviderId | null) => void;
   /** Reads the provider's usage for `accountId` from now on, at once when it changed. */
-  setAccountScope: (providerId: QuotaProviderId, accountId: string | undefined) => void;
+  setAccountScope: (providerId: QuotaProviderId, accountId: string | undefined, revision?: number) => void;
+  clearAccountScopes: () => void;
   setDisplayMode: (mode: 'usage' | 'remaining') => void;
   setDropdownProviderIds: (providerIds: QuotaProviderId[]) => void;
   setSelectedModels: (providerId: string, modelNames: string[]) => void;
@@ -120,6 +122,7 @@ export const useQuotaStore = defineHostStore<QuotaStore>('quota', (host) => crea
       error: null,
       refreshErrors: {},
       accountScopes: {},
+      accountScopeRevisions: {},
       displayMode: 'usage',
       dropdownProviderIds: QUOTA_PROVIDERS.map((provider) => provider.id),
       selectedModels: {},
@@ -154,8 +157,8 @@ export const useQuotaStore = defineHostStore<QuotaStore>('quota', (host) => crea
         }
       },
 
-      fetchAllQuotas: async () => {
-        await get().fetchQuotas(QUOTA_PROVIDERS.map((provider) => provider.id));
+      fetchAllQuotas: async (options) => {
+        await get().fetchQuotas(QUOTA_PROVIDERS.map((provider) => provider.id), options);
       },
 
       fetchProviderQuota: async (providerId, invalidate = false) => {
@@ -286,14 +289,30 @@ export const useQuotaStore = defineHostStore<QuotaStore>('quota', (host) => crea
           error: null,
           refreshErrors: {},
           accountScopes: {},
+          accountScopeRevisions: {},
         });
       },
 
       setSelectedProvider: (providerId) => set({ selectedProviderId: providerId }),
-      setAccountScope: (providerId, accountId) => {
-        if (get().accountScopes[providerId] === accountId) return;
-        set((state) => ({ accountScopes: { ...state.accountScopes, [providerId]: accountId } }));
-        if (get().dropdownProviderIds.includes(providerId)) void get().fetchProviderQuota(providerId, true);
+      setAccountScope: (providerId, accountId, revision) => {
+        const { accountScopes, accountScopeRevisions, results } = get();
+        const seen = accountScopeRevisions[providerId] ?? 0;
+        const scopeChanged = accountScopes[providerId] !== accountId;
+        const accountChanged = revision !== undefined && revision > seen;
+        if (revision !== undefined && revision !== seen) {
+          set((state) => ({ accountScopeRevisions: { ...state.accountScopeRevisions, [providerId]: Math.max(seen, revision) } }));
+        }
+        if (!scopeChanged && !accountChanged) return;
+        if (scopeChanged) set((state) => ({ accountScopes: { ...state.accountScopes, [providerId]: accountId } }));
+        const currentResult = results.find((entry) => entry.providerId === providerId);
+        const alreadyLoadedForScope = !accountChanged && accountId !== undefined && currentResult?.accountId === accountId;
+        if (!alreadyLoadedForScope && get().dropdownProviderIds.includes(providerId)) {
+          void get().fetchProviderQuota(providerId, true);
+        }
+      },
+      clearAccountScopes: () => {
+        if (Object.keys(get().accountScopes).length === 0) return;
+        set({ accountScopes: {} });
       },
       setDisplayMode: (mode) => set({ displayMode: mode }),
       setDropdownProviderIds: (providerIds) => set({ dropdownProviderIds: providerIds }),

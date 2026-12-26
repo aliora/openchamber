@@ -6,7 +6,7 @@ import type { EngineId } from '@/components/setup-wizard/engineSetupModel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { changeEngineAccount, engineAccountName, fetchEngineAccountAuth, fetchEngineAccounts, isMultiAccountEngine, notifyEngineAccountsChanged, subscribeEngineAccountChanges, type EngineAccount, type EngineAccounts } from '@/lib/engineAccounts';
+import { changeEngineAccount, engineAccountName, fetchEngineAccountAuth, fetchEngineAccounts, isMultiAccountEngine, subscribeEngineAccountChanges, type EngineAccount, type EngineAccounts } from '@/lib/engineAccounts';
 import { useI18n } from '@/lib/i18n';
 import { useScopedHostRuntime } from './engineHost';
 import { useQuotaStore } from '@/stores/useQuotaStore';
@@ -77,7 +77,6 @@ export const EngineAccountsSection = ({ engine, enterpriseMode }: { engine: Engi
     try {
       await host.run(() => changeEngineAccount(engine, action, account?.id, label.trim()));
       if (!isCurrent()) return;
-      host.run(notifyEngineAccountsChanged);
       if (isMultiAccountEngine(engine)) {
         await host.run(() => useQuotaStore.getState().fetchProviderQuota(engine, true));
       }

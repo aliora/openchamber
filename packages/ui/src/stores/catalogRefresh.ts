@@ -117,7 +117,7 @@ const refreshProvidersAfterCredentialChange = async (): Promise<void> => {
  * times a day.
  */
 const refreshUsageAfterCredentialChange = async (): Promise<void> => {
-  const { results, dropdownProviderIds, fetchQuotas } = useQuotaStore.getState();
+  const { results, isFetchingProvider, dropdownProviderIds, fetchQuotas } = useQuotaStore.getState();
   // Only the trackers this store already shows. Gating on `results` rather than
   // on the instance-level load flag is what makes this work in the VS Code
   // extension: that layout fetches quotas on open and never calls
@@ -125,7 +125,10 @@ const refreshUsageAfterCredentialChange = async (): Promise<void> => {
   // on it silently skipped every refresh. With nothing fetched there is nothing
   // on screen to update, and `dropdownProviderIds` is still its default of every
   // tracker rather than the user's selection.
-  const shown = new Set(results.map((result) => result.providerId));
+  const shown = new Set([
+    ...results.map((result) => result.providerId),
+    ...Object.keys(isFetchingProvider).filter((providerId) => isFetchingProvider[providerId]),
+  ]);
   const targets = dropdownProviderIds.filter((providerId) => shown.has(providerId));
   if (targets.length === 0) return;
   // `invalidate` because a credential event means the last sample can belong to
