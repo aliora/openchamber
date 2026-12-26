@@ -222,7 +222,7 @@ final class VegaUITests: XCTestCase {
         shoot("alt-oturum")
         app.buttons["1 iş seni bekliyor"].tap()
         // One waiting session opens by itself; the list is behind it.
-        XCTAssert(app.navigationBars["Haftalık rapor"].waitForExistence(timeout: 15))
+        XCTAssert(app.navigationBars.buttons["Oturumlar"].waitForExistence(timeout: 15))
         app.navigationBars.buttons["Oturumlar"].tap()
         XCTAssert(app.navigationBars["Oturumlar"].waitForExistence(timeout: 15))
         app.collectionViews.firstMatch.swipeUp()
