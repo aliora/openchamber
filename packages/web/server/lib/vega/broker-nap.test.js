@@ -300,6 +300,19 @@ describe('nap', () => {
     expect(brain.sent[0]).toContain('Yarın süt alacağım');
   });
 
+  it('deletes the notes of an earlier nap with them', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-broker-nap-'));
+    const log = path.join(dir, 'log');
+    // As a nap left it whose notes are no longer kept.
+    createConversationLog({ dir: log }).write('line', { id: 'eski', role: 'user', text: 'Yarın sütlaç alacağım', final: true, napping: true });
+    const { client } = await setup({ dir });
+    expect(client.of('history')[0].lines.map(({ id }) => id)).toEqual(['eski']);
+    client.say({ type: 'nap.notes.clear' });
+    await settle();
+    expect(client.of('transcript').at(-1)).toMatchObject({ id: 'eski', text: '' });
+    expect(fs.readdirSync(log).map((name) => fs.readFileSync(path.join(log, name), 'utf8')).join()).not.toMatch(/sütlaç/i);
+  });
+
   it('deletes them everywhere with one message', async () => {
     const { client, note, brain, voice, dir, stored } = await nap();
     await note('n1', 'Yarın sütlaç alacağım');

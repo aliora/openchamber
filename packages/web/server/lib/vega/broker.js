@@ -1539,7 +1539,8 @@ export function createBroker({
   const clearNapNotes = () => {
     let ids;
     try {
-      ids = napNotes.clear();
+      const said = conversationLog.readHistory().lines.filter(({ role, napping }) => napping && role === 'user');
+      ids = [...new Set([...napNotes.clear(), ...said.map(({ id }) => id)])];
       conversationLog.erase(ids);
     } catch (error) {
       logger.warn('[vega] nap notes were not deleted:', error.message);

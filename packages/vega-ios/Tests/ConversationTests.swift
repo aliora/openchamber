@@ -76,6 +76,61 @@ struct ChatTests {
     }
 }
 
+struct NapNotesTests {
+    private let file = URL.temporaryDirectory.appending(path: "nap-notes-\(UUID().uuidString).json")
+    private func note(_ id: String, at ms: Double = 1000) -> Utterance { Utterance(id: id, text: "not \(id)", startedAt: Date(timeIntervalSince1970: ms / 1000)) }
+
+    @Test func aNoteOutlivesTheAppUntilTheHostShowsIt() {
+        var notes = NapNotes(file: file)
+        let isKept = ["a", "b"].map { notes.add(note($0)) }
+        #expect(isKept == [true, true])
+        notes = NapNotes(file: file)
+        #expect(notes.unconfirmed == [note("a"), note("b")])
+        notes.received(line("said-a", "user", "not a", final: false))
+        #expect(notes.unconfirmed.count == 2)
+        notes.received(line("said-a", "user", "not a"))
+        // The host deleted it or had no room.
+        notes.received(line("said-b", "user", ""))
+        #expect(NapNotes(file: file).unconfirmed.isEmpty)
+        notes.forget()
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func notesStandTogetherInTheOrderTheyWereSaid() {
+        var chat = Chat()
+        chat.receive(line("a", at: 10))
+        chat.receive(Line(note: note("2", at: 30)))
+        chat.receive(Line(note: note("1", at: 20)))
+        chat.receive(line("b", at: 40))
+        chat.receive(Line(note: note("1", at: 20)))
+        #expect(chat.entries.map(\.id) == ["line:a", "nap:said-1", "line:b"])
+        guard case .napNotes(let notes) = chat.entries[1] else { Issue.record("no notes"); return }
+        #expect(notes.map(\.text) == ["not 1", "not 2"])
+        chat.clearNapNotes()
+        #expect(chat.lines.map(\.id) == ["a", "b"])
+    }
+
+    @Test func aLongNapLosesNeitherNotesNorTheTalkBefore() {
+        var chat = Chat()
+        for index in 0..<210 { chat.receive(line("l\(index)", at: Double(index))) }
+        for index in 0..<500 { chat.receive(Line(note: note("\(index)", at: 1000 + Double(index)))) }
+        #expect(chat.lines.count { $0.isNapNote } == 500)
+        #expect(chat.lines.first?.id == "l10")
+        chat.restore(chat.lines)
+        #expect(chat.lines.count == 700)
+    }
+
+    @Test func onlyAServerThatWritesThemDownGetsThem() throws {
+        let old = try JSONDecoder().decode(StateMessage.self, from: Data(#"{"state":"listening","voiceAvailable":true,"nap":null}"#.utf8))
+        #expect(old.canNap && !old.takesNapNotes)
+        let new = try JSONDecoder().decode(StateMessage.self, from: Data(#"{"state":"listening","voiceAvailable":true,"nap":null,"napNotes":true}"#.utf8))
+        #expect(new.takesNapNotes)
+        #expect(ClientMessage.napNote(Utterance(id: "a", text: "süt", startedAt: Date())).json.contains(#""final":true,"id":"a","nap":true"#))
+        #expect(ClientMessage.nap(on: false, said: note("w")).json == #"{"id":"w","on":false,"said":"not w","type":"nap"}"#)
+        #expect(ClientMessage.nap(on: true).json == #"{"on":true,"type":"nap"}"#)
+    }
+}
+
 @MainActor
 struct ApprovalTests {
     private static let mail = PendingItem.Today(recipients: ["a@example.com"])

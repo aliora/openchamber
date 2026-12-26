@@ -22,12 +22,13 @@ struct Transcript: View {
     var body: some View {
         ScrollView {
             // Not lazy: with rows this different in height LazyVStack kept revising its estimate and froze the app.
-            // The conversation holds 200 lines at most, and heavy content loads only near the screen (`nearScreen`).
+            // The conversation holds 200 lines at most and a row shows the last few notes of a nap, and heavy content loads only near the screen (`nearScreen`).
             VStack(spacing: 12) {
                 ForEach(conversation.chat.entries) { entry in
                     switch entry {
                     case .line(let line):
                         if conversation.chat.isShown(line, waiting: waiting) { LineRow(line: line, conversation: conversation) }
+                    case .napNotes(let notes): NapNotesRow(notes: notes, onDelete: conversation.clearNapNotes)
                     case .job(let job): JobRow(job: job) { place in
                         guard conversation.openSession(place) else { return false }
                         onSession()
@@ -160,7 +161,7 @@ struct LineRow: View {
                 if let screen = line.screen { MarkdownView(screen).equatable() }
                 if !line.files.isEmpty { MediaRows(items: line.files, isUser: line.isUser, conversation: conversation).opacity(line.napping == true ? 0.55 : 1) }
                 if line.napping == true {
-                    Text("Vega uyurken yazıldı").font(.caption).foregroundStyle(.secondary)
+                    Text("Vega uyurken gönderildi").font(.caption).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .padding(.top, -6)
                 }

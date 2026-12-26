@@ -144,11 +144,18 @@ are listed in the script; `story` plays a whole piece of work from the question 
 - A picked file is copied, turned into JPEG when it is HEIC or RAW, and sent in 256 KB parts at once. Sending waits for
   all of them. A dropped upload goes on from what the computer has. With an older server the button is not shown.
 - In a call the camera takes only photos, because recording a video would take the microphone.
-- The app sends the `nap` capability. While Vega naps, dictation goes on in a call, but a sentence that began or ended
-  during the nap is neither sent nor kept (`NapEar`). Only the order to wake is looked for, with the same words as
-  `nap-words.js`. The order, the button on the island and the button of the live notification all send `nap` off.
-  Outside a call the microphone is closed, so only the button wakes Vega.
-  No service hears anything during a nap, from the tap on "Uyut" and before the host confirms it: dictation alone listens
+- The app sends the `nap` capability. While Vega naps, dictation goes on in a call, and a sentence that began or ended
+  during the nap becomes a note (`NapEar`): its text goes to the server marked `nap`, which writes it down and answers
+  nothing. `NapNotes` keeps a note on the disk until its line comes back, so neither a dropped connection nor a restarted
+  app loses or doubles one. A server that leaves `napNotes` out of its state gets no notes, and the sentence stays here.
+  The order to wake needs the name ("Vega uyan"), with the same words as `nap-words.js`. The order, the button on the
+  island and the button of the live notification all send `nap` off; the order takes its sentence along, because
+  "dediklerimi yap" may stand in it. Outside a call the microphone is closed: nothing is written down and only a button
+  or the hour the owner named wakes Vega.
+- The chat gathers the notes of a nap under "Uyurken söylediklerin", in the order they were said, the last six and the
+  rest behind "Tümünü göster". They don't count toward the 200 lines the chat keeps. The bin deletes all of them, here
+  and on the server.
+  No service hears a sound during a nap, from the tap on "Uyut" and before the host confirms it: dictation alone listens
   for the order. After a reconnect the services wait until the host has said whether Vega naps.
 - A session of the list opens in the same sheet, with its last words and what it waits for. It is answered there with the
   cards of the chat: `SessionPanel` holds an `Approval` of its own, so Face ID and the irreversible kind work alike. The
