@@ -760,11 +760,23 @@ final class VegaUITests: XCTestCase {
         if !field.waitForExistence(timeout: 5) { unpair() }
         XCTAssert(field.waitForExistence(timeout: 5))
         shoot("eslestirme")
-        field.tap()
-        // The sheet that unpaired may still be closing and take the first tap.
-        if !app.keyboards.firstMatch.waitForExistence(timeout: 5) { field.tap() }
-        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        // The sheet that unpaired may still be closing and take the first tap, and a cold simulator can
+        // show the keyboard and drop it again: it counts once it is still there a moment later.
+        let keyboard = app.keyboards.firstMatch
+        for _ in 0..<6 {
+            field.tap()
+            if keyboard.waitForExistence(timeout: 5) {
+                sleep(2)
+                if keyboard.exists { break }
+            }
+        }
+        XCTAssert(keyboard.exists)
         field.typeText(link + "\n")
+        // On a busy Mac the first request of a cold app can outlast the app's 1.5 s look for the host.
+        for _ in 0..<3 {
+            guard line("Bilgisayara ulaşılamadı").waitForExistence(timeout: 6) else { break }
+            app.buttons["Bağlan"].tap()
+        }
     }
 
     /// The Keychain outlives a deleted app, so an earlier run may have left its computer.

@@ -352,10 +352,10 @@ const scenes = {
     await speakLong();
   },
   nap: () => setNap({ since: Date.now() }),
-  // What the owner says during a nap, a minute apart.
+  // What the owner says during the rest of a nap, a minute apart.
   napNotes: () => NAP_NOTES.forEach((text, index) => {
     napNoteIds.push(`said-n${index}`);
-    show({ type: 'transcript', id: `said-n${index}`, role: 'user', text, final: true, at: Date.now() - (NAP_NOTES.length - index) * 60_000, napping: true });
+    show({ type: 'transcript', id: `said-n${index}`, role: 'user', text, final: true, at: Date.now() + (index + 1) * 60_000, napping: true });
   }),
   timedNap: () => setNap({ since: Date.now(), until: new Date().setHours(23, 30, 0, 0) }),
   awake: () => setNap(null),
