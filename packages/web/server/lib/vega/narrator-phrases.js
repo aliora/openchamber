@@ -43,38 +43,6 @@ export const OWN_WORK_PHRASES = {
   ],
 };
 
-const NUMBER_TENS = ['', 'on', 'yirmi', 'otuz', 'kırk', 'elli'];
-const NUMBER_ONES = ['', 'bir', 'iki', 'üç', 'dört', 'beş', 'altı', 'yedi', 'sekiz', 'dokuz'];
-const HALF_MINUTES_UNTIL = 10;
-
-const numberWords = (count) => (count < 60 ? [NUMBER_TENS[Math.floor(count / 10)], NUMBER_ONES[count % 10]].filter(Boolean).join(' ') : String(count));
-
-/** Rounded down, so the user never hears a longer time than has passed. */
-const elapsedWords = (elapsedMs) => {
-  const minutes = Math.floor(elapsedMs / 60000);
-  const half = elapsedMs % 60000 >= 30000 && minutes < HALF_MINUTES_UNTIL;
-  if (minutes === 0) return 'yarım dakikadır';
-  if (minutes < 60) return `${numberWords(minutes)}${half ? ' buçuk' : ''} dakikadır`;
-  const hours = `${numberWords(Math.floor(minutes / 60))} saat`;
-  return minutes % 60 === 0 ? `${hours}tir` : `${hours} ${numberWords(minutes % 60)} dakikadır`;
-};
-
-const COMMAND_STEP = 'Komut çalıştırıyor';
-const NAMELESS_STEP = 'Araç kullanıyor';
-
-const ownStep = (step) => {
-  if (!step || step === NAMELESS_STEP) return null;
-  if (step === COMMAND_STEP) return 'Komutun bitmesini bekliyorum';
-  return step.match(/^.*?yor(?=:|$)/)?.[0].concat('um') ?? null;
-};
-
-/** The line that breaks a long silence: the step running now (a `stepText` line) and how long the work has taken. */
-export const formatWait = ({ step, elapsedMs }) => {
-  const doing = ownStep(step);
-  const elapsed = elapsedWords(elapsedMs);
-  return doing ? `${doing}; iş ${elapsed} sürüyor.` : `İş ${elapsed} sürüyor; bitince söylerim.`;
-};
-
 export const BANNED_PATTERNS = [
   /ağır/i,
   /yoğunluk/i,

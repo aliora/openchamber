@@ -403,11 +403,7 @@ describe('sentences the client heard itself', () => {
       await vi.advanceTimersByTimeAsync(200000);
       expect(announcement ? [announcement] : ACK_LINES).toContain(voice.spoken[0]);
       expect(OWN_WORK_PHRASES.long).toContain(voice.spoken[1]);
-      expect(voice.spoken.slice(2)).toEqual([
-        'Dosyalara bakıyorum; iş bir dakikadır sürüyor.',
-        'Dosyalara bakıyorum; iş bir buçuk dakikadır sürüyor.',
-        'Dosyalara bakıyorum; iş iki dakikadır sürüyor.',
-      ]);
+      expect(voice.spoken.slice(2)).toEqual([]);
       expect(broker.state).toBe('thinking');
       emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_b' } });
       await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe('Diskte iki yüz gigabayt boş.'));
@@ -823,8 +819,10 @@ describe('what is heard while handed-over work runs', () => {
   const readFile = ['Read', { file_path: '/w/a.js' }];
   const readLog = ['Read', { file_path: '/var/log/gate.log' }];
   const acks = (texts) => texts.filter((text) => ACK_LINES.includes(text));
+  const promises = (texts) => texts.filter((text) => OWN_WORK_PHRASES.long.includes(text));
+  const DURATION = /dakika|saat/;
 
-  it('is one acknowledgement at once and no long silence, also when the first one was withdrawn unheard', async () => {
+  it('is one acknowledgement at once and one promise of the result, also when the first one was withdrawn unheard', async () => {
     const { hear, brain, heard, texts, event, tool, wait } = await start();
     await hear('u1', 'Lens testlerini');
     await wait(4000 + SOUND_AFTER_MS / 2);
@@ -846,8 +844,8 @@ describe('what is heard while handed-over work runs', () => {
     await wait(3000);
     expect(texts().at(-1)).toBe(ANSWER);
     expect(acks(texts())).toHaveLength(1);
-    const gaps = heard.slice(1).map(({ at }, index) => at - heard[index].at);
-    expect(Math.max(...gaps)).toBeLessThan(45000);
+    expect(promises(texts())).toHaveLength(1);
+    expect(texts().join(' ')).not.toMatch(DURATION);
   });
 
   it('has no acknowledgement after words of the fast model', async () => {
@@ -893,53 +891,28 @@ describe('what is heard while handed-over work runs', () => {
   });
 
   it.each([
-    ['80 seconds', 80, ['Komutun bitmesini bekliyorum; iş bir dakikadır sürüyor.']],
-    [
-      '3 minutes',
-      180,
-      [
-        'Komutun bitmesini bekliyorum; iş bir dakikadır sürüyor.',
-        'Komutun bitmesini bekliyorum; iş bir buçuk dakikadır sürüyor.',
-        'Komutun bitmesini bekliyorum; iş iki dakikadır sürüyor.',
-      ],
-    ],
-  ])('is never silent for 45 seconds during one single step of %s', async (_length, seconds, waits) => {
-    const { work, tool, event, heard, texts, wait } = await start();
+    ['80 seconds', 80],
+    ['20 minutes', 1200],
+  ])('is one promise and then the answer for one single step of %s', async (_length, seconds) => {
+    const { work, tool, event, texts, wait } = await start();
     await work();
     tool('Bash', { command: './yedek.sh' });
     await wait(seconds * 1000);
     event('session.execution.succeeded');
     await wait(3000);
-    const gaps = heard.slice(1).map(({ at }, index) => at - heard[index].at);
-    expect(Math.max(...gaps)).toBeLessThan(45000);
-    expect(texts()).toEqual([expect.toSatisfy((text) => ACK_LINES.includes(text)), expect.toSatisfy((text) => OWN_WORK_PHRASES.long.includes(text)), ...waits, ANSWER]);
+    expect(texts()).toEqual([expect.toSatisfy((text) => ACK_LINES.includes(text)), expect.toSatisfy((text) => OWN_WORK_PHRASES.long.includes(text)), ANSWER]);
   });
 
-  it('names what is running now, and nothing once it is over', async () => {
+  it('promises the result once more for the next work', async () => {
     const { work, tool, event, texts, wait } = await start();
-    await work();
-    tool('Bash', { command: 'npm test' });
-    await wait(70000);
-    expect(texts().at(-1)).toBe('Testleri çalıştırıyorum; iş bir dakikadır sürüyor.');
-    event('session.tool.success', { id: 't1' });
-    await wait(40000);
-    expect(texts().at(-1)).toBe('İş bir buçuk dakikadır sürüyor; bitince söylerim.');
-  });
-
-  it('counts the silence from the last words the user heard', async () => {
-    const { work, hear, tool, heard, wait } = await start();
-    await work();
-    tool('Bash', { command: './yedek.sh' });
-    await wait(55000);
-    const turn = await hear('u2', 'Saat kaç?');
-    turn.onSentence('Saat üç.');
-    turn.resolve({ status: 'done', text: 'Saat üç.', handoff: null });
-    await wait(90000);
-    const answeredAt = heard.find(({ text }) => text === 'Saat üç.').at;
-    const next = heard.find(({ at }) => at > answeredAt);
-    expect(next.text).toMatch(/dakikadır sürüyor/);
-    expect(next.at - answeredAt).toBeGreaterThan(40000);
-    expect(next.at - answeredAt).toBeLessThan(45000);
+    for (const id of ['u1', 'u2']) {
+      await work(id);
+      tool('Bash', { command: './yedek.sh' });
+      await wait(90000);
+      event('session.execution.succeeded');
+      await wait(3000);
+    }
+    expect(promises(texts())).toHaveLength(2);
   });
 
   it('ends a line in between as soon as the user speaks, and does not say it again', async () => {
@@ -967,7 +940,7 @@ describe('what is heard while handed-over work runs', () => {
     expect(texts().slice(1)).toEqual(rest);
   });
 
-  it('has no line in between while a permission waits, and the line for long work after it', async () => {
+  it('has no line in between while a permission waits, and one promise of the result after it', async () => {
     const { work, client, event, texts, wait } = await start();
     await work();
     await wait(5000);
@@ -978,15 +951,20 @@ describe('what is heard while handed-over work runs', () => {
     expect(asked.filter((text) => LINES_BETWEEN.includes(text) || /sürüyor/.test(text))).toEqual([]);
     expect(asked.length - before).toBeLessThanOrEqual(1);
     client.say({ type: 'approve', jobId: 'vega', itemId: 'g-1', decision: 'approve' });
-    await wait(5000);
-    expect(texts().slice(asked.length)).toEqual([expect.stringMatching(/sürüyor/)]);
+    await wait(120000);
+    const after = texts().slice(asked.length);
+    expect(after).toHaveLength(1);
+    expect(promises(after)).toHaveLength(1);
   });
 
-  it('has no line in between during a nap of hours, and tells the true duration well after waking', async () => {
-    const { work, client, tool, texts, heard, wait } = await start();
+  it.each([
+    ['before the nap', 40000, 0],
+    ['after waking when the nap came first', 12000, 1],
+  ])('promises the result once, %s, and has no line in between during hours of nap', async (_when, untilNap, afterWaking) => {
+    const { work, client, tool, texts, wait } = await start();
     await work();
     tool('Bash', { command: './yedek.sh' });
-    await wait(12000);
+    await wait(untilNap);
     client.say({ type: 'nap', on: true });
     await wait(3000);
     const before = texts().length;
@@ -996,14 +974,12 @@ describe('what is heard while handed-over work runs', () => {
     await wait(60000);
     expect(texts()).toHaveLength(before);
     client.say({ type: 'nap', on: false });
-    const wokenAt = Date.now();
-    await wait(60000);
-    expect(texts()).toHaveLength(before + 1);
-    expect(texts().at(-1)).not.toMatch(/dakikadır|saattir/);
-    await wait(40000);
-    expect(texts()).toHaveLength(before + 2);
-    expect(texts().at(-1)).toMatch(/^Testleri çalıştırıyorum; iş .*sürüyor\.$/);
-    expect(heard.at(-1).at - wokenAt).toBeGreaterThan(80000);
+    await wait(300000);
+    const summaryAndPromise = texts().slice(before);
+    expect(summaryAndPromise).toHaveLength(1 + afterWaking);
+    expect(promises(summaryAndPromise)).toHaveLength(afterWaking);
+    expect(promises(texts())).toHaveLength(1);
+    expect(texts().join(' ')).not.toMatch(DURATION);
   });
 
   it('has nothing about work that was taken back or that the user silenced', async () => {

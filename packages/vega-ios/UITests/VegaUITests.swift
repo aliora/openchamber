@@ -523,7 +523,6 @@ final class VegaUITests: XCTestCase {
         try show("talk")
     }
 
-    /// The scripted host listens for this and shows the face to the simulator.
     /// What a session of the list waits for is answered in the same sheet. The shots carry `VEGA_SHOT_PREFIX`.
     func testSessionPanel() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
@@ -595,6 +594,7 @@ final class VegaUITests: XCTestCase {
         button.tap()
     }
 
+    /// The scripted host listens for this and shows the face to the simulator.
     private func faceID(_ result: String) {
         sleep(2)
         try? show("face-\(result)")

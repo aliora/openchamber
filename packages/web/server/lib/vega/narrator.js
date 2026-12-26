@@ -1,4 +1,4 @@
-import { OWN_WORK_PHRASES, PHRASES, formatPermission, formatQuestion, formatWait } from './narrator-phrases.js';
+import { OWN_WORK_PHRASES, PHRASES, formatPermission, formatQuestion } from './narrator-phrases.js';
 
 const DEFAULT_THRESHOLDS = {
   progressMs: 3500,
@@ -10,13 +10,6 @@ const DEFAULT_THRESHOLDS = {
   maxEarlyProgress: 2,
 };
 const OWN_WORK_THRESHOLDS = { progressMs: 10000, longMs: 25000, maxEarlyProgress: 1 };
-
-// How long own work may go unheard, by how far it was when the user last heard something.
-const SILENCE_LIMITS = [
-  { untilMs: 2 * 60000, silenceMs: 40000 },
-  { untilMs: 5 * 60000, silenceMs: 60000 },
-  { untilMs: Infinity, silenceMs: 90000 },
-];
 
 const LOG_PATTERNS = [/\/var\/log/, /journalctl/, /\.log\b/, /\btail\b/, /docker logs/, /\blogs?\b/];
 // Only a command that reads is "looking at logs"; `touch logs/x` merely has the word in its path.
@@ -37,7 +30,6 @@ export const clusterForTool = (toolName, input) => {
  * Turns agent events into short spoken Turkish lines. Deterministic: lines come from PHRASES, timing
  * from the thresholds. Progress lines wait for silence and are dropped when it never comes; lines the
  * user must hear (start, question, permission, outcome) go straight to `say`, which queues them.
- * `lastHeardAt` is when any sound of Vega last reached the user, `runningStep` what the own work is doing now.
  */
 export function createNarrator({
   now = Date.now,
@@ -46,15 +38,13 @@ export function createNarrator({
   say,
   isQuiet,
   random = Math.random,
-  lastHeardAt = () => -Infinity,
-  runningStep = () => null,
   thresholds = {},
 }) {
   const limits = { ...DEFAULT_THRESHOLDS, ...thresholds };
   const ownWorkLimits = { ...limits, ...OWN_WORK_THRESHOLDS };
   const lastSpokenAt = new Map();
   const requests = new Map();
-  let lastLineAt = -Infinity;
+  const promisedWork = new Set();
 
   const pick = (cluster, phrases) => {
     const cutoff = now() - limits.repeatWindowMs;
@@ -64,8 +54,7 @@ export function createNarrator({
   };
 
   const speak = (text, kind) => {
-    lastLineAt = now();
-    lastSpokenAt.set(text, lastLineAt);
+    lastSpokenAt.set(text, now());
     say(text, { kind });
   };
 
@@ -93,28 +82,20 @@ export function createNarrator({
   };
 
   const sayLong = (request) => {
-    if (speakFrom('long', 'long', request.phrases)) request.lastMilestoneAt = now();
+    if (!speakFrom('long', 'long', request.phrases)) return;
+    request.lastMilestoneAt = now();
+    promisedWork.add(request.workId);
   };
 
-  /** Said however long the wait for silence was: it is the one line that tells the user the work still runs. */
+  /** Said once for a work, however long the wait for silence was: it is the one line that promises the result. */
   const sayOwnLong = (request) => {
-    if (now() - request.lastMilestoneAt < limits.milestoneGapMs) return;
-    if (isQuiet()) sayLong(request);
-    else later(request, limits.quietPollMs, () => sayOwnLong(request));
+    if (promisedWork.has(request.workId)) return;
+    const gapLeftMs = request.lastMilestoneAt + limits.milestoneGapMs - now();
+    if (gapLeftMs <= 0 && isQuiet()) sayLong(request);
+    else later(request, Math.max(gapLeftMs, limits.quietPollMs), () => sayOwnLong(request));
   };
 
   const elapsed = (request) => now() - request.startedAt;
-
-  const limitSilence = (request) => {
-    const heardAt = Math.max(request.followedSince, lastLineAt, lastHeardAt());
-    const { silenceMs } = SILENCE_LIMITS.find(({ untilMs }) => heardAt - request.startedAt < untilMs);
-    const leftMs = heardAt + silenceMs - now();
-    if (leftMs <= 0 && isQuiet()) {
-      speak(formatWait({ step: runningStep(), elapsedMs: elapsed(request) }), 'long');
-      request.lastMilestoneAt = now();
-    }
-    later(request, Math.max(leftMs, limits.quietPollMs), () => limitSilence(request));
-  };
 
   // A missing cluster means "whatever was observed last", read when the line is spoken: the wait for
   // silence can outlast events that arrive meanwhile.
@@ -157,15 +138,16 @@ export function createNarrator({
   return {
     /**
      * `acknowledged`: the caller already said its own start line, so the narrator keeps only the later ones.
-     * `ownWork`: Vega's own work for a client that shows it; only real steps, long work and its duration are said.
+     * `ownWork`: Vega's own work for a client that shows it; only real steps and, once, that long work goes on are said.
      * `startedAt`: the work began then and the user only comes back to it, so nothing is said about it right away.
+     * `workId`: the same for every request about one work, so that its result is promised once.
      */
-    requestStarted(requestId, { awaitingManager = false, acknowledged = false, ownWork = false, startedAt } = {}) {
+    requestStarted(requestId, { awaitingManager = false, acknowledged = false, ownWork = false, startedAt, workId = requestId } = {}) {
       cancel(requestId);
       const isResumed = startedAt !== undefined;
       const request = {
         startedAt: startedAt ?? now(),
-        followedSince: now(),
+        workId,
         ownWork,
         phrases: ownWork ? OWN_WORK_PHRASES : PHRASES,
         limits: ownWork ? ownWorkLimits : limits,
@@ -180,14 +162,11 @@ export function createNarrator({
       };
       requests.set(requestId, request);
       if (!acknowledged) speakFrom('start', 'start');
-      if (!isResumed) {
-        later(request, request.limits.progressMs, () => sayProgress(request, null));
-        later(request, request.limits.longMs, () => {
-          if (ownWork) sayOwnLong(request);
-          else whenQuiet(request, () => sayLong(request));
-        });
-      }
-      if (ownWork) limitSilence(request);
+      if (!isResumed) later(request, request.limits.progressMs, () => sayProgress(request, null));
+      later(request, request.limits.longMs, () => {
+        if (ownWork) sayOwnLong(request);
+        else whenQuiet(request, () => sayLong(request));
+      });
     },
 
     /** The manager decided; a filler skipped while it thought is tried again unless the manager said something itself. */
