@@ -537,6 +537,7 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
 
         try show("notices")
+        defer { try? show("noticesOver") }
         allow()
         app.buttons["Seçenekler"].tap()
         app.buttons["Bildirimler"].tap()
@@ -551,7 +552,7 @@ final class VegaUITests: XCTestCase {
         app.buttons["Kapat"].tap()
 
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let notice = springboard.otherElements["NotificationShortLookView"].firstMatch
+        let notice = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Ödeme ekranı düzeni'")).firstMatch
         XCUIDevice.shared.press(.home)
         try show("noticePermission")
         XCTAssert(notice.waitForExistence(timeout: 15))
@@ -576,8 +577,7 @@ final class VegaUITests: XCTestCase {
         springboard.buttons["Gönder"].tap()
         XCTAssertFalse(springboard.staticTexts["Cevap gitmedi"].waitForExistence(timeout: 6))
         app.activate()
-        if app.buttons["Kapat"].exists, !app.navigationBars["Oturumlar"].exists { app.buttons["Kapat"].tap() }
-        XCTAssert(row("Ödeme ekranı düzeni, Çalışıyor").waitForExistence(timeout: 10))
+        XCTAssert(app.staticTexts["Çalışıyor · Deneme bilgisayarı"].firstMatch.waitForExistence(timeout: 10))
     }
 
     /// What a session of the list waits for is answered in the same sheet. The shots carry `VEGA_SHOT_PREFIX`.
