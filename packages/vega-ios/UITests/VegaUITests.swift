@@ -511,7 +511,7 @@ final class VegaUITests: XCTestCase {
         color.tap()
         XCTAssert(app.staticTexts["Koyu temada da mavi mi olsun?"].waitForExistence(timeout: 5))
         for page in ["Ödeme", "Ayarlar"] {
-            for _ in 0..<4 where !app.buttons[page].isHittable { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
+            for _ in 0..<4 where app.buttons[page].frame.maxY > app.textFields["composer"].frame.minY { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
             app.buttons[page].tap()
         }
         XCTAssert(send.isEnabled)
