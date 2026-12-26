@@ -237,6 +237,7 @@ export function createVegaRuntime({
       injectMode: env.VEGA_INJECT_MODE === 'realtimeText' ? 'realtime' : 'clientContent',
       honestyLogPath: path.join(vegaDir, 'honesty.log'),
       napPath: path.join(vegaDir, 'nap.json'),
+      napNotesPath: path.join(vegaDir, 'nap-notes.json'),
       auditLogPath,
       alwaysApprovals,
       todayApprovals,

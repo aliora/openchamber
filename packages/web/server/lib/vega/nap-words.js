@@ -185,6 +185,9 @@ const wholeSleepOrder = (sentence, from) => {
   return null;
 };
 
+/** "Tamam.", "Hadi Vega." beside the order say nothing of their own. */
+const unlessSmallTalk = (text) => (core(text).list.length > 0 ? text : '');
+
 /**
  * The order to go to sleep, or null: `until` in ms when it names a time, `before` and `after` what else was said around
  * it. A whole sentence has to be the order, or with the name its part before a comma: a sentence that only has the
@@ -199,8 +202,8 @@ export const sleepOrder = (text, from = Date.now()) => {
     const own = sentences.length > 1 && spoken(sentence).join(' ') === 'uyku modu' ? null : wholeSleepOrder(sentence, from);
     const part = own ? { order: own } : beforeComma(sentence, (start) => (core(start).named ? wholeSleepOrder(start, from) : null));
     if (!part) continue;
-    const before = sentences.slice(0, index).join(' ');
-    const after = [part.rest, ...sentences.slice(index + 1)].filter(Boolean).join(' ');
+    const before = unlessSmallTalk(sentences.slice(0, index).join(' '));
+    const after = unlessSmallTalk([part.rest, ...sentences.slice(index + 1)].filter(Boolean).join(' '));
     return { ...part.order, ...(before && { before }), ...(after && { after }) };
   }
   return null;
@@ -241,3 +244,40 @@ export const wakeOrder = (text) => {
   }
   return null;
 };
+
+const SLEEP_TAG = /<uyu\s*(?:\/>|>([^<]*)(?:<\/uyu>)?)/;
+
+/** The order a model gives with `<uyu/>` or `<uyu>yarım saat</uyu>`, or null: `until` when it names a time that is understood. */
+export const sleepTag = (reply, from = Date.now()) => {
+  const tag = String(reply ?? '').match(SLEEP_TAG);
+  if (!tag) return null;
+  const { until } = sleepOrder(`${tag[1] ?? ''} uyu`, from) ?? {};
+  return until ? { until } : {};
+};
+
+const PROMISES = new Set([
+  'susuyorum', 'uyuyorum', 'uykuya geciyorum', 'uykuya daliyorum', 'uyku moduna geciyorum', 'uyku moduna giriyorum', 'uyku modundayim', 'sessize geciyorum', 'sessiz kaliyorum',
+  'susayim', 'uyuyayim', 'uyurum', 'susarim',
+]);
+const AGREES = new Set(['tamam', 'tamamdir', 'peki', 'olur', 'anlastik', 'tabii', 'elbette', 'ben']);
+
+/** Vega says of itself that it goes to sleep: the sentence is that, at most behind a word of agreement. */
+const isPromise = (sentence) => {
+  const own = sentence.split(/,\s+/).map((clause) => words(clause)).filter((list) => !(AGREES.has(list[0]) && list.length <= 2));
+  const said = (own[0] ?? []).filter((word) => !AGREES.has(word) && !FILLERS.has(word)).join(' ');
+  return PROMISES.has(said);
+};
+
+/** A reply of Vega without the tag and without the sentences that say it goes to sleep; `order` is set when it had either, since what it says has to be true. */
+export const takeSleep = (reply, from = Date.now()) => {
+  const tagged = sleepTag(reply, from);
+  const text = String(reply ?? '').replace(SLEEP_TAG, ' ');
+  const sentences = sentencesOf(text);
+  const others = sentences.filter((sentence) => !isPromise(sentence));
+  if (!tagged && others.length === sentences.length) return { order: null, text: String(reply ?? '') };
+  return { order: tagged ?? {}, text: others.length === sentences.length ? text.trim() : others.join(' ').trim() };
+};
+
+/** For the models: only the tag puts Vega to sleep, words alone would leave it listening. */
+export const SLEEP_RULE =
+  'Kullanıcı sana uyumanı, susup beklemeni ya da uyku moduna geçmeni söylediyse cevabın yalnız <uyu/> olsun; süre ya da saat verdiyse <uyu>yarım saat</uyu> gibi yaz. "Susuyorum", "uyuyorum" deme, uykuyu etiket başlatır ve onu söyler. Başkasının uyuması, kullanıcının kendi uykusu ya da uyku modunu sorması bunu gerektirmez.';
