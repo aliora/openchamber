@@ -87,7 +87,7 @@ const parseSseBlock = (block) => {
  * API: the local host through loopback with the server's internal credential, remote hosts with their
  * bearer token. One code path means the local host is tested the same way a remote one is used.
  */
-export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalThis, onReconnect = () => {}, onDisconnect = () => {} }) {
+export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalThis, onConnect = () => {}, onReconnect = () => {}, onDisconnect = () => {} }) {
   const entries = new Map(hosts.map((host) => [host.id, { ...host, online: false, listeners: new Set(), stream: null }]));
 
   const hostOf = (hostId) => {
@@ -228,6 +228,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
         host.online = true;
         stream.attempt = 0;
         connected = true;
+        onConnect(host.id);
         if (stream.connectedOnce) onReconnect(host.id);
         stream.connectedOnce = true;
         const decoder = new TextDecoder();

@@ -244,10 +244,12 @@ describe('createHostRegistry', () => {
 
   it('streams global events and reconnects after a drop, telling the caller', async () => {
     const host = await startHost();
+    const connects = [];
     const reconnects = [];
     const disconnects = [];
     const registry = makeRegistry({
       hosts: [{ id: 'pi5', label: 'Pi5', url: host.url }],
+      onConnect: (hostId) => connects.push(hostId),
       onReconnect: (hostId) => reconnects.push(hostId),
       onDisconnect: (hostId) => disconnects.push(hostId),
     });
@@ -263,6 +265,7 @@ describe('createHostRegistry', () => {
     await waitFor(() => reconnects.length === 1, 4000);
     expect(reconnects).toEqual(['pi5']);
     expect(disconnects).toEqual(['pi5']);
+    expect(connects).toEqual(['pi5', 'pi5']);
   });
 });
 

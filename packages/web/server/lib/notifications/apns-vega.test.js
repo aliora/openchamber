@@ -1,0 +1,168 @@
+import crypto from 'node:crypto';
+import http2 from 'node:http2';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createApnsRuntime } from './apns-runtime.js';
+import { openPushContent } from './push-seal.js';
+
+const P8 = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' });
+const CONFIG = { keyId: 'KEY123', teamId: 'TEAM123', p8: P8, bundleId: 'com.agft.openchamber' };
+const PUSH_KEY = crypto.randomBytes(32).toString('base64');
+const NOTICE = {
+  title: 'Vega',
+  body: 'Yeni bir bildirim var.',
+  level: 'time-sensitive',
+  tag: 'tag-1',
+  threadId: 'thread-1',
+  sealed: { title: 'MSI · Rapor', body: 'npm publish çalıştırmak istiyor.', data: { host: 'msi', session: 'ses_1' } },
+};
+
+const memoryFs = () => {
+  const files = new Map();
+  return {
+    mkdir: vi.fn(async () => {}),
+    readFile: vi.fn(async (file) => {
+      if (!files.has(file)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      return files.get(file);
+    }),
+    writeFile: vi.fn(async (file, text) => void files.set(file, text)),
+    rename: vi.fn(async (from, to) => { files.set(to, files.get(from)); files.delete(from); }),
+    chmod: vi.fn(async () => {}),
+    unlink: vi.fn(async (file) => void files.delete(file)),
+  };
+};
+
+/** Apple's push service: answers over real HTTP/2 and keeps what it was sent. */
+const startFakeApple = async () => {
+  const received = [];
+  const gone = new Set();
+  const server = http2.createServer();
+  server.on('stream', (stream, headers) => {
+    let body = '';
+    stream.on('data', (chunk) => { body += chunk; });
+    stream.on('end', () => {
+      const token = headers[':path'].split('/').pop();
+      received.push({ token, headers, body, payload: JSON.parse(body) });
+      stream.respond({ ':status': gone.has(token) ? 410 : 200 });
+      stream.end(gone.has(token) ? JSON.stringify({ reason: 'Unregistered' }) : undefined);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  return { received, gone, connect: () => http2.connect(`http://127.0.0.1:${port}`), close: () => server.close() };
+};
+
+const createRuntime = (apple, { config = CONFIG } = {}) => createApnsRuntime({
+  fsPromises: memoryFs(),
+  path,
+  crypto,
+  http2: { connect: apple.connect },
+  APNS_TOKENS_FILE_PATH: '/data/apns-tokens.json',
+  readSettingsFromDiskMigrated: async () => (config ? { apnsConfig: config } : {}),
+  relayKeyStore: { generation: () => 0 },
+});
+
+describe('sendApnsToVegaApps', () => {
+  let apple;
+  beforeEach(async () => {
+    apple = await startFakeApple();
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('the relay must not be used'); }));
+  });
+  afterEach(() => {
+    apple.close();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const register = (runtime, token, { pushKey, app = 'vega', session = 's1' } = {}) =>
+    runtime.addOrUpdateApnsToken(session, token, undefined, 'ios', 'sandbox', pushKey, undefined, app);
+
+  it('reaches the Vega app under its own bundle, with the text sealed for the phone', async () => {
+    const runtime = createRuntime(apple);
+    await register(runtime, 'phone', { pushKey: PUSH_KEY });
+
+    await runtime.sendApnsToVegaApps(NOTICE);
+
+    expect(apple.received).toHaveLength(1);
+    const [{ headers, body, payload }] = apple.received;
+    expect(headers['apns-topic']).toBe('com.agft.vega');
+    expect(headers['apns-collapse-id']).toBe('tag-1');
+    expect(payload.aps).toMatchObject({
+      alert: { title: 'Vega', body: 'Yeni bir bildirim var.' },
+      'interruption-level': 'time-sensitive',
+      'thread-id': 'thread-1',
+      'mutable-content': 1,
+      sound: 'default',
+    });
+    expect(body).not.toMatch(/Rapor|publish|ses_1/);
+    expect(openPushContent(PUSH_KEY, payload.enc)).toEqual(NOTICE.sealed);
+  });
+
+  it('sends a phone without a key only the text Apple may read', async () => {
+    const runtime = createRuntime(apple);
+    await register(runtime, 'phone', { pushKey: 'not-a-key' });
+
+    await runtime.sendApnsToVegaApps(NOTICE);
+
+    expect(apple.received[0].payload.enc).toBeUndefined();
+    expect(apple.received[0].body).not.toMatch(/Rapor|publish|ses_1/);
+  });
+
+  it('makes a passive notice silent', async () => {
+    const runtime = createRuntime(apple);
+    await register(runtime, 'phone', { pushKey: PUSH_KEY });
+
+    await runtime.sendApnsToVegaApps({ ...NOTICE, level: 'passive' });
+
+    expect(apple.received[0].payload.aps.sound).toBeUndefined();
+  });
+
+  it('keeps the notices of the two apps apart', async () => {
+    const runtime = createRuntime(apple);
+    await register(runtime, 'vega-phone', { pushKey: PUSH_KEY });
+    await register(runtime, 'old-phone', { app: null });
+
+    await runtime.sendApnsToVegaApps(NOTICE);
+    await runtime.sendApnsToAllUiSessions({ title: 'Ready', body: 'Task', tag: 'old' });
+
+    expect(apple.received.map(({ token, headers }) => [token, headers['apns-topic']])).toEqual([
+      ['vega-phone', 'com.agft.vega'],
+      ['old-phone', 'com.agft.openchamber'],
+    ]);
+  });
+
+  it('sends once to a phone registered under two sessions', async () => {
+    const runtime = createRuntime(apple);
+    await register(runtime, 'phone', { pushKey: PUSH_KEY });
+    await register(runtime, 'phone', { pushKey: PUSH_KEY, session: 's2' });
+
+    await runtime.sendApnsToVegaApps(NOTICE);
+
+    expect(apple.received).toHaveLength(1);
+  });
+
+  it('forgets a phone Apple no longer knows', async () => {
+    const runtime = createRuntime(apple);
+    await register(runtime, 'phone', { pushKey: PUSH_KEY });
+    apple.gone.add('phone');
+
+    await runtime.sendApnsToVegaApps(NOTICE);
+    await runtime.sendApnsToVegaApps(NOTICE);
+
+    expect(apple.received).toHaveLength(1);
+  });
+
+  it('without a key warns once and never falls back to the relay', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const runtime = createRuntime(apple, { config: null });
+    await register(runtime, 'phone', { pushKey: PUSH_KEY });
+
+    await runtime.sendApnsToVegaApps(NOTICE);
+    await runtime.sendApnsToVegaApps(NOTICE);
+
+    expect(apple.received).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(warn.mock.calls.filter(([text]) => text.includes('Vega notices need an APNs key'))).toHaveLength(1);
+  });
+});

@@ -7,7 +7,7 @@ const MIN_FINISHED_TURN_MS = 20 * 1000;
 const MAX_NAMED_SESSIONS = 3;
 const MAX_TITLE_CHARS = 60;
 const COUNT_WORDS = ['', 'bir', 'iki', 'üç', 'dört', 'beş', 'altı', 'yedi', 'sekiz', 'dokuz', 'on'];
-const WAITING_STATES = new Set(['waiting-input', 'waiting-permission']);
+export const WAITING_STATES = new Set(['waiting-input', 'waiting-permission']);
 const ENDINGS = { 'session.execution.succeeded': 'finished', 'session.execution.failed': 'failed' };
 const ASKS = new Set(['form.created', 'permission.asked']);
 const ASK_ENDS = new Set(['form.replied', 'form.cancelled', 'permission.replied']);
@@ -18,7 +18,7 @@ const VERBS = [
   ['waiting-permission', 'izin bekliyor'],
 ];
 
-const shortTitle = (title) => {
+export const shortTitle = (title) => {
   const text = maskSecrets(String(title ?? '')).replace(/\s+/g, ' ').trim() || 'Adsız oturum';
   return text.length <= MAX_TITLE_CHARS ? text : text.slice(0, MAX_TITLE_CHARS + 1).replace(/\s+\S*$/, '').slice(0, MAX_TITLE_CHARS);
 };
@@ -28,6 +28,19 @@ const joinNames = (names) => {
   const rest = names.length - named.length;
   if (rest > 0) return `${named.join(', ')} ve ${COUNT_WORDS[rest] ?? rest} oturum daha`;
   return named.length > 1 ? `${named.slice(0, -1).join(', ')} ve ${named.at(-1)}` : named[0];
+};
+
+/** Whether any session below `row` is still at work or waiting. */
+export const isBusyBelow = (row, childrenOf) => {
+  const seen = new Set([row.id]);
+  const queue = [...(childrenOf.get(row.id) ?? [])];
+  for (const child of queue) {
+    if (seen.has(child.id)) continue;
+    if (child.state === 'running' || WAITING_STATES.has(child.state)) return true;
+    seen.add(child.id);
+    queue.push(...(childrenOf.get(child.id) ?? []));
+  }
+  return false;
 };
 
 /** One spoken text for `[{ kind, name }]`, a sentence per kind; `away` says it happened while Vega slept. */
@@ -55,18 +68,6 @@ export function createSessionWatch({ hosts, isVegaSession, say, now = Date.now, 
   let timer = null;
 
   const keyOf = (hostId, sessionId) => `${hostId}:${sessionId}`;
-
-  const isBusyBelow = (row, childrenOf) => {
-    const seen = new Set([row.id]);
-    const queue = [...(childrenOf.get(row.id) ?? [])];
-    for (const child of queue) {
-      if (seen.has(child.id)) continue;
-      if (child.state === 'running' || WAITING_STATES.has(child.state)) return true;
-      seen.add(child.id);
-      queue.push(...(childrenOf.get(child.id) ?? []));
-    }
-    return false;
-  };
 
   const newsOf = (hostId, sessions, taken, scanWaiting) => {
     const childrenOf = Map.groupBy(sessions, (row) => row.parentID);

@@ -29,6 +29,7 @@ import { chatCommand, chatToOpen } from './chat-commands.js';
 import { answeredPairs, formReply, matchOption, questionInWords, questionItem, questionsOfForm, takeQuestion } from './questions.js';
 import { compareReading } from './read-drift.js';
 import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
+import { createPhoneNotices } from './phone-notices.js';
 import { createSessionList, describeRow } from './session-list.js';
 import { createSessionPanel } from './session-panel.js';
 import { createSessionWatch, formatWatchNews } from './session-watch.js';
@@ -194,6 +195,9 @@ export function createBroker({
   platform = process.platform,
   now = Date.now,
   phoneQueueFile,
+  sendPhonePush,
+  isAtComputer = () => false,
+  phoneNoticesFile,
   timers = globalThis,
   logger = console,
 }) {
@@ -319,6 +323,7 @@ export function createBroker({
       files: Boolean(media),
       nap: nap.current(),
       sessionPanel: true,
+      phoneNotices: Boolean(phoneNotices),
       voiceAvailable,
       voiceEngine: engine,
       grantAvailable: isConversationGrantAllowed(),
@@ -2299,7 +2304,9 @@ export function createBroker({
           injectText(jobs.summary(), { role: 'vega', source: 'system' });
         }
       } catch (error) {
-        injectText(await failureLine(error.message, 'Başlatamadım', action.host), { role: 'vega', source: 'system' });
+        const reason = await failureLine(error.message, 'Başlatamadım', action.host);
+        injectText(reason, { role: 'vega', source: 'system' });
+        if (action.prompt) void phoneNotices?.undelivered({ title: action.title || action.prompt, hostId: action.host, prompt: action.prompt, reason });
       }
     }
     if (!started) narrator.cancel(requestId);
@@ -2567,11 +2574,11 @@ export function createBroker({
     return { ok: false, reason: `bilinmeyen araç: ${name}` };
   }
 
-  const panelRow = async (hostId, sessionId) => {
-    if (isHiddenSession(hostId, sessionId)) return null;
+  const rowOf = async (hostId, sessionId) => {
     const { sessions = [] } = await hosts.getJson(hostId, '/api/sessions/summary');
     return sessions.find(({ id }) => id === sessionId) ?? null;
   };
+  const panelRow = async (hostId, sessionId) => (isHiddenSession(hostId, sessionId) ? null : rowOf(hostId, sessionId));
 
   /** What this session waits for, when Vega already shows it on a card of its own. */
   const heldCard = (hostId, sessionId, requestId) => {
@@ -2640,11 +2647,38 @@ export function createBroker({
     return maskSecrets(speech || screen).trim();
   };
 
+  const describePanel = { row: describeRow, pending: panelItem, line: shownLine };
+
+  const phoneNotices = sendPhonePush
+    ? createPhoneNotices({
+        hosts,
+        file: phoneNoticesFile,
+        push: sendPhonePush,
+        // The brain's own requests are told too, though its session is on no list.
+        readSession: createSessionPanel({
+          hosts,
+          rowOf: (hostId, sessionId) => (brainChat(hostId, sessionId) ? rowOf : panelRow)(hostId, sessionId),
+          describe: describePanel,
+        }).read,
+        jobOf: (hostId, sessionId) => jobs.findBySession(hostId, sessionId),
+        isBrain: (hostId, sessionId) => Boolean(brainChat(hostId, sessionId)),
+        isHidden: isHiddenSession,
+        isTalking: () => state !== 'asleep' && !nap.current(),
+        isAtComputer,
+        onChange: () => {
+          for (const [ws, client] of clients) if (client.notices) send(ws, phoneNotices.state());
+        },
+        now,
+        timers,
+        logger,
+      })
+    : null;
+
   const panelFor = (ws) =>
     createSessionPanel({
       hosts,
       rowOf: panelRow,
-      describe: { row: describeRow, pending: panelItem, line: shownLine },
+      describe: describePanel,
       reply: (message, pending) => replyFromPanel(ws, message, pending),
     });
 
@@ -2776,7 +2810,9 @@ export function createBroker({
     if (nap.current()) return;
     void offerMediaIn(job, resultText);
     try {
-      injectText(await manager.summarize(job, resultText), { role: 'vega' });
+      const summary = await manager.summarize(job, resultText);
+      injectText(summary, { role: 'vega' });
+      phoneNotices?.jobSummary(job.hostId, job.sessionId, summary);
     } catch (error) {
       logger.warn('[vega] job summary failed:', error.message);
       if (failed) injectText(failureDetail(errorText) || 'Bir hata çıktı.', { role: 'vega', source: 'system' });
@@ -2823,8 +2859,9 @@ export function createBroker({
   const plainStep = (toolKey, input) => {
     const toolName = stepTools.get(toolKey);
     stepTools.delete(toolKey);
-    const waits = isRenderTool(toolName) && Boolean(pageFromCall(input)?.waits);
-    return { waits, text: waits ? PAGE_QUESTION_STEP : stepText(toolName, input ?? {}, hosts.list()) };
+    const page = isRenderTool(toolName) ? pageFromCall(input) : null;
+    const waits = Boolean(page?.waits);
+    return { waits, pageTitle: page?.title, text: waits ? PAGE_QUESTION_STEP : stepText(toolName, input ?? {}, hosts.list()) };
   };
 
   /** Keeps the cards and the session list in step with one session; `key` names work other than the brain's own. */
@@ -2839,14 +2876,16 @@ export function createBroker({
         stepTools.set(toolKey, data.name);
         return;
       case 'session.tool.called': {
-        const { text, waits } = plainStep(toolKey, data.input);
+        const { text, waits, pageTitle } = plainStep(toolKey, data.input);
         sessionList.toolCalled(hostId, sessionId, text);
+        if (waits && !isHiddenSession(hostId, sessionId)) phoneNotices?.pageWaiting(hostId, sessionId, toolKey, maskSecrets(pageTitle));
         if (isBrain) desk.cards.toolStarted(toolKey, text, { waits });
         else desk.cards.jobToolStarted(key, toolKey, text);
         return;
       }
       case 'session.tool.success':
       case 'session.tool.failed':
+        phoneNotices?.pageEnded(toolKey);
         if (isBrain) desk.cards.toolFinished(toolKey);
         else desk.cards.jobToolFinished(key, toolKey);
         return;
@@ -2882,7 +2921,10 @@ export function createBroker({
   const handleHubEvent = (hostId, event) => {
     const data = event?.data ?? {};
     const sessionId = data.sessionID ?? data.form?.sessionID;
-    if (event?.type) sessionList.onEvent(hostId, event);
+    if (event?.type) {
+      sessionList.onEvent(hostId, event);
+      phoneNotices?.onEvent(hostId, event);
+    }
     if (event?.type && sessionId) followWork(hostId, sessionId, { type: event.type, data });
     const parentId = event?.type === 'session.created' ? (data.info?.parentID ?? data.parentID) : undefined;
     if (parentId && (brainChat(hostId, parentId) || leftBrains.has(workKey(hostId, parentId)))) {
@@ -3029,6 +3071,7 @@ export function createBroker({
           work: Array.isArray(message.capabilities) && message.capabilities.includes('work'),
           chats: Boolean(chats) && Array.isArray(message.capabilities) && message.capabilities.includes('chats'),
           media: Array.isArray(message.capabilities) && message.capabilities.includes('media'),
+          notices: Boolean(phoneNotices) && Array.isArray(message.capabilities) && message.capabilities.includes('notices'),
           questions: Array.isArray(message.capabilities) && message.capabilities.includes('questions'),
           naps: Array.isArray(message.capabilities) && message.capabilities.includes('nap'),
           // Asks for Face ID when a spoken yes needs the owner's face.
@@ -3042,6 +3085,7 @@ export function createBroker({
         send(ws, { type: 'pending', item: pendingFor(clients.get(ws)) });
         if (clients.get(ws).questions) send(ws, questionMessage());
         if (clients.get(ws).chats) send(ws, desk.message());
+        if (clients.get(ws).notices) send(ws, phoneNotices.state());
         if (clients.get(ws).work) {
           send(ws, { type: 'work', cards: desk.cards.list() });
           if (sessionList.current().length > 0) send(ws, sessionsMessage(sessionList.current()));
@@ -3135,6 +3179,15 @@ export function createBroker({
         return;
       case 'session.reply':
         void answerSession(ws, message);
+        return;
+      case 'notices.screen':
+        phoneNotices?.screen(ws, message);
+        return;
+      case 'notices.set':
+        phoneNotices?.configure(message.settings);
+        return;
+      case 'notices.mute':
+        phoneNotices?.mute(message);
         return;
       case 'chat.new':
       case 'chat.open':
@@ -3627,6 +3680,7 @@ export function createBroker({
       });
       ws.on('close', () => {
         clients.get(ws)?.hearing?.drop();
+        phoneNotices?.clientLeft(ws);
         clients.delete(ws);
         if (owner !== ws) return;
         dropGrant('owner-gone');
@@ -3645,7 +3699,11 @@ export function createBroker({
     handleToolCall,
     onHubEvent,
     refreshHostJobs,
-    hostChanged: (hostId) => sessionList.hostChanged(hostId),
+    hostConnected: (hostId) => phoneNotices?.connected(hostId),
+    hostLost(hostId) {
+      sessionList.hostChanged(hostId);
+      phoneNotices?.disconnected(hostId);
+    },
     injectText,
     publishState,
     names: currentNames,
@@ -3653,6 +3711,7 @@ export function createBroker({
       return state;
     },
     async stop() {
+      phoneNotices?.stop();
       for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
       narrator.dispose();
       jobSteps.dispose();

@@ -25,7 +25,15 @@ describe('POST /api/push/apns-token', () => {
       .send({ token: 'device-token', platform: 'ios', environment: 'sandbox', clientConnectionId: 'conn-pi' });
 
     expect(response.status).toBe(200);
-    expect(addOrUpdateApnsToken).toHaveBeenCalledWith('ui-session', 'device-token', 'OpenChamber-iOS', 'ios', 'sandbox', undefined, 'conn-pi');
+    expect(addOrUpdateApnsToken).toHaveBeenCalledWith('ui-session', 'device-token', 'OpenChamber-iOS', 'ios', 'sandbox', undefined, 'conn-pi', undefined);
+  });
+
+  it('stores which app the token belongs to', async () => {
+    const { app, addOrUpdateApnsToken } = createApp();
+
+    await request(app).post('/api/push/apns-token').send({ token: 'device-token', app: 'vega' });
+
+    expect(addOrUpdateApnsToken.mock.calls[0][7]).toBe('vega');
   });
 
   it('accepts a phone that sends no id', async () => {
