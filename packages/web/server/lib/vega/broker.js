@@ -2601,6 +2601,9 @@ export function createBroker({
     return data.metadata?.guard ? guardedItem(data, rule) : permissionItem(data, sessionId, tier);
   };
 
+  /** The device of a client, empty when it did not say. */
+  const deviceOf = (ws) => clients.get(ws)?.origin ?? {};
+
   /** Resolves to the reason when the answer was refused. */
   const replyFromPanel = async (ws, message, pending) => {
     const { hostId, sessionId } = message;
@@ -2628,7 +2631,7 @@ export function createBroker({
       } catch (error) {
         return error.message;
       }
-      await hosts.replyForm(hostId, sessionId, pending.id, answer);
+      await hosts.replyForm(hostId, sessionId, pending.id, answer, deviceOf(ws));
       return undefined;
     }
     const decision = message.decision === 'approve' ? 'once' : 'reject';
@@ -2701,7 +2704,7 @@ export function createBroker({
       if (pending.kind === 'form') {
         const form = formsByJob.get(job.id) ?? {};
         const answer = reply.answers ? formReply(form, reply.answers) : { [formField(form)?.key ?? 'answer']: reply.answer };
-        await hosts.replyForm(job.hostId, job.sessionId, pending.id, answer);
+        await hosts.replyForm(job.hostId, job.sessionId, pending.id, answer, reply.device);
       } else {
         await hosts.replyPermission(job.hostId, job.sessionId, pending.id, reply.decision);
       }
@@ -3531,7 +3534,7 @@ export function createBroker({
     if (always && !addAlwaysApproval(ws, message, { type: pending.approvalType, title: pending.title, detail: pending.detail, host: job.hostId })) return;
     const answers = message.type === 'answer' && message.answers && pending.questions ? givenAnswers(message, pending.questions) : null;
     const reply = message.type === 'answer'
-      ? { answer: String(message.answer ?? ''), answers }
+      ? { answer: String(message.answer ?? ''), answers, device: deviceOf(ws) }
       : { decision: message.decision === 'approve' ? 'once' : 'reject' };
     const result = await desk.run(desk.chatIdOf(job), () => replyToPending(job, pending, reply, 'screen'));
     if (!result.ok) refuseReply(ws, message, result.reason);

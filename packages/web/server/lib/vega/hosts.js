@@ -358,9 +358,10 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     createRestrictedSession,
     createBrainSession,
 
-    replyForm(hostId, sessionId, formId, answer) {
+    /** `device` is where the user answered on a card; without it Vega passes on what was said to it. */
+    replyForm(hostId, sessionId, formId, answer, device) {
       const route = `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}/reply`;
-      return request(hostOf(hostId), 'POST', route, { answer });
+      return request(hostOf(hostId), 'POST', route, { answer, origin: device ? { device } : originFor(sessionId) });
     },
 
     cancelForm(hostId, sessionId, formId) {

@@ -138,7 +138,7 @@ describe('ControlBridge questions', () => {
 
     expect(bridge.answerQuestion('session-2', 'frm-1', { q0: 'Blue' })).toBe(false);
     expect(bridge.answerQuestion('session-1', 'frm-1', { q0: 'Blue' })).toBe(true);
-    expect(await answer).toEqual({ q0: 'Blue' });
+    expect(await answer).toEqual({ answer: { q0: 'Blue' }, origin: null });
     expect(bridge.answerQuestion('session-1', 'frm-1', { q0: 'Red' })).toBe(false);
     expect(bridge.getPendingQuestions('session-1')).toEqual([]);
     expect(changes).toEqual(['session-1', 'session-1']);

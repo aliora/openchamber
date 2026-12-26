@@ -314,7 +314,7 @@ describe('createBroker', () => {
 
     client.say({ type: 'answer', jobId: job.id, itemId: 'f-1', answer: 'prod' });
     await waitFor(() => env.hosts.replyForm.mock.calls.length === 1);
-    expect(env.hosts.replyForm).toHaveBeenCalledWith('pi5', 's-1', 'f-1', { env: 'prod' });
+    expect(env.hosts.replyForm).toHaveBeenCalledWith('pi5', 's-1', 'f-1', { env: 'prod' }, { app: 'browser' });
     await waitFor(() => client.of('pending').at(-1).item === null);
   });
 

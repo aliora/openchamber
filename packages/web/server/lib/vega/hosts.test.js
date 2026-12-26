@@ -239,10 +239,12 @@ describe('createHostRegistry', () => {
     const registry = makeRegistry({ hosts: [{ id: 'pi5', label: 'Pi5', url: host.url }] });
 
     await registry.replyForm('pi5', 's-1', 'f-1', { env: 'prod' });
+    await registry.replyForm('pi5', 's-1', 'f-2', { env: 'test' }, { name: 'phone', os: 'ios' });
     await registry.replyPermission('pi5', 's-1', 'p-1', 'once');
 
     expect(host.calls).toEqual([
-      expect.objectContaining({ method: 'POST', url: '/api/session/s-1/form/f-1/reply', body: { answer: { env: 'prod' } } }),
+      expect.objectContaining({ method: 'POST', url: '/api/session/s-1/form/f-1/reply', body: { answer: { env: 'prod' }, origin: { via: { app: 'vega', host: expect.any(String) } } } }),
+      expect.objectContaining({ url: '/api/session/s-1/form/f-2/reply', body: { answer: { env: 'test' }, origin: { device: { name: 'phone', os: 'ios' } } } }),
       expect.objectContaining({ method: 'POST', url: '/api/session/s-1/permission/p-1/reply', body: { decision: 'once' } }),
     ]);
   });

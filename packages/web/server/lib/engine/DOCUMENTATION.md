@@ -189,6 +189,7 @@ The sender states it in the request body, `metadata.openchamber.origin` of `POST
 - Reading never refuses a prompt: a part that is missing or malformed is dropped, and an older client's prompt reads as "The user's device is unknown.". A server without this ignores the field.
 - Names come from outside. `prompt-origin.js` makes each one a single short line without quotes, brackets or control characters, and the note calls itself information and not an instruction. It is only information: no permission or approval may depend on it, because any client can state any device.
 - The runtime puts the note between the prompt's context and its text, for the CLI only. The stored message, the title, the events and the history do not have it. A slash command goes to the CLI without the note, because the CLI only reads a command at the start of the text; the command route takes no `metadata`. A turn the server starts by itself (a background result) has no note either.
+- An answer to an agent's question may be written on another device than the prompt. `POST /api/session/:id/form/:formID/reply` takes the same `origin` beside `answer`, and Vega sends it. Without one there is no note, because the web UI does not send it. An engine takes only the answers, so the note follows the last one (`withOriginNote` in `question-form.js`); the CLI repeats it in the tool result and the runtime takes it out there, so the chat, `form.replied` and the history do not have it. A form of the OpenCode engine goes to its service as it is, without the note.
 
 ### Why the sender states its origin and the server does not read it from the connection
 
@@ -227,7 +228,7 @@ The runtime broadcasts `form.created` with `{ form }`, which the UI shows as the
 | Route | Answer |
 |---|---|
 | `GET /api/form` | `{ location, data }` with the pending forms of the directory's sessions |
-| `POST /api/session/:id/form/:formID/reply` with `{ answer }` | 204. `answer` maps each field key to a string, a number, a boolean or a list of strings, else 400 `InvalidRequestError`. The runtime broadcasts `form.replied` and calls `respondQuestion(requestId, { [id]: [answers] })`. |
+| `POST /api/session/:id/form/:formID/reply` with `{ answer, origin? }` | 204. `origin` is where it was answered (*Prompt origin*). `answer` maps each field key to a string, a number, a boolean or a list of strings, else 400 `InvalidRequestError`. The runtime broadcasts `form.replied` and calls `respondQuestion(requestId, { [id]: [answers] })`. |
 | `DELETE /api/session/:id/form/:formID` | 204. The user dismissed the question, or sent a chat message while it was open (the UI dismisses open forms then). The runtime broadcasts `form.cancelled` and calls `respondQuestion(requestId, null)`. |
 
 A form the session does not hold answers 404 `FormNotFoundError`, which the UI reads to drop a stale form. A process that exits or is stopped while a question waits ends it as dismissed: `form.cancelled` goes out, and nothing is sent to the stopped CLI.

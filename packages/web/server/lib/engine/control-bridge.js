@@ -81,11 +81,12 @@ export class ControlBridge {
     });
   }
 
-  answerQuestion(sessionId, formId, answer) {
+  /** `origin` is where the answer was written, when its sender said so. */
+  answerQuestion(sessionId, formId, answer, origin = null) {
     const item = this.questions.get(formId);
     if (!item || item.sessionId !== sessionId) return false;
     this.questions.delete(formId);
-    item.resolve(answer);
+    item.resolve(answer && { answer, origin });
     this.notify(sessionId);
     return true;
   }

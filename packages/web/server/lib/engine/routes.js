@@ -8,7 +8,7 @@ import { LocalSessionStore } from './store.js';
 import { ControlBridge } from './control-bridge.js';
 import { StreamHub } from './stream-hub.js';
 import { EngineSessionRuntime, executionEvent } from './session-runtime.js';
-import { readPromptOrigin } from './prompt-origin.js';
+import { parsePromptOrigin, readPromptOrigin } from './prompt-origin.js';
 import { createAgentProcessRegistry } from './agent-scope.js';
 import { toPermissionRequest } from './permission-request.js';
 import { formAnswerSchema } from './question-form.js';
@@ -1477,7 +1477,8 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
     if (!answer.success) {
       return res.status(400).json({ _tag: 'InvalidRequestError', message: 'answer must map each field key to its value', field: 'answer' });
     }
-    if (!controlBridge.answerQuestion(req.params.id, req.params.formID, answer.data)) return formNotFound(res, req.params.formID);
+    const origin = parsePromptOrigin(req.body.origin);
+    if (!controlBridge.answerQuestion(req.params.id, req.params.formID, answer.data, origin)) return formNotFound(res, req.params.formID);
     res.status(204).end();
   });
   app.delete('/api/session/:id/form/:formID', (req, res) => {

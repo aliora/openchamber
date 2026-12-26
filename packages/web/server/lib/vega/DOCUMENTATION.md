@@ -126,6 +126,9 @@ with a prompt (`../engine/DOCUMENTATION.md`, *Prompt origin*). The iPhone app
 sends only `platform` and its name in `device`, which say the same. What Vega
 passes on to a session names the device that holds the call (`speaker()` in
 `broker.js`); without a call the device stays unknown.
+An answer given on a card, in the session panel or from a notification
+(`session.reply`) names the device of the client that sent it instead, because
+the user wrote it there and Vega only delivered it.
 
 Server to client: `state {state, voiceAvailable, voiceEngine, files, nap: {since, until?} | null, reason?,
 grantAvailable, autoApprove, conversationId?, autoApproveBy?,

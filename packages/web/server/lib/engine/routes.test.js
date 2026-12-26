@@ -1136,6 +1136,29 @@ describe('engine routes', () => {
     expect(again.body).toMatchObject({ _tag: 'FormNotFoundError', formID: 'qst-1' });
   });
 
+  it('tells the engine where a question was answered, and not the chat', async () => {
+    const id = (await request('/api/session', { body: { engine: 'fake' } })).body.data.id;
+    await request(`/api/session/${id}/prompt`, { body: { text: 'needs input' } });
+    await settle();
+
+    const origin = { device: { name: 'phone', app: 'mobile', os: 'ios' } };
+    expect((await request(`/api/session/${id}/form/qst-1/reply`, { body: { answer: { q0: 'Blue' }, origin } })).status).toBe(204);
+    await settle();
+    const [engine] = fake.processes;
+    const [picked, note] = engine.questionReplies[0].answers.q0;
+    expect(picked).toBe('Blue');
+    expect(note).toContain('Written on "phone" (iPhone, OpenChamber mobile app).');
+
+    engine.emit('tool.called', { id: 'call-1', name: 'AskUserQuestion', input: {} });
+    engine.emit('tool.completed', { id: 'call-1', output: `"Which color?"="Blue, ${note}". You can now continue.` });
+    engine.emit('tool.called', { id: 'call-2', name: 'request_user_input', input: {} });
+    engine.emit('tool.completed', { id: 'call-2', output: JSON.stringify({ answers: { q0: { answers: ['Blue', note] } } }) });
+    await settle();
+    const results = events.filter((e) => e.type === 'session.tool.success').map((e) => e.data.content[0].text);
+    expect(results).toEqual(['"Which color?"="Blue". You can now continue.', '{"answers":{"q0":{"answers":["Blue"]}}}']);
+    expect(JSON.stringify(events)).not.toContain('Message origin');
+  });
+
   it('tells the engine a dismissed question has no answer and drops the question of a stopped turn', async () => {
     const created = await request('/api/session', { body: { engine: 'fake' } });
     const id = created.body.data.id;
