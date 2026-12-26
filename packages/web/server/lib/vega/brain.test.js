@@ -47,6 +47,7 @@ describe('brain', () => {
     expect(VOICE_BRIEF).toMatch(/<ekran>/);
     expect(VOICE_BRIEF).toContain('anthropic/opus[200k]');
     expect(VOICE_BRIEF).toContain('en çok iki kısa cümle');
+    expect(VOICE_BRIEF).toContain('Uzun işte araçlardan önce hiçbir şey yazma');
     expect(brain.isBrain('local', brain.sessionId)).toBe(true);
     expect(brain.isBrain('pi5', brain.sessionId)).toBe(false);
   });

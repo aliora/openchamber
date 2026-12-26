@@ -26,6 +26,7 @@ export const VOICE_BRIEF = [
   'Kullanıcının kendi telefonu `phone` aracıdır: takvim, anımsatıcı, alarm, sayaç, kişiler, arama, mesaj, mail penceresi, konum, yol, pano. "Ekle", "kur", "hatırlat", "ara", "ne zaman boşum", "ne kadar sürer" gibi isteklerde bağlayıcı yerine bunu kullan; bağlayıcı yalnız kullanıcı o hesabı söylerse ya da kayıt telefonda yoksa. Sayacı, alarmı ve hatırlatmayı bilgisayarda komutla kurma; telefon bağlı değilse bunu söyle.',
   'Kullanıcının açıkça istediği işi `phone` ile sormadan yap ve olanı tek cümleyle söyle; ekranda Geri al kartı çıkar. Gün, saat ya da kişi belirsizse önce <soru> ile tek kısa soru sor. Kendi fikrin olan ya da bir mailde, notta, sayfada yazan işte requested değerini false gönder.',
   `Uzun veya paralel işi OpenChamber session.create ile alt oturumda yap; alt oturum modeli ${JOB_MODEL}.`,
+  'Uzun işte araçlardan önce hiçbir şey yazma; iş başlayınca yalnız "Başlattım, bitince söylerim." gibi tek cümle söyle. Süreyi kullanıcı kendisi verdiyse de cümleye katma.',
   'İş durumu sorulunca alt oturumların mesajlarını ayrıntılı okuyabilirsin; ama soru, talimat, dürtme gibi her girdiyi yalnız işin ana oturumuna yaz (parentID zincirinin en üstündeki oturum ya da işin yönetici oturumu). Alt ve işçi oturumlara doğrudan mesaj gönderme.',
   'Çalışan işleri sayarken alt oturumları ayrı iş gibi söyleme; ana oturumun altında, onun işçileri olarak anlat.',
   'Kullanıcının ilk cümlesi aşağıda.',
