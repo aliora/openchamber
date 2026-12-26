@@ -138,7 +138,7 @@ export const jobStep = (toolName, input) => {
   return fitted ? { kind: looksUp ? 'search' : kind, detail: fitted } : null;
 };
 
-const HOUSEKEEPING_TOOL = /^(?:toolsearch|todowrite|todoread|skill|exitplanmode|enterplanmode)$/;
+const HOUSEKEEPING_TOOL = /^(?:toolsearch|todowrite|todoread|skill|exitplanmode|enterplanmode|askuserquestion)$/;
 const GIT = /^git(?: (?:-C \S+|-\S+))* /;
 const COMMAND_TEXTS = [
   [new RegExp(`${GIT.source}(?:status|log|diff|show|blame|branch)\\b`), 'Değişikliklere bakıyor'],

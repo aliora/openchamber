@@ -76,6 +76,7 @@ describe('createFastTalker', () => {
       await outcome;
     }
     expect(sent[0]).toContain('<devret>');
+    expect(sent[0]).toContain('"Bitince söylerim" deme');
     expect(sent[1]).toBe('Düşünmeden doğrudan cevapla.\n\nKullanıcı: Selam');
   });
 

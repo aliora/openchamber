@@ -70,7 +70,8 @@ shows the conversation, the jobs and anything waiting for an answer.
   said on waking, `nap-words.js` tells an order to sleep or wake from a sentence
   that only has the word in it,
   `session-list.js` reads the sessions of every host for a client that lists
-  them, `media.js` finds
+  them, `session-panel.js` opens one of them with its last words and answers
+  what it waits for, `media.js` finds
   picture and clip paths, resolves them inside the allowed directories and takes the
   files out of a reply, `media-store.js` gives shown and sent files their ids,
   `media-info.js` reads their type, size and length from their first bytes,
@@ -113,7 +114,7 @@ Text frames are JSON, binary frames are audio: client to server PCM16 LE
 Client to server: `hello {clientId, platform, capabilities?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
 `text {text, files?: [id]}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
 `approve {jobId, itemId, decision, scope?: 'conversation' | 'today' | 'always', conversationId?, method?}`,
-`answer {jobId, itemId, answer}`, `nap {on}`, `grant {conversationId, method}`, `revoke`,
+`answer {jobId, itemId, answer, answers?}`, `nap {on}`, `grant {conversationId, method}`, `revoke`,
 `phone.result`, `phone.undo {id}`,
 `chat.new`, `chat.open {id}`, `chat.reset`, `chat.rename {id, name}`,
 `chat.archive {id, archived}`.
@@ -213,6 +214,33 @@ does itself, and then sends those words as the final `utterance`:
 A client that can check the owner's face sends `capabilities: ['confirm']`. A
 spoken yes to a card of the brain then brings `approve.request {itemId}`: the
 client runs the check and sends `approve` itself, or nothing.
+A server that opens sessions says `sessionPanel: true` in `state`. The client
+sends `session.open {hostId, sessionId}` and gets
+`session {hostId, sessionId, hostLabel, title, status, updatedAt, lines, pending,
+failed?, message?}`. `lines` are the last three replies, `pending` is the same
+item the cards show, and `failed` is `unreachable` or `missing` when there is
+nothing to show. `session.reply {hostId, sessionId, itemId, ...}` answers it, a
+question with `answers` and a permission with `decision`, `method` and `scope`;
+one sent for the other kind is refused. The server reads the machine again before
+and after an answer, and the `session` it sends back carries
+`answer {itemId, result, message?}`: `sent`, `gone` when the session no longer
+waits for it, or `failed`. What Vega holds itself is answered by the same code as
+its card. A permission it does not hold passes only once, never for today or
+always.
+
+A client that draws questions sends `capabilities: ['questions']`. After `hello`,
+on a change of chat and whenever it changes it gets `question {item}`, what Vega
+itself asks in the active chat, or `null`. The item has `jobId: 'vega'`, `kind:
+'form'`, `title` (the question) and `detail` (its context, may be empty). It and a
+job's pending form carry `questions [{key, title?, text, options: [{value, label,
+description?}], multiple, custom, required?, url?, when?: [{key, op, value}]}]`;
+`custom` allows an answer of the user's own, and `when` asks a question only after
+an earlier answer that is (`eq`) or is not (`neq`) the value. The client answers with
+`answers {key: value | [value]}` and the same in words in `answer`, which is all an
+older client sends. The line that reads a question out carries `asks: <item id>`, so
+the client shows the card instead of it. The answer comes back as a user line with
+`reply {id, questions: [{question, answer}]}`. Without the capability the question is
+only the line, as before.
 A client that draws work sends `capabilities: ['work']`. After `hello` it gets
 `work {cards}` and `sessions {hosts}`, then `work.card {card}` at every change of
 a card and `sessions {hosts}` when a list changed. A card is `{id, title, status,
@@ -269,6 +297,25 @@ capability ends the nap, because its call button is the only one it has.
 
 ## Invariants
 
+- A question card comes only from a `<soru>` block of the brain or the fast session
+  (`questions.js`) or from the form of a job or of the brain; a question mark in the
+  text makes none.
+  The first line of the block is the question, `- label | description` lines are its
+  options and other lines its context. A question without options stays open.
+- `open-questions.js` keeps at most one open question per chat, in the conversation
+  log, so it survives a restart. Any answer, spoken, written or tapped, closes it, as do a new
+  subject, a context reset and twelve hours. During a nap it is held back.
+- The brain is told to ask with the block, but an engine may still open a form
+  (`AskUserQuestion`). `askBrainForm` shows it as the same card and the answer returns to
+  the form, so the brain goes on where it stopped; the narrator says nothing meanwhile.
+  A form is held only while the owner is in the talk. At the end of the call, a nap, a
+  change of chat or new work the brain is stopped, so a form nobody answers never blocks
+  it. The card stays, and its answer then starts a turn with the question in it.
+- An answer to the fast session that ends up with the brain carries the question and the
+  request before it (`withTalkBefore`), since the brain saw neither.
+- An app that came back and said nothing yet may answer a question, unless another
+  device is in the talk.
+- Answering a question approves nothing: a permission keeps its own card and check.
 - What a client sends before the broker is attached (its `hello` comes the
   moment the socket opens, while settings are still read) is held and handed
   to the broker in order. A socket that closed meanwhile never reaches it.
@@ -641,10 +688,11 @@ capability ends the nap, because its call button is the only one it has.
   starts does not count.
 - While the brain works for such a client, the narrator says few lines
   (`ownWork`): the step after 10 s when it reads files or logs or connects to a
-  machine, once after 25 s that the work goes on, and later a changed step, 30 s
-  or more after the line before it. When nothing at all was heard for 40 s (60 s once
-  the work is 2 minutes old, 90 s after 5 minutes), `formatWait` says the step running
-  now and how long the work has taken. They wait while the user speaks, while the fast session answers
+  machine, once after 25 s that the work goes on and that its result will be told,
+  and later a changed step, 30 s or more after the line before it. The promise is
+  said once per work (`workId`), also after a nap, a question or a return to its
+  chat, and no line says how long the work has taken.
+  They wait while the user speaks, while the fast session answers
   and while a permission or question is open. The end of the work, `interrupt` and
   work taken back cancel them; one not heard yet is not said before the answer.
 - Handed-over work starts once the answer is heard, or at once when nothing
@@ -810,15 +858,15 @@ pools tied to real events can be tested for honesty (`BANNED_PATTERNS`) and for
 repetition. There is no "found it" cluster: v1 cannot tell whether the job found
 what was asked, so it never claims to.
 
-### Why handed-over work is not silent
+### Why handed-over work says one promise and then stays silent
 
 The state `thinking` is only visible, and the user of a voice client often does
 not look at the screen: work of a minute or more sounded like a lost connection.
 The lines for other jobs were too many for this. "Çalışıyor." and "Yeni bir adıma
-geçti." say nothing about the work, so `OWN_WORK_PHRASES` has no such lines. One command of
-minutes brings no new step, so the limit on silence counts from the last sound the
-user heard and does not wait for an event. Its line holds only what is known: the step
-the card shows and the time passed, rounded down.
+geçti." say nothing about the work, so `OWN_WORK_PHRASES` has no such lines. A line
+with the time passed every 40 to 90 s was tried and removed: the user found it
+tiring. One command of minutes is therefore one promise that the result will be told,
+and then silence until a new kind of step or the result.
 
 ### Why injection uses `clientContent` with a `realtimeInput.text` fallback
 

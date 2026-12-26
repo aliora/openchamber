@@ -38,11 +38,25 @@ final class Conversation {
     private(set) var voice = VoiceState.asleep
     private(set) var isMuted = false
     private(set) var isSpeakerOff = false
+    /// Vega speaks and the microphone would hear only her, so what the user says now is lost.
+    private(set) var isDeaf = false
     private(set) var isMicrophoneDenied = false
     private(set) var micLevel: Float = 0
     private(set) var voiceLevel: Float = 0
     private(set) var hosts: [SessionHost] = []
+    /// The session opened in the list.
+    private(set) var panel: SessionPanel?
+    /// Counts the answers that arrived from an opened session.
+    private(set) var answeredInPanel = 0
+    /// False with a host that cannot open a session yet.
+    private(set) var canOpenSessions = false
+    /// What a job asks.
     private(set) var question: PendingItem?
+    /// What Vega itself asks in this chat.
+    private(set) var ownQuestion: PendingItem?
+    /// The card whose answer went out and is not confirmed yet.
+    private(set) var answeredId: String?
+    var questions: [PendingItem] { [question, ownQuestion].compactMap { $0 } }
     private(set) var notice: String?
     /// Why Vega cannot speak, in the host's words.
     private(set) var voiceProblem: String?
@@ -106,6 +120,8 @@ final class Conversation {
         connection.onOpen = { [weak self] in self?.opened() }
         connection.onFrame = { [weak self] in self?.receive($0) }
         audio.onChunk = { [weak self] in self?.hear($0) }
+        audio.isMidTurn = { [weak self] in self.map { $0.voice == .speaking && $0.isOnline && !$0.isSpeakerOff } ?? false }
+        audio.onDeaf = { [weak self] in self?.deafnessChanged($0) }
         audio.player.onLevel = { [weak self] in self?.voiceLevel = $0 }
         let services = ServiceHearing(isAllowed: { [weak self] in self?.mayUseServices ?? false }, open: { [hearingAddress, weak connection] stage, id in
             switch stage {
@@ -117,6 +133,7 @@ final class Conversation {
         listener.services = services
         listener.onEvent = { [weak self] in self?.heard($0) }
         CallButtons.toggleMicrophone = { [weak self] in self?.toggleMute() }
+        CallButtons.silence = { [weak self] in self?.interrupt() }
         CallButtons.end = { [weak self] in self?.endCall() }
         CallButtons.wake = { [weak self] in self?.setNap(false) }
     }
@@ -147,7 +164,7 @@ final class Conversation {
 
     private var notificationState: CallActivity.ContentState {
         if phase == .napping { return CallActivity.ContentState(phase: .napping, isMuted: isMuted, napDetail: napDetail) }
-        return CallActivity.ContentState(phase: phase, isMuted: isMuted, work: chat.currentWork.map {
+        return CallActivity.ContentState(phase: phase, isMuted: isMuted, isDeaf: isDeaf, work: chat.currentWork.map {
             CallActivity.Work(title: CallActivity.publicStep($0.title) ?? "Bir iş sürüyor", step: $0.currentStep.flatMap { CallActivity.publicStep($0.text) },
                               stepCount: $0.stepCount, startedAt: $0.started)
         })
@@ -155,7 +172,7 @@ final class Conversation {
 
     var avatar: AvatarState {
         guard isInCall, connection.status == .online else { return .asleep }
-        if audio.player.isAudible { return .speaking }
+        if audio.player.isAudible || isDeaf { return .speaking }
         if nap != nil { return .napping }
         return switch voice {
         case .asleep, .connecting: .asleep
@@ -194,6 +211,8 @@ final class Conversation {
         endCall()
         connection.stop()
         ChatStore.forget()
+        ownQuestion = nil
+        panel = nil
         phone.forget()
         player.stop()
         outbox.clear()
@@ -233,10 +252,39 @@ final class Conversation {
         _ = send(.phoneUndo(cardId: card.id))
     }
 
-    func answer(_ item: PendingItem, text: String) -> Bool {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return false }
-        return send(.answer(item, text: text))
+    /// Also while the question is still read out: Vega falls silent and takes the answer.
+    func answer(_ item: PendingItem, _ answers: QuestionAnswers) {
+        guard answeredId != item.id, answers.isComplete(for: item.asked) else { return }
+        interrupt()
+        if send(.answer(item, answers)) { answeredId = item.id }
+    }
+
+    // MARK: - The sessions
+
+    /// False when the session can only be opened in OpenChamber.
+    func openSession(_ place: SessionPlace) -> Bool {
+        guard canOpenSessions else { return false }
+        panel = SessionPanel(place: place, row: row(place), approval: approval.another()) { [weak self] in self?.send($0) ?? false }
+        return true
+    }
+
+    func closeSession() { panel = nil }
+
+    /// Like its card in the chat, it silences Vega.
+    func answerInPanel(_ item: PendingItem, _ answers: QuestionAnswers) {
+        interrupt()
+        panel?.answer(item, answers)
+    }
+
+    private func row(_ place: SessionPlace) -> SessionRow? {
+        hosts.first { $0.id == place.hostId }?.sessions.first { $0.id == place.sessionId }
+    }
+
+    private func sessionsChanged(_ hosts: [SessionHost]) {
+        let before = panel.flatMap { row($0.place) }
+        self.hosts = hosts
+        guard let panel, let now = row(panel.place) else { return }
+        if now.status != before?.status || now.updatedAt != before?.updatedAt { panel.refresh() }
     }
 
     // MARK: - The chats
@@ -331,6 +379,8 @@ final class Conversation {
         guard audio.player.isAudible || voice == .speaking else { return }
         audio.player.flush()
         connection.send(.interrupt)
+        // The host's word for it takes a moment, and the microphone waits for the end of the turn.
+        if voice == .speaking { voice = .listening }
     }
 
     private func stopCall() {
@@ -352,6 +402,13 @@ final class Conversation {
         listener.feed(chunk, vegaAudible: audio.player.isAudible)
     }
 
+    private func deafnessChanged(_ isDeaf: Bool) {
+        self.isDeaf = isDeaf
+        guard isDeaf else { return }
+        micLevel = 0
+        listener.closeEar()
+    }
+
     private func heard(_ event: Listener.Event) {
         let verdict = napEar.hear(event)
         if verdict == .wakes { setNap(false) }
@@ -363,10 +420,12 @@ final class Conversation {
         let message: ClientMessage?
         switch event {
         case .began(let id, let startedAt):
-            audio.player.pause()
+            audio.player.pause(beforehand: audio.takesTurns)
             message = spoken.began(id: id, at: startedAt)
         case .words(let id, let text):
             audio.player.flush()
+            // A late word of hers would close the microphone in the middle of the sentence.
+            if audio.takesTurns { audio.player.pause(beforehand: true) }
             message = spoken.heard(text, id: id)
         case .noise(let id):
             audio.player.resume()
@@ -407,6 +466,7 @@ final class Conversation {
         chat.dropUnfinished()
         mustResend = true
         outbox.cameOnline()
+        panel?.lineCameBack()
     }
 
     func receive(_ frame: SocketFrame) {
@@ -440,19 +500,27 @@ final class Conversation {
         case .workWithdrawn(let id):
             chat.withdraw(id)
         case .sessions(let hosts):
-            self.hosts = hosts
+            sessionsChanged(hosts)
+        case .session(let detail):
+            panel?.receive(detail)
+            if panel?.isDone == true { (panel, answeredInPanel) = (nil, answeredInPanel + 1) }
         case .chats(let activeId, let chats):
             chatsChanged(chats, activeId: activeId)
         case .chatNotice(let notice):
             announce(notice)
         case .pending(let item):
             question = item.flatMap { $0.isPermission ? nil : $0 }
+            answeredId = nil
             approval.pendingChanged(item)
+        case .question(let item):
+            ownQuestion = item
+            answeredId = nil
         case .approveRequest(let itemId):
             Task { await approval.approveAloud(itemId) }
         case .error(let text, let itemId):
             tell(text)
             if let itemId { approval.answerFailed(itemId) }
+            if itemId == answeredId { answeredId = nil }
         case .names(let names):
             listener.names = names
             if isInCall, mayUseServices { hearingAddress.renew() }
@@ -478,6 +546,7 @@ final class Conversation {
         voice = state.state
         voiceStages = state.voiceStages
         canSendFiles = state.files == true
+        canOpenSessions = state.sessionPanel == true
         if nap == nil, state.nap != nil {
             micLevel = 0
             // A sentence that began before the nap may have paused Vega's last words.

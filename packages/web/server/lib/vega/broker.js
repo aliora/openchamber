@@ -26,10 +26,13 @@ import { formatAutoApproval, formatAutoApprovalGroup, formatPermission, formatQu
 import { OPENCHAMBER_READ_TOOL_NAMES, OPENCHAMBER_WRITE_TOOL_NAMES, createOpenChamberTools } from './openchamber-tools.js';
 import { isRenderTool, maskPage, pageFromCall, pageProblem, takePage, withPages, withScreens } from './pages.js';
 import { chatCommand, chatToOpen } from './chat-commands.js';
+import { answeredPairs, formReply, matchOption, questionInWords, questionItem, questionsOfForm, takeQuestion } from './questions.js';
 import { compareReading } from './read-drift.js';
 import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
-import { createSessionList } from './session-list.js';
+import { createSessionList, describeRow } from './session-list.js';
+import { createSessionPanel } from './session-panel.js';
 import { createSessionWatch, formatWatchNews } from './session-watch.js';
+import { createOpenQuestions } from './open-questions.js';
 import { createOwnerAsks } from './owner-asks.js';
 import { createPhoneBridge } from './phone-bridge.js';
 import { createPhoneHearing } from './phone-hearing.js';
@@ -105,6 +108,37 @@ const formField = (form) => form.fields?.[0];
 const permissionDetail = (data) => {
   const input = data.metadata?.input ?? {};
   return String(input.command ?? input.file_path ?? input.filePath ?? input.path ?? input.url ?? data.resources?.[0] ?? '');
+};
+
+const formItem = (form, jobId) => {
+  const field = formField(form);
+  const title = form.title || field?.description || field?.title || 'Bir sorusu var';
+  const detail = field?.description && field.description !== title ? field.description : '';
+  return { id: form.id, jobId, kind: 'form', title, detail, critical: false, questions: questionsOfForm(form, maskSecrets) };
+};
+
+const permissionItem = (data, jobId, tier) => ({
+  id: data.id,
+  jobId,
+  kind: 'permission',
+  title: maskSecrets(data.message || data.action || 'izin'),
+  detail: maskSecrets(permissionDetail(data)),
+  critical: tier !== 'voice',
+  irreversible: tier === 'irreversible',
+});
+
+const guardedItem = (data, rule) => {
+  const card = guardCard({ rule, tool: data.action, input: data.metadata.input });
+  return {
+    id: data.id,
+    jobId: ACTION_CARD_JOB_ID,
+    kind: 'permission',
+    title: card.title,
+    detail: maskSecrets(card.detail),
+    fields: card.fields.map(({ label, value }) => ({ label, value: maskSecrets(value) })),
+    critical: true,
+    irreversible: true,
+  };
 };
 
 const MAX_RULE_EXAMPLE_CHARS = 160;
@@ -188,7 +222,6 @@ export function createBroker({
   let lastUserSpeechAt = -Infinity;
   let userTurnEndedAt = -Infinity;
   let sleepTimer = null;
-  let lastSoundAt = -Infinity;
   let ownerGoneTimer = null;
   let bufferedAudio = [];
   const injectQueue = [];
@@ -203,6 +236,7 @@ export function createBroker({
   // A permission opens to a spoken answer only once its line has been said to the end.
   let turnKind = null;
   let turnExpected = null;
+  let turnAsks;
   let turnScreen;
   let turnUtterance;
   let injectedOutput = false;
@@ -283,6 +317,7 @@ export function createBroker({
       state,
       files: Boolean(media),
       nap: nap.current(),
+      sessionPanel: true,
       voiceAvailable,
       voiceEngine: engine,
       grantAvailable: isConversationGrantAllowed(),
@@ -298,6 +333,10 @@ export function createBroker({
     }
     return message;
   };
+  const refuseReply = (ws, message, reason) => {
+    if (typeof message.refuse === 'function') message.refuse(reason);
+    else send(ws, { type: 'error', itemId: message.itemId, message: reason });
+  };
   const publishState = () => {
     for (const ws of clients.keys()) send(ws, stateFor(ws));
   };
@@ -307,7 +346,8 @@ export function createBroker({
   };
 
   const ownerHears = () => Boolean(clients.get(owner)?.hears);
-  const restingState = () => (ownerHears() && (pendingTurn || brainRequestId) ? 'thinking' : 'listening');
+  const brainWorks = () => Boolean(brainRequestId) && !openQuestions.current(chats?.activeId)?.form;
+  const restingState = () => (ownerHears() && (pendingTurn || brainWorks()) ? 'thinking' : 'listening');
   const settleState = () => {
     if (ownerHears() && voiceLive() && !modelSpeaking && injectQueue.length === 0 && state !== restingState()) setState(restingState());
   };
@@ -366,6 +406,28 @@ export function createBroker({
       logger.warn('[vega] earlier phone cards were not read:', error.message);
       return [];
     }
+  };
+  const savedQuestion = (chatId) => {
+    try {
+      return conversationLog.readHistory({ chatId }).question;
+    } catch (error) {
+      logger.warn('[vega] the open question was not read:', error.message);
+      return null;
+    }
+  };
+  const openQuestions = createOpenQuestions({
+    now,
+    saved: savedQuestion,
+    save: (chatId, question) => conversationLog.write('question', { question, chatId }),
+    publish: () => publishQuestion(),
+  });
+  // Nothing is asked during a nap; the card comes back on waking.
+  const questionMessage = () => {
+    const asked = nap.current() ? null : openQuestions.current(chats?.activeId);
+    return { type: 'question', item: asked ? questionItem(asked.id, asked.question) : null };
+  };
+  const publishQuestion = () => {
+    for (const [ws, client] of clients) if (client.questions) send(ws, questionMessage());
   };
   const broadcastChats = (message) => {
     for (const [ws, client] of clients) if (client.chats) send(ws, message);
@@ -538,7 +600,7 @@ export function createBroker({
   let historyEpoch = 0;
   const historyMessage = () => {
     try {
-      const lines = withPages(withScreens(conversationLog.readHistory().lines), conversationLog.readPage).map(({ id, role, text, source, flags, spoken, napping, at, page, screen, mark, media: files }) => ({ id, role, text, final: true, source, flags: flags ?? [], spoken: Boolean(spoken), napping, at: Date.parse(at) || undefined, page, screen, mark, media: files }));
+      const lines = withPages(withScreens(conversationLog.readHistory().lines), conversationLog.readPage).map(({ id, role, text, source, flags, spoken, napping, at, page, screen, mark, media: files, asks, reply }) => ({ id, role, text, final: true, source, flags: flags ?? [], spoken: Boolean(spoken), napping, at: Date.parse(at) || undefined, page, screen, mark, media: files, asks, reply }));
       return { type: 'history', lines };
     } catch (error) {
       logger.warn('[vega] conversation history read failed:', error.message);
@@ -647,11 +709,11 @@ export function createBroker({
   /** Saves the rule behind "always approve"; false leaves the card open. As with the grant, the owner check ran on the client. */
   const addAlwaysApproval = (ws, message, { type, title, detail, host }) => {
     if (!isConversationGrantAllowed()) {
-      send(ws, { type: 'error', itemId: message.itemId, message: 'Her zaman onay bu sunucuda kapalı: kimliksiz ağ modu açık.' });
+      refuseReply(ws, message, 'Her zaman onay bu sunucuda kapalı: kimliksiz ağ modu açık.');
       return false;
     }
     if (!type) {
-      send(ws, { type: 'error', itemId: message.itemId, message: 'Bu istek için her zaman onay verilemez.' });
+      refuseReply(ws, message, 'Bu istek için her zaman onay verilemez.');
       return false;
     }
     const client = clients.get(ws) ?? {};
@@ -663,7 +725,7 @@ export function createBroker({
       return true;
     } catch (error) {
       logger.warn('[vega] always-approve rule was not saved:', error.message);
-      send(ws, { type: 'error', itemId: message.itemId, message: 'Her zaman onay kaydedilemedi.' });
+      refuseReply(ws, message, 'Her zaman onay kaydedilemedi.');
       return false;
     }
   };
@@ -677,7 +739,7 @@ export function createBroker({
     sleepTimer = desk.outside(() => timers.setTimeout(() => {
       // Sleep closes the brain, and the result it still works on would be lost. A card waits for the owner through the
       // quiet of a locked phone.
-      if (nap.current() || modelSpeaking || injectQueue.length > 0 || micMuted || shownAsk() || (brainRequestId && ownerHears())) {
+      if (nap.current() || modelSpeaking || injectQueue.length > 0 || micMuted || shownAsk() || (brainWorks() && ownerHears())) {
         armSleep();
         return;
       }
@@ -701,9 +763,10 @@ export function createBroker({
     if (next) speakLine(next);
   };
 
-  const speakLine = ({ text, role, kind, source, screen, turn }) => {
+  const speakLine = ({ text, role, kind, source, screen, asks, turn }) => {
     turnRole = role;
     turnScreen = screen;
+    turnAsks = asks;
     turnUtterance = turn;
     turnArmsSleep = kind !== 'approval' && kind !== 'watch';
     // A yes after "Rapor izin bekliyor" must not approve the permission read before it.
@@ -726,34 +789,34 @@ export function createBroker({
   };
 
   /** During a nap answers and results are kept; the narrator's lines are not, as the summary on waking tells the outcome. */
-  const keepForWaking = ({ text, role, source, screen, turn }) => {
-    if (role === 'vega' && source !== 'ack') showOrKeep(role, text, { source, screen });
+  const keepForWaking = ({ text, role, source, screen, asks, turn }) => {
+    if (role === 'vega' && source !== 'ack') showOrKeep(role, text, { source, screen, asks });
     if (turn) soundBegan(turn, source);
   };
 
   /** The one way a spoken line reaches the user: Gemini reads it when voice is live, the transcript shows it otherwise. */
-  const injectText = (rawText, { role = 'narrator', wakes = true, kind, source = role === 'narrator' ? 'narrator' : 'manager', screen, turn } = {}) => {
+  const injectText = (rawText, { role = 'narrator', wakes = true, kind, source = role === 'narrator' ? 'narrator' : 'manager', screen, asks, turn } = {}) => {
     if (!rawText) return;
     const text = maskSecrets(rawText);
     if (nap.current()) {
-      keepForWaking({ text, role, source, screen, turn });
+      keepForWaking({ text, role, source, screen, asks, turn });
       return;
     }
     conversationLog.write('inject', { text, source });
     if (!desk.isShown()) {
-      transcript(role, text, true, undefined, { source, flags: [], screen: screen || undefined });
+      transcript(role, text, true, undefined, { source, flags: [], screen: screen || undefined, asks });
       return;
     }
     // Said about the chats themselves; the screen shows it already, and a new chat stays empty.
     if (kind === 'chat' && !voiceLive()) return;
     if (wakes && voiceAvailable && owner && state === 'asleep') void desk.outside(wake);
     if (voiceLive() || connecting) {
-      injectQueue.push({ text, role, kind, source, screen, turn });
+      injectQueue.push({ text, role, kind, source, screen, asks, turn });
       if (engine === 'fallback' && voiceLive()) voice.prepare?.(text);
       flushInjections();
       return;
     }
-    transcript(role, text, true, undefined, { source, flags: [], screen: screen || undefined, turn: turn?.id });
+    transcript(role, text, true, undefined, { source, flags: [], screen: screen || undefined, asks, turn: turn?.id });
     if (turn) soundBegan(turn, source);
   };
 
@@ -761,9 +824,7 @@ export function createBroker({
     now,
     setTimeout: (fn, ms) => timers.setTimeout(fn, ms),
     clearTimeout: (timer) => timers.clearTimeout(timer),
-    say: (text, { kind } = {}) => injectText(sanitizeSpeech(text).text, { role: 'narrator', wakes: !BACKGROUND_LINE_KINDS.has(kind), kind }),
-    lastHeardAt: () => lastSoundAt,
-    runningStep: () => desk.cardsOf(chats?.activeId).runningStep(),
+    say: (text, { kind } = {}) => injectText(sanitizeSpeech(text).text, { role: 'narrator', wakes: !BACKGROUND_LINE_KINDS.has(kind), kind, asks: kind === 'question' && lastRead?.kind === 'form' ? lastRead.itemId : undefined }),
     isQuiet: () => isQuiet() && (!ownerHears() || (voiceLive() && !pendingTurn && !heldTurn && !currentPending())),
   });
 
@@ -773,6 +834,7 @@ export function createBroker({
         source: turnSource ?? engine,
         flags,
         ...(turnScreen ? { screen: turnScreen } : {}),
+        ...(turnAsks ? { asks: turnAsks } : {}),
         turn: turnUtterance?.id,
       });
       conversationLog.write('said', { text: turnTranscript.trim(), source: turnSource ?? engine, flags });
@@ -792,6 +854,7 @@ export function createBroker({
     turnSource = null;
     turnExpected = null;
     turnScreen = undefined;
+    turnAsks = undefined;
     turnUtterance = undefined;
     ungroundedTurn = false;
     weakUngroundedTurn = false;
@@ -847,7 +910,7 @@ export function createBroker({
     if (retryLater) voiceRetryAt = now() + VOICE_RETRY_AFTER_MS;
     for (const queued of injectQueue.splice(0)) {
       if (queued.kind === 'chat') continue;
-      transcript(queued.role, queued.text, true, undefined, { source: queued.source, flags: [] });
+      transcript(queued.role, queued.text, true, undefined, { source: queued.source, flags: [], asks: queued.asks });
       if (queued.turn) soundBegan(queued.turn, queued.source);
     }
     closeVoice();
@@ -906,7 +969,6 @@ export function createBroker({
       checkGrounding();
       if (dropModelAudio) return;
       modelSpeaking = true;
-      lastSoundAt = now();
       if (turnUtterance) soundBegan(turnUtterance, turnSource);
       if (state !== 'speaking') setState('speaking');
       if (owner?.readyState === 1) owner.send(chunk);
@@ -920,7 +982,7 @@ export function createBroker({
       turnTranscriptId ??= nextId(turnRole);
       checkGrounding();
       const flags = groundingFlags();
-      broadcast({ type: 'transcript', role: turnRole, text: turnTranscript, final: false, id: turnTranscriptId, source: turnSource ?? engine, flags });
+      broadcast({ type: 'transcript', role: turnRole, text: turnTranscript, final: false, id: turnTranscriptId, source: turnSource ?? engine, flags, asks: turnAsks });
       if (turnRole === 'vega' && !turnInjected && HONESTY_PATTERN.test(text)) logHonesty(text);
     });
     on('inputPartial', ({ text, utterance }) => {
@@ -956,7 +1018,7 @@ export function createBroker({
       modelSpeaking = false;
       dropModelAudio = false;
       const armsSleep = turnArmsSleep;
-      if (turnInjected && turnKind === 'permission' && lastRead?.kind === 'permission' && lastRead.saidAt === null) lastRead.saidAt = now();
+      if (turnInjected && lastRead?.saidAt === null && (turnKind === lastRead.kind || (turnKind === 'question' && lastRead.kind === 'form'))) lastRead.saidAt = now();
       turnKind = null;
       checkSpokenLine();
       if (turnUtterance) soundBegan(turnUtterance, turnSource);
@@ -977,7 +1039,10 @@ export function createBroker({
       const sentence = text.trim();
       if (hearsOrder(sentence)) return;
       if (obeyChatCommand(sentence, { withdraw: withdrawHeardLine })) return;
-      if (brain && sentence) void answerOrForward(sentence, { acknowledged }, startedAt);
+      if (brain && sentence) {
+        if (!answersWhatWasRead(sentence, startedAt)) takeAsAnswer(sentence, startedAt).close?.();
+        void answerOrForward(sentence, { acknowledged }, startedAt);
+      }
       else if (acknowledged) injectText(NOT_HEARD_LINE, { role: 'vega', source: 'system' });
       flushInjections();
     });
@@ -1188,6 +1253,7 @@ export function createBroker({
   }
 
   async function goToSleep({ remember = true } = {}) {
+    releaseBrain();
     if (!chats && remember) leaveBrain();
     else leftBrains.clear();
     endConversation('sleep');
@@ -1238,6 +1304,7 @@ export function createBroker({
 
   /** Ends the talk of the chat on the screen. What was not said yet stays there as text, what was asked goes to its brain. */
   const leaveChat = () => {
+    releaseBrain();
     if (heldTask) startHeldTask();
     else if (pendingTurn) forwardUserTurn(pendingTurn.text, { utterance: pendingTurn });
     stopFastAnswer();
@@ -1247,8 +1314,8 @@ export function createBroker({
     }
     modelSpeaking = false;
     finishTurnTranscripts();
-    for (const { role, text, source, kind, screen } of injectQueue.splice(0)) {
-      if (source !== 'ack' && kind !== 'chat') transcript(role, text, true, undefined, { source, flags: [], screen: screen || undefined });
+    for (const { role, text, source, kind, screen, asks } of injectQueue.splice(0)) {
+      if (source !== 'ack' && kind !== 'chat') transcript(role, text, true, undefined, { source, flags: [], screen: screen || undefined, asks });
     }
     endBrainRequest();
     latestUtterance = null;
@@ -1269,6 +1336,7 @@ export function createBroker({
     phoneBridge.loadCards(savedPhoneCards());
     desk.publish();
     broadcast(historyMessage() ?? { type: 'history', lines: [] });
+    publishQuestion();
     broadcastWork({ type: 'work', cards: desk.cards.list() });
     broadcastPhone({ type: 'phone.cards', cards: phoneBridge.cards() });
     publishJobs();
@@ -1307,6 +1375,7 @@ export function createBroker({
         // A summary still being written tells of the talk above the line.
         historyEpoch += 1;
         closeBrain();
+        openQuestions.close(chats.activeId);
         chats.reset();
       }),
     archive: ({ id, archived }) => {
@@ -1379,11 +1448,13 @@ export function createBroker({
     nap.start(until);
     unsaid.forEach(keepForWaking);
     startHeldTask();
+    releaseBrain();
     if (brainRequestId && ownerHears()) narrator.cancel(brainRequestId);
     sessionWatch.sleep();
     bufferedAudio = [];
     unansweredUserText = '';
     publishState();
+    publishQuestion();
   };
 
   /** The call ends during the nap: the microphone and the voice stop, the brain and its work do not. */
@@ -1403,6 +1474,7 @@ export function createBroker({
     const ended = nap.end();
     if (!ended) return;
     publishState();
+    publishQuestion();
     const gathering = sessionWatch.wakeForNews();
     let late;
     const news = await Promise.race([gathering, new Promise((resolve) => (late = timers.setTimeout(resolve, WAKE_NEWS_TIMEOUT_MS, null)))]);
@@ -1465,6 +1537,7 @@ export function createBroker({
     desk.clear();
     phoneBridge.clearCards();
     conversationLog.clear();
+    openQuestions.clear();
     if (chats) bindBrain();
     await media?.clear().catch((error) => logger.warn('[vega] shown files were not cleared:', error.message));
     lastBrainResult = '';
@@ -1594,11 +1667,15 @@ export function createBroker({
     const { utterance, task } = heldTask;
     heldTask = null;
     handedOver = task;
-    forwardUserTurn(task, { utterance, task: withOwnWords(task, utterance.text) });
+    forwardUserTurn(task, { utterance, task: withTalkBefore(utterance, withOwnWords(task, utterance.text)) });
   };
 
   /** The fast model rewrites the request and may add a machine or a detail; the brain also gets what the user said. */
   const withOwnWords = (task, said) => (normalizeSpoken(task) === normalizeSpoken(said) ? task : `${task}\n${OWN_WORDS} "${said}"`);
+
+  /** The brain hears nothing of a question the fast model asked, so an answer alone would reach it without its request. */
+  const withTalkBefore = ({ talkBefore = [] }, task) =>
+    [...talkBefore.map(({ said, asked }) => `[Bundan önce kullanıcı "${said}" dedi, sen "${asked}" diye sordun.]`), task].join('\n');
 
   /**
    * The user hears something from here on, so the work may start. A sentence said after the answer began is a new
@@ -1634,7 +1711,10 @@ export function createBroker({
     const turn = heldTurn;
     letGoOfTurn();
     if (turn) userTurnEndedAt = now();
-    if (turn?.sentences?.length) turn.sentences.forEach((sentence) => sayAnswer(sentence, turn));
+    if (turn?.sentences?.length) {
+      turn.sentences.forEach((sentence) => sayAnswer(sentence, turn));
+      openTalkerQuestion(turn);
+    }
     else {
       startHeldTask();
       if (turn?.slow) fillSilence(turn);
@@ -1642,7 +1722,18 @@ export function createBroker({
     flushInjections();
   };
 
-  const sayAnswer = (text, turn) => injectText(text, { role: 'vega', source: 'talker', kind: 'start', turn });
+  const sayAnswer = ({ text, asks }, turn) => injectText(text, { role: 'vega', source: 'talker', kind: 'start', asks, turn });
+
+  const maskQuestion = (question) => JSON.parse(JSON.stringify(question, (_, value) => (isString(value) ? maskSecrets(value) : value)));
+
+  const openTalkerQuestion = (turn) => {
+    if (turn.question) {
+      const talkBefore = [...(turn.talkBefore ?? []), { said: turn.text, asked: turn.question.text }];
+      releaseBrain();
+      openQuestions.open(chats?.activeId, { id: turn.askId, source: 'talker', turn: turn.id, ...maskQuestion({ question: turn.question, talkBefore }) });
+    }
+    turn.question = null;
+  };
 
   /** Said once, and only while the user has heard nothing at all since their sentence. */
   const fillSilence = (turn) => {
@@ -1668,11 +1759,13 @@ export function createBroker({
     settleState();
     timers.clearTimeout(slowAnswerTimer);
     slowAnswerTimer = timers.setTimeout(() => fillSilence(utterance), Math.max(0, FILLER_AFTER_MS - (now() - utterance.endedAt)));
-    const outcome = await talker.say({ text: utterance.text, snapshot: snapshot(), joined: utterance.continued, history: historyContext }, (sentence) => desk.outside(() => {
+    const outcome = await talker.say({ text: utterance.text, snapshot: snapshot(), joined: utterance.continued, history: historyContext }, (sentence, { asks } = {}) => desk.outside(() => {
       const { text } = sanitizeSpeech(sentence);
       if (!text || utterance.joined) return;
-      utterance.sentences.push(text);
-      if (heldTurn !== utterance) sayAnswer(text, utterance);
+      if (asks) utterance.askId = nextId('question');
+      const answer = { text, asks: asks ? utterance.askId : undefined };
+      utterance.sentences.push(answer);
+      if (heldTurn !== utterance) sayAnswer(answer, utterance);
     }));
     // The timer belongs to the newer sentence by now.
     if (outcome.status === 'replaced' || utterance.joined) return;
@@ -1687,6 +1780,9 @@ export function createBroker({
     } else if (utterance.sentences.length === 0) {
       utterance.answered = true;
       timers.clearTimeout(slowAnswerTimer);
+    } else if (utterance.askId) {
+      utterance.question = outcome.question;
+      if (heldTurn !== utterance) openTalkerQuestion(utterance);
     }
     settleState();
   };
@@ -1714,17 +1810,17 @@ export function createBroker({
 
   /** The user is back at work that went on without them, after a nap or in another chat. */
   const narrateOpenWork = () => {
-    const startedAt = desk.cardsOf(chats?.activeId).openSince();
-    if (nap.current() || state === 'asleep' || !brainRequestId || !startedAt) return;
-    if (ownerHears() && ownerTurn(chats?.activeId).isOwners) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true, startedAt });
+    const work = desk.cardsOf(chats?.activeId).openWork();
+    if (nap.current() || state === 'asleep' || !brainRequestId || !work) return;
+    if (ownerHears() && ownerTurn(chats?.activeId).isOwners) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true, workId: work.id, startedAt: work.startedAt });
   };
 
   /** In order, so that work taken back is stopped before the work that takes its place is sent. */
   const sendToBrain = (target, task, utterance) => {
     const history = earlierTalk;
     brainQueue = brainQueue.then(() => {
-      if (utterance.joined) return undefined;
-      utterance.sentToBrain = true;
+      if (utterance?.joined) return undefined;
+      if (utterance) utterance.sentToBrain = true;
       return target.send(task, { history });
     });
     const sending = brainQueue;
@@ -1746,6 +1842,29 @@ export function createBroker({
     }).catch((error) => logger.warn('[vega] work was not taken back:', error.message));
   };
 
+  const stopBrain = ({ hostId, sessionId }) => {
+    if (brain.isBrain(hostId, sessionId)) {
+      brainTakenBack = true;
+      brainRunning = false;
+      endBrainRequest();
+      desk.cardsOf(chats?.activeId).workEnded('stopped');
+    }
+    brainQueue = brainQueue
+      .then(() => hosts.interruptSession(hostId, sessionId))
+      .catch((error) => logger.warn('[vega] the asking brain was not stopped:', error.message));
+  };
+
+  /**
+   * A form holds the brain until it is answered. When the user turns to something else the brain is let go, and the
+   * question stays as one whose answer starts a new turn.
+   */
+  const releaseBrain = () => {
+    const { form } = openQuestions.current(chats?.activeId) ?? {};
+    if (!form) return;
+    openQuestions.withoutForm(chats?.activeId);
+    stopBrain(form);
+  };
+
   /** Nothing was heard since the sentence, and nothing about it is on its way. */
   const needsAck = (utterance) =>
     voiceLive() && !utterance.filled && !(modelSpeaking && turnUtterance === utterance) && !injectQueue.some(({ turn }) => turn === utterance);
@@ -1755,6 +1874,7 @@ export function createBroker({
    * fast model hands over (`utterance`) gets one only when the user heard nothing yet.
    */
   const forwardUserTurn = (sentence, { acknowledged = false, utterance, task = sentence } = {}) => {
+    releaseBrain();
     userTurnEndedAt = now();
     const target = brain.here?.() ?? brain;
     const chatId = chats?.activeId;
@@ -1774,9 +1894,9 @@ export function createBroker({
     brainTurn = utterance;
     const workId = cards.open(sentence);
     if (utterance) utterance.workId = workId;
-    narrator.requestStarted(requestId, { acknowledged: true, ownWork: ownerHears() });
+    narrator.requestStarted(requestId, { acknowledged: true, ownWork: ownerHears(), workId });
     settleState();
-    void (utterance ? sendToBrain(target, task, utterance) : target.send(task, { history: earlierTalk })).catch(async (error) => {
+    void sendToBrain(target, task, utterance).catch(async (error) => {
       if (utterance?.joined) return;
       cards.workEnded('error', workId);
       narrator.cancel(requestId);
@@ -1869,6 +1989,44 @@ export function createBroker({
   /** What the brain wrote after its last tool; the sentences before one only say what it is about to do. */
   const lastWords = (written, whole = '') => (written && whole.endsWith(written) ? written : whole);
 
+  const askFromBrain = (asked, { wakes = false, aloud = false, form } = {}) => {
+    const question = maskQuestion(asked);
+    const id = nextId('question');
+    const line = sanitizeSpeech(question.text).text;
+    if (aloud) injectText(line, { role: 'vega', source: 'brain', wakes, asks: id });
+    else showOrKeep('vega', line, { source: 'brain', asks: id });
+    openQuestions.open(chats?.here, { id, source: 'brain', question, form });
+  };
+
+  const formStep = ({ hostId, sessionId, form }) => `${workKey(hostId, sessionId)}:form:${form.id}`;
+
+  const askBrainForm = (asking) => {
+    const questions = questionsOfForm(asking.form);
+    const waits = questions.length > 0 && brain.isBrain(asking.hostId, asking.sessionId) && !nap.current() && state !== 'asleep';
+    if (waits) {
+      const { form: before } = openQuestions.current(chats?.here) ?? {};
+      if (before) void hosts.cancelForm(before.hostId, before.sessionId, before.form.id).catch(() => {});
+      narrator.cancel(brainRequestId);
+      dropUnheardWaitLines();
+      if (brainTurn) Object.assign(brainTurn, { answered: true, filled: true });
+      desk.cards.toolStarted(formStep(asking), PAGE_QUESTION_STEP, { waits: true });
+    } else stopBrain(asking);
+    if (questions.length === 0) return;
+    const seesCard = Boolean(clients.get(owner)?.questions);
+    const several = questions.length > 1 && seesCard;
+    const text = several ? `${questions.length} sorum var, ekranda.` : questions.map(seesCard ? ({ text: asked }) => asked : questionInWords).join(' ');
+    askFromBrain({ text, detail: '', questions }, { aloud: waits, form: waits ? asking : undefined });
+    settleState();
+  };
+
+  const onBrainFormSettled = (asking, isLive) => {
+    const asked = openQuestions.current(chats?.here);
+    if (asked?.form?.form.id === asking.form.id) openQuestions.close(chats?.here, asked.id);
+    desk.cards.toolFinished(formStep(asking));
+    if (isLive && brainWorks() && ownerHears() && !nap.current()) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true, workId: desk.cards.openWork()?.id });
+    settleState();
+  };
+
   const readBrainReply = async (hostId, sessionId, left) => {
     if (!left && brain.isBrain(hostId, sessionId)) endBrainRequest();
     const epoch = historyEpoch;
@@ -1883,18 +2041,21 @@ export function createBroker({
       if (files.length > 0) void inOrder(() => showFiles(files));
       await showing;
       const { speech, screen } = splitReply(text);
-      const spoken = sanitizeSpeech(speech);
+      const { text: told, question } = takeQuestion(speech);
+      const spoken = sanitizeSpeech(told);
       // Sleep closes the brain; what it brings after that is only written, so that it does not wake Vega.
       if (left || !brainChat(hostId, sessionId)) {
         if (spoken.text || screen) showOrKeep('vega', maskSecrets(spoken.text), { source: 'brain', screen: screen || undefined });
+        if (question) askFromBrain(question);
         return;
       }
-      if (brain.isBrain(hostId, sessionId)) lastBrainResult = speech;
+      if (brain.isBrain(hostId, sessionId)) lastBrainResult = [told, question?.text].filter(Boolean).join(' ');
       if (spoken.removed.length) audit({ event: 'speech_sanitized', removed: spoken.removed, before: speech, after: spoken.text });
       // A question from the brain said after the permission takes the next yes or no.
-      if (spoken.text && lastRead && desk.isShown()) lastRead.voiceAnswerOpen = false;
+      if ((spoken.text || question) && lastRead && desk.isShown()) lastRead.voiceAnswerOpen = false;
       if (spoken.text) injectText(spoken.text, { role: 'vega', source: 'brain', wakes: !chats || state !== 'asleep', screen: screen || undefined });
       else if (screen) showOrKeep('vega', '', { source: 'brain', screen });
+      if (question) askFromBrain(question, { wakes: !chats || state !== 'asleep', aloud: true });
     } catch (error) {
       logger.warn('[vega] brain reply could not be read:', error.message);
     }
@@ -1907,19 +2068,11 @@ export function createBroker({
     rememberPermission(data.id);
     const input = data.metadata.input;
     const { rule } = classifyPermission({ tool: data.action, input }, settings());
-    const card = guardCard({ rule, tool: data.action, input });
     const scope = todayScope({ host: hostId, tool: data.action, rule, input });
     const chatId = chats?.here;
     const item = {
-      id: data.id,
+      ...guardedItem(data, rule),
       chatId,
-      jobId: ACTION_CARD_JOB_ID,
-      kind: 'permission',
-      title: card.title,
-      detail: maskSecrets(card.detail),
-      fields: card.fields.map(({ label, value }) => ({ label, value: maskSecrets(value) })),
-      critical: true,
-      irreversible: true,
       today: scope && isConversationGrantAllowed() ? { recipients: scope.recipients } : undefined,
     };
     const settle = async ({ approved, reason, via = 'screen' }) => {
@@ -1960,6 +2113,9 @@ export function createBroker({
         return;
       case 'permission.asked':
         void hosts.replyPermission(hostId, data.sessionID, data.id, 'reject').catch(() => {});
+        return;
+      case 'form.created':
+        askBrainForm({ hostId, sessionId: data.sessionID ?? data.form.sessionID, form: data.form });
         return;
       case 'session.tool.input.started':
         toolNames.set(toolKey, data.name);
@@ -2021,7 +2177,7 @@ export function createBroker({
         // A second task waits in the session until the first is done, and that end closed the request.
         if (ownerHears() && !brainRequestId) {
           brainRequestId = nextId('brain');
-          if (ownerTurn().isOwners && !nap.current()) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true });
+          if (ownerTurn().isOwners && !nap.current()) narrator.requestStarted(brainRequestId, { acknowledged: true, ownWork: true, workId: desk.cards.openWork()?.id });
         }
         settleState();
         return;
@@ -2035,6 +2191,13 @@ export function createBroker({
         return;
       case 'permission.replied':
         ownerAsks.forget(data.requestID);
+        return;
+      case 'form.created':
+        askBrainForm({ hostId, sessionId: data.sessionID ?? data.form.sessionID, form: data.form });
+        return;
+      case 'form.replied':
+      case 'form.cancelled':
+        onBrainFormSettled({ hostId, sessionId: data.sessionID, form: { id: data.requestID ?? data.id } }, isLive);
         return;
       case 'session.tool.input.started':
         toolNames.set(toolKey, data.name);
@@ -2289,10 +2452,11 @@ export function createBroker({
     logger,
   });
   const sessionsMessage = (list) => ({ type: 'sessions', hosts: list });
+  const isHiddenSession = (hostId, sessionId) => vegaHome.isHome(hostId, sessionId) || (hostId === LOCAL_HOST_ID && ownSessionIds().includes(sessionId));
   const sessionList = createSessionList({
     hosts,
     publish: (list) => broadcastWork(sessionsMessage(list)),
-    isHidden: (hostId, sessionId) => vegaHome.isHome(hostId, sessionId) || (hostId === LOCAL_HOST_ID && ownSessionIds().includes(sessionId)),
+    isHidden: isHiddenSession,
     isWatched: () => [...clients.values()].some(({ work }) => work),
     now,
     timers,
@@ -2399,6 +2563,94 @@ export function createBroker({
     return { ok: false, reason: `bilinmeyen araç: ${name}` };
   }
 
+  const panelRow = async (hostId, sessionId) => {
+    if (isHiddenSession(hostId, sessionId)) return null;
+    const { sessions = [] } = await hosts.getJson(hostId, '/api/sessions/summary');
+    return sessions.find(({ id }) => id === sessionId) ?? null;
+  };
+
+  /** What this session waits for, when Vega already shows it on a card of its own. */
+  const heldCard = (hostId, sessionId, requestId) => {
+    const asked = openQuestions.current(chats?.activeId);
+    if (asked?.form?.form.id === requestId) return { itemId: asked.id, jobId: ACTION_CARD_JOB_ID };
+    const ask = ownerAsks.get(requestId);
+    if (ask) return { itemId: requestId, jobId: ACTION_CARD_JOB_ID, item: ask.item };
+    const job = jobs.findBySession(hostId, sessionId);
+    return job?.pending?.id === requestId ? { itemId: requestId, jobId: job.id, item: job.pending } : null;
+  };
+
+  const panelItem = (hostId, sessionId, { kind, id, data }) => {
+    const { item } = heldCard(hostId, sessionId, id) ?? {};
+    if (item) return item;
+    if (kind === 'form') return formItem(data, brainChat(hostId, sessionId) ? ACTION_CARD_JOB_ID : sessionId);
+    const { tier, rule } = classifyPermission({ tool: data.action, input: data.metadata?.input }, settings());
+    return data.metadata?.guard ? guardedItem(data, rule) : permissionItem(data, sessionId, tier);
+  };
+
+  /** Resolves to the reason when the answer was refused. */
+  const replyFromPanel = async (ws, message, pending) => {
+    const { hostId, sessionId } = message;
+    const isForm = pending.kind === 'form';
+    if (speakingElsewhere(ws)) return isForm ? 'Soruyu yalnız konuşan cihaz cevaplayabilir.' : 'Onayı yalnız konuşan cihaz verebilir.';
+    const held = heldCard(hostId, sessionId, pending.id);
+    if (held) {
+      let refusal;
+      claimOwner(ws);
+      await handleScreenReply(ws, {
+        ...message,
+        type: isForm ? 'answer' : 'approve',
+        itemId: held.itemId,
+        jobId: held.jobId,
+        refuse: (reason) => {
+          refusal = reason;
+        },
+      });
+      return refusal;
+    }
+    if (isForm) {
+      let answer;
+      try {
+        answer = formReply(pending.data, givenAnswers(message, questionsOfForm(pending.data)));
+      } catch (error) {
+        return error.message;
+      }
+      await hosts.replyForm(hostId, sessionId, pending.id, answer);
+      return undefined;
+    }
+    const decision = message.decision === 'approve' ? 'once' : 'reject';
+    const item = panelItem(hostId, sessionId, pending);
+    const fields = { ...permissionAuditFields({ hostId, sessionId, id: item.jobId }, pending.data), via: 'screen', decision };
+    try {
+      await hosts.replyPermission(hostId, sessionId, pending.id, decision);
+    } catch (error) {
+      audit({ event: 'panel_reply', ...fields, outcome: 'reply_failed' });
+      throw error;
+    }
+    audit({ event: 'panel_reply', ...fields, outcome: 'ok' });
+    logApproval({ hostId, id: item.jobId }, item, 'screen', message.decision === 'approve' ? 'approve' : 'reject');
+    return undefined;
+  };
+
+  const shownLine = (text) => {
+    const { speech, screen } = splitReply(takeQuestion(takePage(takeFiles(text).text).text).text);
+    return maskSecrets(speech || screen).trim();
+  };
+
+  const panelFor = (ws) =>
+    createSessionPanel({
+      hosts,
+      rowOf: panelRow,
+      describe: { row: describeRow, pending: panelItem, line: shownLine },
+      reply: (message, pending) => replyFromPanel(ws, message, pending),
+    });
+
+  const openSession = async (ws, { hostId, sessionId }) => send(ws, await panelFor(ws).read({ hostId, sessionId }));
+
+  const answerSession = async (ws, message) => {
+    send(ws, await panelFor(ws).answer(message));
+    if (hosts.has(message.hostId)) await sessionList.refreshHost(message.hostId);
+  };
+
   const logApproval = (job, pending, via, decision) => {
     conversationLog.write('approval', { via, decision, host: job.hostId, jobId: job.id, tool: pending.title, target: pending.detail, irreversible: Boolean(pending.irreversible) });
   };
@@ -2406,8 +2658,9 @@ export function createBroker({
   const replyToPending = async (job, pending, reply, via) => {
     try {
       if (pending.kind === 'form') {
-        const field = formField(formsByJob.get(job.id) ?? {});
-        await hosts.replyForm(job.hostId, job.sessionId, pending.id, { [field?.key ?? 'answer']: reply.answer });
+        const form = formsByJob.get(job.id) ?? {};
+        const answer = reply.answers ? formReply(form, reply.answers) : { [formField(form)?.key ?? 'answer']: reply.answer };
+        await hosts.replyForm(job.hostId, job.sessionId, pending.id, answer);
       } else {
         await hosts.replyPermission(job.hostId, job.sessionId, pending.id, reply.decision);
       }
@@ -2423,14 +2676,14 @@ export function createBroker({
   const readPendingAloud = (job, pending, line, spoken = {}) => {
     jobs.setPending(job.id, pending);
     if (!desk.isShown()) {
-      injectText(line, { kind: pending.kind });
+      injectText(line, { kind: pending.kind, asks: pending.kind === 'form' ? pending.id : undefined });
       desk.notice('approval', pending.title);
       return;
     }
     lastRead = { jobId: job.id, itemId: pending.id, kind: pending.kind, userSpoke: false, voiceAnswerOpen: true, saidAt: null };
     const requestId = requestByJob.get(job.id);
     if (requestId) narrator.observe(requestId, { type: pending.kind, title: pending.title, hostLabel: job.hostLabel, ...spoken });
-    else injectText(line, { kind: pending.kind });
+    else injectText(line, { kind: pending.kind, asks: pending.kind === 'form' ? pending.id : undefined });
   };
 
   const rememberPermission = (id) => {
@@ -2687,11 +2940,8 @@ export function createBroker({
       case 'form.created': {
         const form = data.form ?? {};
         formsByJob.set(job.id, form);
-        const field = formField(form);
-        const title = form.title || field?.description || field?.title || 'Bir sorusu var';
-        const detail = field?.description && field.description !== title ? field.description : '';
-        const pending = { id: form.id, jobId: job.id, kind: 'form', title, detail, critical: false };
-        readPendingAloud(job, pending, formatQuestion(title));
+        const pending = formItem(form, job.id);
+        readPendingAloud(job, pending, formatQuestion(pending.title));
         return;
       }
       case 'permission.asked': {
@@ -2700,13 +2950,7 @@ export function createBroker({
         const input = data.metadata?.input;
         const { tier, rule } = classifyPermission({ tool: data.action, input }, settings());
         const pending = {
-          id: data.id,
-          jobId: job.id,
-          kind: 'permission',
-          title: maskSecrets(data.message || data.action || 'izin'),
-          detail: maskSecrets(permissionDetail(data)),
-          critical: tier !== 'voice',
-          irreversible: tier === 'irreversible',
+          ...permissionItem(data, job.id, tier),
           approvalType: permissionType('permission', data.action, { tier, rule }) ?? undefined,
         };
         const spoken = { action: data.action, input };
@@ -2781,6 +3025,7 @@ export function createBroker({
           work: Array.isArray(message.capabilities) && message.capabilities.includes('work'),
           chats: Boolean(chats) && Array.isArray(message.capabilities) && message.capabilities.includes('chats'),
           media: Array.isArray(message.capabilities) && message.capabilities.includes('media'),
+          questions: Array.isArray(message.capabilities) && message.capabilities.includes('questions'),
           naps: Array.isArray(message.capabilities) && message.capabilities.includes('nap'),
           // Asks for Face ID when a spoken yes needs the owner's face.
           confirms: Array.isArray(message.capabilities) && message.capabilities.includes('confirm'),
@@ -2791,6 +3036,7 @@ export function createBroker({
         send(ws, stateFor(ws));
         send(ws, jobsMessage());
         send(ws, { type: 'pending', item: pendingFor(clients.get(ws)) });
+        if (clients.get(ws).questions) send(ws, questionMessage());
         if (clients.get(ws).chats) send(ws, desk.message());
         if (clients.get(ws).work) {
           send(ws, { type: 'work', cards: desk.cards.list() });
@@ -2879,6 +3125,12 @@ export function createBroker({
       case 'approve':
       case 'answer':
         void handleScreenReply(ws, message);
+        return;
+      case 'session.open':
+        void openSession(ws, message);
+        return;
+      case 'session.reply':
+        void answerSession(ws, message);
         return;
       case 'chat.new':
       case 'chat.open':
@@ -2994,8 +3246,123 @@ export function createBroker({
     if (utterance.joined) return;
     if (obeyChatCommand(utterance.text, { withdraw: () => withdrawLine(line), write: () => transcript('user', utterance.text, true, line) })) return;
     conversationLog.write('user', { text: utterance.text });
-    transcript('user', utterance.text, true, line);
+    const { labels, close, answer, talkBefore } = answersWhatWasRead(text, startedAt) && lastRead?.kind !== 'form' ? {} : takeAsAnswer(utterance.text, startedAt, { utterance, before: joins ? before : null });
+    utterance.talkBefore = talkBefore ?? (joins ? before.talkBefore : undefined);
+    transcript('user', utterance.text, true, line, labels);
+    close?.();
+    if (answer) {
+      await answer();
+      return;
+    }
     await answerOrForward(utterance.text, {}, utterance.startedAt, () => void talk(utterance));
+  };
+
+  const replyLabel = (id, questions, answers) => ({ reply: { id, questions: answeredPairs(questions, answers) } });
+
+  const showUnsaidQuestion = (id) => {
+    const queued = injectQueue.find(({ asks }) => asks === id);
+    dropQueued(({ asks }) => asks === id);
+    if (queued) transcript(queued.role, queued.text, true, undefined, { source: queued.source, flags: [], asks: id });
+  };
+
+  const withQuestion = (pairs) => pairs.map(({ question, answer }) => `"${question}" sorusuna cevabım: ${answer}`).join('\n');
+
+  /** False when the form did not take the answer; the brain no longer waits on it then. */
+  const replyToBrainForm = async (asked, answers) => {
+    const { hostId, sessionId, form } = asked.form;
+    try {
+      await hosts.replyForm(hostId, sessionId, form.id, formReply(form, answers));
+      return true;
+    } catch (error) {
+      logger.warn('[vega] the form of the brain took no answer:', error.message);
+      stopBrain(asked.form);
+      return false;
+    }
+  };
+
+  const takeAsAnswer = (text, startedAt, { typed = false, utterance, before } = {}) => {
+    const chatId = chats?.activeId;
+    const asked = openQuestions.current(chatId);
+    const job = lastRead?.kind === 'form' && (typed || readPermissionOpen(startedAt)) && !(asked?.at > lastRead.saidAt) ? jobs.get(lastRead.jobId) : null;
+    if (job?.pending?.id === lastRead?.itemId && job?.pending.questions?.length === 1) {
+      const { id, questions: [question] } = job.pending;
+      const option = matchOption(question, text);
+      if (option) {
+        const answers = { [question.key]: option.value };
+        return {
+          labels: replyLabel(id, [question], answers),
+          answer: async () => {
+            if (utterance) utterance.answered = true;
+            const result = await replyToPending(job, job.pending, { answers }, 'voice');
+            injectText(result.ok ? 'İlettim.' : `Cevabı iletemedim: ${result.reason}.`, { role: 'vega', source: 'system' });
+          },
+        };
+      }
+    }
+    if (!asked) return {};
+    const { questions } = questionItem(asked.id, asked.question);
+    const option = questions.length === 1 ? matchOption(questions[0], text) : null;
+    const unsaid = injectQueue.some(({ asks }) => asks === asked.id);
+    const joinsItsTurn = Boolean(before) && asked.turn === before.id;
+    if (!option && !typed && !joinsItsTurn && (unsaid || startedAt < asked.at)) return {};
+    const inWords = asked.form && questions.length > 1;
+    const answers = { [questions[0].key]: option?.value ?? text };
+    const pairs = inWords ? [{ question: questions.map((question) => question.text).join(' '), answer: text }] : answeredPairs(questions, answers);
+    const goesToBrain = asked.form || (option && asked.source === 'brain');
+    return {
+      labels: option && !inWords ? replyLabel(asked.id, questions, answers) : {},
+      talkBefore: asked.talkBefore,
+      close: () => {
+        showUnsaidQuestion(asked.id);
+        if (inWords) releaseBrain();
+        openQuestions.close(chatId, asked.id);
+      },
+      ...(goesToBrain && {
+        answer: async () => {
+          if (asked.form && !inWords && (await replyToBrainForm(asked, answers))) return;
+          forwardUserTurn(text, { utterance, task: withQuestion(pairs) });
+        },
+      }),
+    };
+  };
+
+  const givenAnswers = (message, questions) => {
+    const given = message.answers && typeof message.answers === 'object' ? message.answers : { [questions[0]?.key]: String(message.answer ?? '') };
+    return Object.fromEntries(questions.map(({ key }) => [key, given[key]]).filter(([, value]) => value !== undefined));
+  };
+
+  const linesOf = (pairs) => (pairs.length === 1 ? pairs[0].answer : pairs.map(({ question, answer }) => `${question} ${answer}`).join('\n'));
+
+  const answerOpenQuestion = async (ws, message, asked) => {
+    const chatId = chats?.activeId;
+    const refuse = (reason) => refuseReply(ws, message, reason);
+    if (speakingElsewhere(ws)) return refuse('Soruyu yalnız konuşan cihaz cevaplayabilir.');
+    if (nap.current()) return refuse('Vega uyuyor, uyanınca cevaplayabilirsin.');
+    const { questions } = questionItem(asked.id, asked.question);
+    const answers = givenAnswers(message, questions);
+    const pairs = answeredPairs(questions, answers);
+    if (pairs.length === 0) return refuse('Cevap boş.');
+    if (asked.form) {
+      try {
+        formReply(asked.form.form, answers);
+      } catch (error) {
+        return refuse(error.message);
+      }
+    }
+    claimOwner(ws);
+    stopFastAnswer();
+    stopTalking();
+    showUnsaidQuestion(asked.id);
+    const text = linesOf(pairs);
+    transcript('user', text, true, undefined, replyLabel(asked.id, questions, answers));
+    openQuestions.close(chatId, asked.id);
+    conversationLog.write('user', { text, typed: true });
+    await wake();
+    const task = withQuestion(pairs);
+    if (asked.form && (await replyToBrainForm(asked, answers))) return undefined;
+    if (asked.source === 'talker' && clients.get(ws)?.hears) void talk({ id: nextId('typed'), text: task, talkBefore: asked.talkBefore, endedAt: now() });
+    else forwardUserTurn(`${pairs[0].question} ${pairs[0].answer}`, { task });
+    return undefined;
   };
 
   /** Files the user sent, with or without words. The brain gets the paths; the line keeps only ids. */
@@ -3043,8 +3410,11 @@ export function createBroker({
     if (obeyChatCommand(text, { write: () => transcript('user', text, true) })) return;
     conversationLog.write('user', { text, typed: true });
     if (brain) {
-      transcript('user', text, true);
-      if (clients.get(ws)?.hears) void talk({ id: nextId('typed'), text, endedAt: now() });
+      const { labels, close, answer, talkBefore } = takeAsAnswer(text, now(), { typed: true });
+      transcript('user', text, true, undefined, labels);
+      close?.();
+      if (answer) await answer();
+      else if (clients.get(ws)?.hears) void talk({ id: nextId('typed'), text, talkBefore, endedAt: now() });
       else forwardUserTurn(text);
       return;
     }
@@ -3061,10 +3431,17 @@ export function createBroker({
   };
 
   const handleScreenReply = async (ws, message) => {
+    const asked = openQuestions.current(chats?.activeId);
+    if (message.type === 'answer' && asked?.id === message.itemId) {
+      await answerOpenQuestion(ws, message, asked);
+      return;
+    }
     // A phone that comes back to a card it left has said nothing yet, so nobody owns the talk.
-    if (ownerAsks.get(message.itemId) && !speakingElsewhere(ws)) claimOwner(ws);
+    const { pending: cardOfJob } = jobs.get(message.jobId) ?? {};
+    const answersQuestion = message.type === 'answer' && cardOfJob?.kind === 'form' && cardOfJob.id === message.itemId;
+    if ((answersQuestion || ownerAsks.get(message.itemId)) && !speakingElsewhere(ws)) claimOwner(ws);
     if (!owner || ws !== owner) {
-      send(ws, { type: 'error', itemId: message.itemId, message: 'Onayı yalnız konuşan cihaz verebilir.' });
+      refuseReply(ws, message, 'Onayı yalnız konuşan cihaz verebilir.');
       return;
     }
     if (actionCard && message.itemId === actionCard.id) {
@@ -3072,37 +3449,45 @@ export function createBroker({
       return;
     }
     if (ownerAsks.get(message.itemId)) {
-      handleOwnerAskReply(ws, message);
+      await handleOwnerAskReply(ws, message);
       return;
     }
     const job = jobs.get(message.jobId);
     const pending = job?.pending;
     if (!pending || pending.id !== message.itemId) {
-      send(ws, { type: 'error', itemId: message.itemId, message: 'Bu istek artık geçerli değil.' });
+      refuseReply(ws, message, 'Bu istek artık geçerli değil.');
       return;
     }
     // An irreversible card never opens the grant; its scope is ignored and it is approved once.
     if (message.type === 'approve' && message.scope === 'conversation' && !pending.irreversible) {
       if (message.decision !== 'approve') {
-        send(ws, { type: 'error', itemId: message.itemId, message: 'Konuşma boyunca yalnız onay verilebilir.' });
+        refuseReply(ws, message, 'Konuşma boyunca yalnız onay verilebilir.');
         return;
       }
       if (!grantConversation(ws, message)) return;
     }
     const always = message.type === 'approve' && message.scope === 'always' && message.decision === 'approve';
     if (always && !addAlwaysApproval(ws, message, { type: pending.approvalType, title: pending.title, detail: pending.detail, host: job.hostId })) return;
+    const answers = message.type === 'answer' && message.answers && pending.questions ? givenAnswers(message, pending.questions) : null;
     const reply = message.type === 'answer'
-      ? { answer: String(message.answer ?? '') }
+      ? { answer: String(message.answer ?? ''), answers }
       : { decision: message.decision === 'approve' ? 'once' : 'reject' };
     const result = await desk.run(desk.chatIdOf(job), () => replyToPending(job, pending, reply, 'screen'));
-    if (!result.ok) send(ws, { type: 'error', itemId: message.itemId, message: result.reason });
+    if (!result.ok) refuseReply(ws, message, result.reason);
+    else if (answers) {
+      stopTalking();
+      desk.run(desk.chatIdOf(job), () => {
+        showUnsaidQuestion(pending.id);
+        transcript('user', linesOf(answeredPairs(pending.questions, answers)), true, undefined, replyLabel(pending.id, pending.questions, answers));
+      });
+    }
     if (always) await releaseCovered();
   };
 
   /** Saves "do not ask again today"; false leaves the card open. The scope is the server's own, never the client's. */
   const addTodayApproval = (ws, message, scope) => {
     const refuse = (reason) => {
-      send(ws, { type: 'error', itemId: message.itemId, message: reason });
+      refuseReply(ws, message, reason);
       return false;
     };
     if (!isConversationGrantAllowed()) return refuse('Bugün için onay bu sunucuda kapalı: kimliksiz ağ modu açık.');
@@ -3119,17 +3504,17 @@ export function createBroker({
     }
   };
 
-  const handleOwnerAskReply = (ws, message) => {
+  const handleOwnerAskReply = async (ws, message) => {
     const { item, scope } = ownerAsks.get(message.itemId);
     if (message.type !== 'approve') return;
     const approved = message.decision === 'approve';
     if (approved && message.scope === 'always') {
-      send(ws, { type: 'error', itemId: message.itemId, message: 'Bu istek için her zaman onay verilemez.' });
+      refuseReply(ws, message, 'Bu istek için her zaman onay verilemez.');
       return;
     }
     const today = approved && message.scope === 'today';
     if (today && !addTodayApproval(ws, message, scope)) return;
-    ownerAsks.answer(item.id, approved);
+    await ownerAsks.answer(item.id, approved);
     if (!today) return;
     // The same work that was already waiting must not ask again either.
     for (const ask of ownerAsks.list()) if (todayHolds(ask.scope)) ownerAsks.answer(ask.item.id, true, 'today');
@@ -3156,7 +3541,7 @@ export function createBroker({
   const handleActionCardReply = async (ws, message) => {
     const card = actionCard;
     if (message.type !== 'approve' || card.conversationId !== conversationId || card.ownerWs !== ws) {
-      send(ws, { type: 'error', itemId: message.itemId, message: 'Bu istek artık geçerli değil.' });
+      refuseReply(ws, message, 'Bu istek artık geçerli değil.');
       return;
     }
     const approved = message.decision === 'approve';

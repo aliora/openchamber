@@ -349,6 +349,10 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
       return request(hostOf(hostId), 'POST', route, { answer });
     },
 
+    cancelForm(hostId, sessionId, formId) {
+      return request(hostOf(hostId), 'DELETE', `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}`);
+    },
+
     replyPermission(hostId, sessionId, requestId, decision) {
       const route = `/api/session/${encodeURIComponent(sessionId)}/permission/${encodeURIComponent(requestId)}/reply`;
       return request(hostOf(hostId), 'POST', route, { decision });

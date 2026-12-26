@@ -156,14 +156,10 @@ export function createWorkCards({ publish, save, saved = [], now = Date.now }) {
       if (active && finishAll(running)) settle(active);
     },
 
-    /** What the work does right now, null between two steps. */
-    runningStep() {
-      return [...running.values()].at(-1)?.text ?? null;
-    },
-
-    /** When the work that goes on was given, null without any. */
-    openSince() {
-      return (active ?? queue[0])?.startedAt ?? null;
+    /** The work that goes on and when it was given, null without any. */
+    openWork() {
+      const card = active ?? queue[0];
+      return card ? { id: card.id, startedAt: card.startedAt } : null;
     },
 
     /** `id` closes work that failed before it began. */

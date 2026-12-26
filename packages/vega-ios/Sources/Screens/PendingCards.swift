@@ -1,40 +1,10 @@
 import SwiftUI
 
-/// Something a job asks. Vega also takes the answer by voice.
-struct QuestionCard: View {
-    let item: PendingItem
-    /// False when the answer did not go out.
-    let onAnswer: (String) -> Bool
-    @State private var answer = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(item.title, systemImage: "questionmark.bubble").font(.headline)
-            if let detail = item.detail, !detail.isEmpty {
-                Text(detail).font(.callout).foregroundStyle(.secondary)
-            }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Yanıtını yaz", text: $answer, axis: .vertical)
-                    .lineLimit(1...4)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
-                    .background(Color(.tertiarySystemBackground), in: .rect(cornerRadius: 22))
-                    .accessibilityIdentifier("answer")
-                RoundButton(title: "Yanıtla", symbol: "arrow.up", fill: .accentColor, ink: .white) {
-                    if onAnswer(answer) { answer = "" }
-                }
-                .disabled(answer.isEmpty)
-                .opacity(answer.isEmpty ? 0.4 : 1)
-            }
-        }
-        .card(tint: .orange)
-    }
-}
-
 /// Shows who and what is touched, then asks: yes, yes for today, no. A yes counts only after Face ID.
 struct PermissionCard: View {
     let item: PendingItem
     let approval: Approval
+    var asker = "Vega"
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Work that cannot be taken back stands out from work that can, or that the owner may stop being asked about.
@@ -44,7 +14,7 @@ struct PermissionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Label(isGrave ? "Geri alınamaz" : "Vega izin istiyor",
+                Label(isGrave ? "Geri alınamaz" : "\(asker) izin istiyor",
                       systemImage: isGrave ? "exclamationmark.triangle.fill" : "hand.raised.fill")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(isGrave ? .red : .orange)
@@ -134,7 +104,7 @@ struct PermissionCard: View {
 }
 
 /// As wide as the card, and as tall as its words need in large text.
-private struct WideButton: ButtonStyle {
+struct WideButton: ButtonStyle {
     let fill: Color
     let ink: Color
     @Environment(\.isEnabled) private var isEnabled
@@ -150,14 +120,5 @@ private struct WideButton: ButtonStyle {
             .background(fill, in: .rect(cornerRadius: 24))
             .contentShape(.rect(cornerRadius: 24))
             .opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.7 : 1)
-    }
-}
-
-private extension View {
-    func card(tint: Color) -> some View {
-        frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .background(tint.opacity(0.08), in: .rect(cornerRadius: 20))
-            .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 20))
     }
 }

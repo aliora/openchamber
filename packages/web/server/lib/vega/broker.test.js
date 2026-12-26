@@ -306,7 +306,7 @@ describe('createBroker', () => {
       data: { form: { id: 'f-1', sessionID: 's-1', title: '', fields: [{ key: 'env', title: 'Ortam', description: 'Hangi ortam?' }] } },
     });
 
-    await waitFor(() => injected(env.fake).includes('Bir sorusu var: Hangi ortam?. Ne diyeyim?'));
+    await waitFor(() => injected(env.fake).includes('Bir sorusu var: Hangi ortam? Ne diyeyim?'));
     expect(client.of('pending').at(-1).item).toMatchObject({ id: 'f-1', jobId: job.id, kind: 'form', critical: false });
 
     client.say({ type: 'answer', jobId: job.id, itemId: 'f-1', answer: 'prod' });

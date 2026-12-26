@@ -151,5 +151,6 @@ describe('stepText', () => {
     expect(stepText('mcp__other__thing', {}, hosts)).toBe('Araç kullanıyor');
     expect(stepText('ToolSearch', { query: 'x' }, hosts)).toBeNull();
     expect(stepText('TodoWrite', {}, hosts)).toBeNull();
+    expect(stepText('AskUserQuestion', { questions: [] }, hosts)).toBeNull();
   });
 });

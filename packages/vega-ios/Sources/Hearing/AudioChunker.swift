@@ -9,6 +9,9 @@ struct AudioChunk: @unchecked Sendable {
         buffer.int16ChannelData.map { Data(bytes: $0[0], count: Int(buffer.frameLength) * MemoryLayout<Int16>.size) } ?? Data()
     }
 
+    /// Can go on with a sentence but not begin one.
+    var silenced: AudioChunk { AudioChunk(buffer: buffer, level: 0) }
+
     var seconds: TimeInterval { Double(buffer.frameLength) / buffer.format.sampleRate }
 }
 

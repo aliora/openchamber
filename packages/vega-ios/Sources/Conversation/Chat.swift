@@ -99,6 +99,12 @@ struct Chat {
         jobs[index].step = step
     }
 
+    /// A question stands once: as its card while it waits, and beside its answer afterwards.
+    func isShown(_ line: Line, waiting: Set<String>) -> Bool {
+        guard let question = line.asks else { return true }
+        return !waiting.contains(question) && !lines.contains { $0.reply?.id == question }
+    }
+
     /// Oldest first. Work stands after the last line sent before it began, both on the host's clock.
     var entries: [Entry] {
         var waiting = ((cards?.map(Entry.work) ?? jobs.map(Entry.job)) + (phoneCards ?? []).map(Entry.phone)).sorted { $0.began < $1.began }[...]

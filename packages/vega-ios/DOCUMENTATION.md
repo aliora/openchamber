@@ -30,6 +30,10 @@ TEST_RUNNER_VEGA_PAIRING_LINK="$(cat /tmp/vega-link)" xcodebuild -project Vega.x
 
 The folder holds the sample files of the media scenes; without it they show files that are gone.
 
+`testSessionPanel` answers from the list of sessions, dark or large with the same prefix.
+
+`testQuestionCards` shows every kind of question card and what is left of it, dark or large with the same prefix.
+
 `testApprovalCard` also answers Face ID when the scripted computer runs with `VEGA_SIMULATOR=<device id>` and the test with
 `TEST_RUNNER_VEGA_FACE_ID=1`. `TEST_RUNNER_VEGA_SHOT_PREFIX` with `koyu` or `buyuk` in it draws the card dark or large.
 
@@ -48,7 +52,7 @@ are listed in the script; `story` plays a whole piece of work from the question 
 | `Sources/Pairing` | Pairing link, address types, and the host record in the Keychain |
 | `Sources/Connection` | Direct link, encrypted relay link, and reconnecting |
 | `Sources/Hearing` | Microphone chunks, sentence boundaries, dictation, the services that hear a sentence, and what a nap keeps on the phone |
-| `Sources/Speaking` | Audio session, echo cancellation, and playback |
+| `Sources/Speaking` | Which sound a call uses, the audio session, who may speak when, and playback |
 | `Sources/Conversation` | Protocol messages, the transcript, approvals, and the conversation state |
 | `Sources/Phone` | What Vega asks of the phone: calendar, reminders, alarms, contacts, places, windows and the device |
 | `Sources/Media` | Files from and to the computer: the cache, the streaming player, uploads, and what waits to be sent |
@@ -75,6 +79,21 @@ are listed in the script; `story` plays a whole piece of work from the question 
 - A sentence ends after 700 ms of silence. The app sends an empty partial `utterance` as soon as the user
   speaks, and the server joins every sentence said before Vega's answer was heard into one turn.
 - Speech that dictation cannot read plays `ask-to-repeat.pcm`, a bundled 24 kHz mono recording.
+- A call sounds like music (`SoundPlan`): the session is in the default mode, without the voice processor. Bluetooth plays
+  in A2DP while the phone's own microphone listens; headphones that support high quality recording use theirs. Only a
+  headset that offers nothing but the hands-free profile gets a phone call's sound.
+- With headphones, and on phones that offer echo cancelled input, the user can speak over Vega. On the speaker of the
+  others, such as iPhone 14, the microphone would hear her, so the two take turns (`TurnTaking`): while she speaks no
+  sound reaches dictation or a service, the screen says so, and "Sustur" on the screen, the lock screen and the island
+  stops her. What was said meanwhile is lost.
+- The microphone opens 0.15 s after her last sample plus the output's latency. For another 0.15 s sound cannot begin a
+  sentence, but it is kept as the beginning of one. Within a turn the pauses do not open it, up to 2.5 s.
+- iOS does not tell a Bluetooth speaker or a car from headphones. `EchoWatch` compares the microphone with Vega's voice.
+  For about the first 3 s of it on such an output Vega cannot be cut off by voice; when it does echo, that output takes
+  turns too and keeps its sound. The app remembers it until it is closed.
+- When headphones come or go, Vega goes on with the words that were not heard yet.
+- `CallAudio` logs mode, ports, rates and echo cancellation at the start of a call and when the route changes
+  (subsystem `com.agft.vega`, category `CallAudio`).
 - Names in the server's `names` message are given to dictation as context.
 - The app tries local addresses first and the relay second.
 - A sentence that was not sent before a drop is sent once after reconnecting. The server ignores a repeated id.
@@ -89,6 +108,10 @@ are listed in the script; `story` plays a whole piece of work from the question 
   asked every time has no such button. The server enforces both.
 - A drawn page runs in a sandboxed frame inside a web view with no stored data. It can report its height and open a
   tapped link.
+- The app sends the `questions` capability. What Vega or a job asks is then a card with options to tap; the spoken line of
+  the question is hidden while its card waits and once it is answered, so the question stands on the screen once.
+- A tap on an option of a single question answers at once. Several questions, or several choices, are sent together.
+  Answering works while the question is read out and silences Vega. It never approves anything and asks for no Face ID.
 - The app sends the `work` capability. Cards then replace the job rows; with an older server it keeps the rows.
 - A card is open while its work goes on or after it failed, and closes to one line when the work is done.
 - The app sends the `chats` capability. The computer keeps the chats and says which one is active; the app shows that one
@@ -98,6 +121,8 @@ are listed in the script; `story` plays a whole piece of work from the question 
 - A notice about another chat leads there. One about a result goes away by itself, one about an approval stays until that
   chat is opened or no longer waits.
 - The top bar is opaque: text that scrolls under it must not mix with its words.
+- A question card taller than the screen opens from its top, not from the end the conversation follows.
+
 - Vega's new lines appear word by word, at the pace of the voice in a call. Lines from the history appear at once.
 - The live notification starts and ends with a call. The app updates it locally, without push. It turns stale 90 seconds
   after the last update, so a killed app does not leave a call on the lock screen.
@@ -119,9 +144,14 @@ are listed in the script; `story` plays a whole piece of work from the question 
   Outside a call the microphone is closed, so only the button wakes Vega.
   No service hears anything during a nap, from the tap on "Uyut" and before the host confirms it: dictation alone listens
   for the order. After a reconnect the services wait until the host has said whether Vega naps.
+- A session of the list opens in the same sheet, with its last words and what it waits for. It is answered there with the
+  cards of the chat: `SessionPanel` holds an `Approval` of its own, so Face ID and the irreversible kind work alike. The
+  server reads the machine again before it takes an answer. The sheet goes back to the list only when it says `sent`; a
+  request answered elsewhere is told as such. The pill over the chat opens the session itself when only one waits.
+  With a server that leaves `sessionPanel` out of its state, a tap opens the OpenChamber app as before.
 - A nap belongs to the server, so it outlives a dropped connection and a restarted app. With a server that leaves `nap`
   out of its state the app does not offer one.
-- A nap in a call keeps the microphone and the echo canceller on, and dictation runs whenever somebody near it talks, so
+- A nap in a call keeps the microphone on, and dictation runs whenever somebody near it talks, so
   it uses the battery like a quiet call. Only the network, Vega's voice and most of the drawing rest: the cube is drawn
   12 times a second instead of 30. A nap outside a call uses no microphone.
 - The share extension reads the paired computer from the shared Keychain group and opens a line of its own. The server

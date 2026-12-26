@@ -43,14 +43,23 @@ final class Listener {
 
     /// Drops an unfinished sentence.
     func stop() {
+        cancel()
+        next?.cancel()
+        next = nil
+    }
+
+    /// Drops what was half heard. A sentence that is already over is still written down.
+    func closeEar() {
+        if isFinishing { recent = [] } else { cancel() }
+    }
+
+    private func cancel() {
         if let sentence {
             self.sentence = nil
             sentence.dictation.cancel()
             services?.cancel()
             onEvent(.ended(id: sentence.id, text: ""))
         }
-        next?.cancel()
-        next = nil
         cutter.reset()
         recent = []
     }

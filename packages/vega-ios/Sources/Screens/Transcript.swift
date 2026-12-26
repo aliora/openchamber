@@ -3,14 +3,21 @@ import SwiftUI
 /// The lines and the work in time order, then whatever waits for the user. It follows the end until the user scrolls up.
 struct Transcript: View {
     let conversation: Conversation
+    let onSession: () -> Void
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isFollowing = true
+    @State private var isNearEnd = true
     @State private var isTouched = false
+    @State private var visibleHeight: CGFloat = 0
+    @State private var openedQuestion: String?
+    @State private var settlingQuestion: String?
+    @State private var questionTop: CGFloat = 0
     @State private var hasCards = false
     @State private var hasPhoneCards = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let endZone: CGFloat = 60
+    private static let rows = "rows"
 
     var body: some View {
         ScrollView {
@@ -19,14 +26,21 @@ struct Transcript: View {
             VStack(spacing: 12) {
                 ForEach(conversation.chat.entries) { entry in
                     switch entry {
-                    case .line(let line): LineRow(line: line, conversation: conversation)
-                    case .job(let job): JobRow(job: job)
+                    case .line(let line):
+                        if conversation.chat.isShown(line, waiting: waiting) { LineRow(line: line, conversation: conversation) }
+                    case .job(let job): JobRow(job: job) { place in
+                        guard conversation.openSession(place) else { return false }
+                        onSession()
+                        return true
+                    }
                     case .work(let card): WorkCardView(card: card).transition(.blurReplace)
                     case .phone(let card): PhoneCardView(card: card) { conversation.undo(card) }.transition(.blurReplace)
                     }
                 }
-                if let question = conversation.question {
-                    QuestionCard(item: question) { conversation.answer(question, text: $0) }.id(question.id)
+                ForEach(conversation.questions) { question in
+                    QuestionCard(item: question, isSent: conversation.answeredId == question.id) { conversation.answer(question, $0) }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.rows)) } action: { place(question, at: $0) }
+                        .transition(.blurReplace)
                 }
                 if let permission = conversation.approval.item {
                     PermissionCard(item: permission, approval: conversation.approval).id(permission.id)
@@ -35,8 +49,10 @@ struct Transcript: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+            .coordinateSpace(.named(Self.rows))
             // The cards of a conversation being opened are simply there; moving them in left the screen empty for a moment.
             .animation(reduceMotion || !hasCards ? nil : .spring(duration: 0.45, bounce: 0.12), value: conversation.chat.cards?.count)
+            .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.12), value: waiting)
             .animation(reduceMotion || !hasPhoneCards ? nil : .spring(duration: 0.45, bounce: 0.12), value: conversation.chat.phoneCards?.count)
         }
         .scrollPosition($position)
@@ -45,41 +61,48 @@ struct Transcript: View {
         .defaultScrollAnchor(isFollowing ? .bottom : nil, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.visibleRect.maxY + $0.contentInsets.bottom } action: { _, distance in
-            if distance < Self.endZone { isFollowing = true } else if position.isPositionedByUser { isFollowing = false }
+            isNearEnd = distance < Self.endZone
+            if settlingQuestion != nil { isFollowing = false } else if distance < Self.endZone { isFollowing = true } else if position.isPositionedByUser { isFollowing = false }
         }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom } action: { _, height in visibleHeight = height }
         .onScrollGeometryChange(for: CGSize.self) { CGSize(width: $0.containerSize.height - $0.contentInsets.bottom, height: $0.contentSize.height) } action: { _, _ in
-            if isFollowing, !isTouched { scrollToEnd(animated: false) }
+            if isFollowing || settlingQuestion != nil, !isTouched { follow(animated: false) }
         }
         // The finger owns the list: rows measured or added under it never pull it to the end, which is caught up with once it rests.
         .onScrollPhaseChange { _, phase, context in
             isTouched = [.tracking, .interacting, .decelerating].contains(phase)
+            if isTouched { settlingQuestion = nil }
             let shape = context.geometry
-            if phase == .idle, isFollowing, shape.contentSize.height - shape.visibleRect.maxY + shape.contentInsets.bottom > Self.endZone { scrollToEnd() }
+            if phase == .idle, isFollowing, shape.contentSize.height - shape.visibleRect.maxY + shape.contentInsets.bottom > Self.endZone { follow() }
         }
-        .onChange(of: conversation.approval.item?.id ?? conversation.question?.id) { _, waiting in
+        .onChange(of: conversation.approval.item?.id ?? conversation.questions.last?.id) { _, waiting in
             guard waiting != nil else { return }
             // An open keyboard would hide the buttons of the card.
             if conversation.approval.item != nil {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             }
-            scrollToEnd()
+            follow()
         }
-        .onChange(of: conversation.chat.entries.last(where: \.isFromUser)?.id) { previous, _ in scrollToEnd(animated: previous != nil) }
+        .onChange(of: conversation.chat.entries.last(where: \.isFromUser)?.id) { previous, _ in follow(animated: previous != nil) }
         .onChange(of: conversation.chat.cards != nil, initial: true) { _, arrived in hasCards = arrived }
         .onChange(of: conversation.chat.phoneCards != nil, initial: true) { _, arrived in hasPhoneCards = arrived }
         .overlay { if isEmpty { empty } }
         .overlay(alignment: .bottomTrailing) {
-            if !isFollowing {
-                RoundButton(title: "En son mesaja in", symbol: "arrow.down", fill: Color(.systemGray5)) { scrollToEnd() }
+            if hasArrow {
+                RoundButton(title: "En son mesaja in", symbol: "arrow.down", fill: Color(.systemGray5)) { follow() }
                     .padding(12)
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: isFollowing)
+        .animation(.easeInOut(duration: 0.18), value: hasArrow)
     }
 
+    private var hasArrow: Bool { !isFollowing && !isNearEnd && settlingQuestion == nil }
+
+    private var waiting: Set<String> { Set(conversation.questions.map(\.id)) }
+
     private var isEmpty: Bool {
-        conversation.chat.entries.isEmpty && conversation.question == nil && conversation.approval.item == nil
+        conversation.chat.entries.isEmpty && conversation.questions.isEmpty && conversation.approval.item == nil
     }
 
     private var empty: some View {
@@ -92,14 +115,36 @@ struct Transcript: View {
         .multilineTextAlignment(.center)
     }
 
-    private func scrollToEnd(animated: Bool = true) {
-        isFollowing = true
-        withAnimation(reduceMotion || !animated ? nil : .smooth(duration: 0.25)) { position.scrollTo(edge: .bottom) }
+    /// From its end, a card taller than the screen would hide what it asks, so it opens from its top.
+    private func place(_ question: PendingItem, at frame: CGRect) {
+        guard question.id == conversation.questions.last?.id, conversation.approval.item == nil else { return }
+        questionTop = frame.minY
+        guard openedQuestion != question.id else { return }
+        openedQuestion = question.id
+        guard frame.height > visibleHeight else { return }
+        settlingQuestion = question.id
+        follow(animated: false)
+        Task {
+            // The rows around the card are still moving; until they rest, every automatic scroll leads to the card's top.
+            try? await Task.sleep(for: .milliseconds(600))
+            guard settlingQuestion == question.id else { return }
+            follow(animated: false)
+            settlingQuestion = nil
+            isFollowing = frame.height <= visibleHeight
+        }
+    }
+
+    private func follow(animated: Bool = true) {
+        let opensQuestion = settlingQuestion != nil && settlingQuestion == conversation.questions.last?.id
+        isFollowing = !opensQuestion
+        withAnimation(reduceMotion || !animated ? nil : .smooth(duration: 0.25)) {
+            if opensQuestion { position.scrollTo(y: questionTop) } else { position.scrollTo(edge: .bottom) }
+        }
     }
 }
 
-private struct LineRow: View {
-    private static let bubble = RectangleCornerRadii(topLeading: 19, bottomLeading: 19, bottomTrailing: 6, topTrailing: 19)
+struct LineRow: View {
+    static let bubble = RectangleCornerRadii(topLeading: 19, bottomLeading: 19, bottomTrailing: 6, topTrailing: 19)
 
     let line: Line
     let conversation: Conversation
@@ -124,7 +169,9 @@ private struct LineRow: View {
     }
 
     @ViewBuilder private var words: some View {
-        if line.isUser {
+        if line.isUser, let pairs = line.reply?.questions.items, !pairs.isEmpty {
+            AnsweredQuestion(pairs: pairs)
+        } else if line.isUser {
             Text(line.text)
                 .textSelection(.enabled)
                 .padding(.horizontal, 14)
@@ -168,11 +215,11 @@ private struct ResetLine: View {
     private var rule: some View { Rectangle().fill(.quaternary).frame(minWidth: 16, maxWidth: .infinity, maxHeight: 1) }
 }
 
-/// One line per job. Its session opens in the OpenChamber app.
+/// One line per job. A tap opens its session, in the OpenChamber app when the computer cannot show it here.
 private struct JobRow: View {
     let job: Job
-    @State private var isMissingApp = false
-    @Environment(\.openURL) private var openURL
+    let onOpen: (SessionPlace) -> Bool
+    @State private var elsewhere: String?
 
     var body: some View {
         Button(action: open) {
@@ -189,8 +236,8 @@ private struct JobRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Oturumu OpenChamber'da açar")
-        .alert("OpenChamber bu telefonda kurulu değil.", isPresented: $isMissingApp) {}
+        .accessibilityHint("Oturumu açar")
+        .opensInOpenChamber($elsewhere)
     }
 
     @ViewBuilder private var symbol: some View {
@@ -212,8 +259,8 @@ private struct JobRow: View {
     }
 
     private func open() {
-        guard let session = URL(string: "openchamber://session/\(job.sessionId)") else { return }
-        openURL(session) { opened in isMissingApp = !opened }
+        if let hostId = job.hostId, onOpen(SessionPlace(hostId: hostId, sessionId: job.sessionId)) { return }
+        elsewhere = job.sessionId
     }
 }
 

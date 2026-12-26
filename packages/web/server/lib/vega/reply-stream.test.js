@@ -35,4 +35,20 @@ describe('createReplyStream', () => {
     expect(reply.finish().handoff).toBe('Loglara bak');
     expect(said).toEqual([]);
   });
+
+  it('says a question as soon as its line is whole and never its options', () => {
+    const said = [];
+    const reply = createReplyStream((sentence, marks) => said.push([sentence, marks]));
+    reply.push('Olur. <soru>Hangi gün?\n- Sa');
+    expect(said.at(-1)).toEqual(['Hangi gün?', { asks: true }]);
+    reply.push('lı\n- Cuma\n</soru>');
+    expect(reply.finish()).toMatchObject({ question: { text: 'Hangi gün?', options: [{ label: 'Salı' }, { label: 'Cuma' }] } });
+    expect(said.map(([sentence]) => sentence)).toEqual(['Olur.', 'Hangi gün?']);
+  });
+
+  it('asks nothing when the work goes to the brain', () => {
+    const { reply } = stream('<soru>Hangi gün?</soru> <devret>Takvime bak</devret>');
+    expect(reply.finish()).toMatchObject({ handoff: 'Takvime bak' });
+    expect(reply.finish().question).toBeUndefined();
+  });
 });

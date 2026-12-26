@@ -10,7 +10,7 @@ struct ChatScreen: View {
     @State private var phase = CallPhase.connecting
 
     var body: some View {
-        Transcript(conversation: conversation)
+        Transcript(conversation: conversation) { showsSessions = true }
             .id(conversation.chat.id)
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 4) {
@@ -119,11 +119,17 @@ struct ChatScreen: View {
     private var workPill: some View {
         Group {
             if let label = conversation.workCount.label {
-                WorkPill(label: label, isWaiting: conversation.workCount.waiting > 0) { showsSessions = true }
+                WorkPill(label: label, isWaiting: conversation.workCount.waiting > 0, action: showWork)
                     .transition(.blurReplace)
             }
         }
         .animation(.spring(duration: 0.4), value: conversation.workCount)
+    }
+
+    /// A single waiting session needs no list to be picked from.
+    private func showWork() {
+        if conversation.workCount.waiting == 1, let only = conversation.hosts.onlyWaiting { _ = conversation.openSession(only) }
+        showsSessions = true
     }
 
     private var footer: some View {
@@ -133,7 +139,7 @@ struct ChatScreen: View {
             }
             Notices(conversation: conversation, onPairAgain: onUnpair)
             if conversation.isInCall, conversation.canSendFiles { CallFiles(conversation: conversation).transition(.blurReplace) }
-            Island(conversation: conversation, phase: phase)
+            Island(conversation: conversation, phase: conversation.isDeaf ? .speaking : phase)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
