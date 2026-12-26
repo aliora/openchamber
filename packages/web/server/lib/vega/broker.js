@@ -34,6 +34,7 @@ import { createSessionPanel } from './session-panel.js';
 import { createSessionWatch, formatWatchNews } from './session-watch.js';
 import { createOpenQuestions } from './open-questions.js';
 import { createOwnerAsks } from './owner-asks.js';
+import { parsePromptOrigin } from '../engine/prompt-origin.js';
 import { createPhoneBridge } from './phone-bridge.js';
 import { createPhoneHearing } from './phone-hearing.js';
 import { buildSnapshot, namesToKnow } from './snapshot.js';
@@ -94,6 +95,12 @@ const MAX_REMEMBERED_UTTERANCES = 100;
 const NO_LOG = { write() {}, start() {}, end() {}, readHistory: () => ({ lines: [], summary: null, work: [] }), writePage: () => null, readPage: () => null, clear() {} };
 
 const normalizeSpoken = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+
+const DEVICE_BY_PLATFORM = { ios: { app: 'mobile', os: 'ios' }, desktop: { app: 'desktop' }, web: { app: 'browser' } };
+
+/** The device a client says it is; the phone app states its platform and its name only. */
+const clientDevice = ({ origin, platform, device }) =>
+  parsePromptOrigin({ device: origin ?? { ...DEVICE_BY_PLATFORM[platform], name: device } })?.device;
 
 const narratorLine = (text) =>
   `[ANLATICI] Yalnız şunu, kelimesi kelimesine ve başka bir şey eklemeden söyle: "${text.replaceAll('"', "'")}"`;
@@ -3020,6 +3027,7 @@ export function createBroker({
         clients.set(ws, {
           clientId: String(message.clientId ?? ''),
           platform: String(message.platform ?? 'web'),
+          origin: clientDevice(message),
           hears,
           hearing: hears && phoneVoice ? createPhoneHearing({ ...phoneVoice, send: (reply) => send(ws, reply) }) : null,
           work: Array.isArray(message.capabilities) && message.capabilities.includes('work'),
@@ -3645,6 +3653,8 @@ export function createBroker({
     injectText,
     publishState,
     names: currentNames,
+    /** The device the call is on and the brain session at work, for the agent that receives what Vega passes on. */
+    speaker: () => ({ device: clients.get(owner)?.origin, sessionId: (brain?.here?.() ?? brain)?.sessionId ?? undefined }),
     get state() {
       return state;
     },

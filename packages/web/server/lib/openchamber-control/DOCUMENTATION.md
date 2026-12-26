@@ -216,6 +216,10 @@ other.
   prompt goes out; a failed read records the id alone. A slash-command
   prompt goes through `session.command`, which takes no metadata, so it
   carries no link.
+- `origin` beside `input` in the control request says where the prompt of
+  these three actions comes from (`../engine/DOCUMENTATION.md`, *Prompt
+  origin*). The CLI and Vega send it; the session service records it on the
+  prompt as `metadata.openchamber.origin`, next to `promptedBy`.
 - `work.name` names the task the session (default: the calling one) works on
   (`../openchamber-sessions/work-naming.js`, wired through the `workNaming`
   dependency; without it the action answers 503). In a linked worktree it sets

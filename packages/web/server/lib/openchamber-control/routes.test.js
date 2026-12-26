@@ -17,10 +17,10 @@ describe('OpenChamber control route', () => {
     const execute = vi.fn(async () => ({ projects: [] }));
     const response = await request(createApp(execute))
       .post('/api/openchamber/control')
-      .send({ action: 'projects.list', input: {}, contextDirectory: '/repo' })
+      .send({ action: 'projects.list', input: {}, contextDirectory: '/repo', origin: { via: { app: 'cli' } } })
       .expect(200);
     expect(response.body).toEqual({ projects: [] });
-    expect(execute).toHaveBeenCalledWith('projects.list', {}, '/repo', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(execute).toHaveBeenCalledWith('projects.list', {}, '/repo', expect.objectContaining({ signal: expect.any(AbortSignal), origin: { via: { app: 'cli' } } }));
   });
 
   it('preserves service status and partial-result details', async () => {

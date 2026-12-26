@@ -8,6 +8,7 @@ import { LocalSessionStore } from './store.js';
 import { ControlBridge } from './control-bridge.js';
 import { StreamHub } from './stream-hub.js';
 import { EngineSessionRuntime, executionEvent } from './session-runtime.js';
+import { readPromptOrigin } from './prompt-origin.js';
 import { createAgentProcessRegistry } from './agent-scope.js';
 import { toPermissionRequest } from './permission-request.js';
 import { formAnswerSchema } from './question-form.js';
@@ -1400,6 +1401,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
           attachments: claimed,
           context: takeSynthetic(loaded.session.id),
           messageID,
+          origin: readPromptOrigin(body.metadata, { lastOriginOf: (id) => runtime.lastOriginOf(id) }),
         }).finally(() => {
           if (titler) {
             void Promise.resolve().then(() => {

@@ -5,6 +5,7 @@ import { toQuestionAnswers, toQuestionForm } from './question-form.js';
 import { buildHandoffPrompt } from './handoff.js';
 import { prepareAttachmentsForEngine } from './attachment-delivery.js';
 import { toWireFiles } from './wire-messages.js';
+import { buildOriginNote, isSlashCommand } from './prompt-origin.js';
 import { AccountError } from './accounts.js';
 
 // Owns the live CLI process of each session and the queue of prompts it is
@@ -80,6 +81,7 @@ export class EngineSessionRuntime {
     // Outcome of each session's last finished turn. Memory only: after a
     // restart every session reads as idle with no outcome.
     this.outcomes = new Map();
+    this.lastOrigins = new Map();
     this.activityListeners = new Set();
     this.turnEndListeners = new Set();
   }
@@ -166,6 +168,7 @@ export class EngineSessionRuntime {
   /** Drops what the runtime remembers about a deleted session. */
   forget(sessionId) {
     this.outcomes.delete(sessionId);
+    this.lastOrigins.delete(sessionId);
   }
 
   recordOutcome(sessionId, outcome) {
@@ -250,8 +253,18 @@ export class EngineSessionRuntime {
     return item;
   }
 
-  async prompt({ session, adapter, text, attachments = [], context = [], model, effort, permissionMode, messageID }) {
+  /** Where the session's latest prompt came from; null when unknown, also after a server restart. */
+  lastOriginOf(sessionId) {
+    return this.lastOrigins.get(sessionId) ?? null;
+  }
+
+  /**
+   * `origin` is where the prompt came from, null when its sender did not say.
+   * A turn the server starts by itself passes none and gets no origin note.
+   */
+  async prompt({ session, adapter, text, attachments = [], context = [], model, effort, permissionMode, messageID, origin }) {
     const sessionId = session.id;
+    if (origin !== undefined) this.lastOrigins.set(sessionId, origin);
     const userMessageID = messageID ?? ascendingMessageId();
     const assistantMessageID = ascendingMessageId();
 
@@ -296,7 +309,9 @@ export class EngineSessionRuntime {
     this.queueTurn(entry, { adapter, model, assistantMessageID, prompt: { messageID: userMessageID, inboxIDs } });
 
     try {
-      const promptText = [...context.map((item) => item.text), text].filter(Boolean).join('\n\n');
+      // Only the engine gets the note: the stored message is what the user wrote.
+      const originNote = origin === undefined || isSlashCommand(text) ? '' : buildOriginNote(origin);
+      const promptText = [...context.map((item) => item.text), originNote, text].filter(Boolean).join('\n\n');
       const delivered = await prepareAttachmentsForEngine(attachments);
       entry.process.sendUserMessage(await this.textForProcess(entry, userMessageID, promptText), delivered);
     } catch (error) {

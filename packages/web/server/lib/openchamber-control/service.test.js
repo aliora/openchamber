@@ -244,6 +244,13 @@ describe('OpenChamber control service', () => {
     expect(sessionService.send).toHaveBeenLastCalledWith('ses_caller', { directory: '/repo', prompt: 'Go' });
   });
 
+  it('passes on where the caller says the prompt came from', async () => {
+    const origin = { via: { app: 'cli', host: 'office-pc' } };
+    const { service, sessionService } = createService();
+    await service.execute('session.send', { sessionId: 'ses_other', directory: '/repo', prompt: 'Go' }, '/repo', { origin });
+    expect(sessionService.send).toHaveBeenLastCalledWith('ses_other', { directory: '/repo', prompt: 'Go', origin });
+  });
+
   it('sends a prompt to the session the send route picks', async () => {
     const routeSessionSend = vi.fn(async ({ sessionId }) => (sessionId === 'ses_worker' ? 'ses_main' : sessionId));
     const { service, sessionService } = createService({ routeSessionSend });

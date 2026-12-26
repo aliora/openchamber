@@ -111,13 +111,19 @@ shows the conversation, the jobs and anything waiting for an answer.
 Text frames are JSON, binary frames are audio: client to server PCM16 LE
 16 kHz mono, server to client PCM16 LE 24 kHz.
 
-Client to server: `hello {clientId, platform, capabilities?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
+Client to server: `hello {clientId, platform, capabilities?, device?, origin?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
 `text {text, files?: [id]}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
 `approve {jobId, itemId, decision, scope?: 'conversation' | 'today' | 'always', conversationId?, method?}`,
 `answer {jobId, itemId, answer, answers?}`, `nap {on}`, `grant {conversationId, method}`, `revoke`,
 `phone.result`, `phone.undo {id}`,
 `chat.new`, `chat.open {id}`, `chat.reset`, `chat.rename {id, name}`,
 `chat.archive {id, archived}`.
+
+`hello.origin` is the client's device as the web and desktop clients send it
+with a prompt (`../engine/DOCUMENTATION.md`, *Prompt origin*). The iPhone app
+sends only `platform` and its name in `device`, which say the same. What Vega
+passes on to a session names the device that holds the call (`speaker()` in
+`broker.js`); without a call the device stays unknown.
 
 Server to client: `state {state, voiceAvailable, voiceEngine, files, nap: {since, until?} | null, reason?,
 grantAvailable, autoApprove, conversationId?, autoApproveBy?,

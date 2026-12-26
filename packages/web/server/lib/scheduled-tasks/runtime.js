@@ -766,6 +766,7 @@ export const createScheduledTasksRuntime = (deps) => {
     await client.session.prompt({
       sessionID,
       text: expandSnippets(task.execution.prompt, projectPath),
+      metadata: { openchamber: { origin: { via: { app: 'schedule' } } } },
     });
   };
 

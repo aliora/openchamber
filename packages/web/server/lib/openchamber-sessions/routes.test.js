@@ -722,6 +722,21 @@ describe('openchamber session routes', () => {
     });
   });
 
+  it('hands on the origin a machine sends with its prompt, without the parts it cannot read', async () => {
+    const { app } = createApp();
+    const via = { app: 'vega', host: 'main-server' };
+    await request(app)
+      .post('/api/openchamber/sessions')
+      .send({ directory: '/repo/app', prompt: 'Run this', model: 'openai/gpt-5.5', origin: { device: 'x', via } })
+      .expect(200);
+
+    expect(sessionPromptMock).toHaveBeenCalledWith({
+      sessionID: 'ses_123',
+      text: 'Run this',
+      metadata: { openchamber: { origin: { via } } },
+    });
+  });
+
   it('records the sender by id alone when its session cannot be read', async () => {
     const { app } = createApp();
     sessionGetMock.mockImplementation(async ({ sessionID }) => {

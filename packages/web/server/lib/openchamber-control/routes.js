@@ -15,7 +15,10 @@ export const registerOpenChamberControlRoutes = (app, { controlService }) => {
       const input = requestInput && typeof requestInput === 'object' && !Array.isArray(requestInput)
         ? requestInput
         : {};
-      const data = await controlService.execute(action, input, req.body?.contextDirectory, { signal: controller.signal });
+      const data = await controlService.execute(action, input, req.body?.contextDirectory, {
+        signal: controller.signal,
+        origin: req.body?.origin,
+      });
       return res.json(data);
     } catch (error) {
       const controlError = asControlError(error, 'OpenChamber control action failed');

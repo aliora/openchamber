@@ -12,6 +12,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { runtimeFetch, type RuntimeFetchOptions } from '@/lib/runtime-fetch';
 import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
 import { normalizePath } from '@/lib/pathNormalization';
+import { readClientDevice, type ClientDevice } from '@/lib/clientDevice';
 import { getQueuedMessagePreview } from '@/lib/messages/queuedMessagePreview';
 
 export type FollowUpBehavior = 'steer' | 'queue';
@@ -314,6 +315,8 @@ type ServerQueueItemInput = {
     contextPreview?: string;
     sendConfig: QueuedMessageSendConfig;
     goal?: QueuedMessageGoal;
+    /** The device this message was written on, for the agent that gets it later. */
+    origin: { device: ClientDevice };
 };
 
 type ServerQueueRequestBody =
@@ -342,6 +345,7 @@ const toServerItemInput = (message: QueuedMessageInput, sendConfig: QueuedMessag
         attachments: (message.attachments ?? []).filter((file) => Boolean(file.dataUrl)).map(toServerAttachment),
         context: message.context ?? [],
         sendConfig,
+        origin: { device: readClientDevice() },
     };
     if (message.agentMention) item.agentMention = message.agentMention;
     if (message.goal) item.goal = message.goal;

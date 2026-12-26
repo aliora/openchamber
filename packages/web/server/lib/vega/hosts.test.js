@@ -140,6 +140,17 @@ describe('createHostRegistry', () => {
     expect(host.calls).toHaveLength(1);
   });
 
+  it('tells the receiving agent that Vega passed the message on, and from which device it came', async () => {
+    const host = await startHost();
+    const speaker = { device: { name: 'phone', app: 'mobile', os: 'ios' }, sessionId: 'ses_brain' };
+    const registry = makeRegistry({ hosts: [{ id: 'pi5', label: 'Pi5', url: host.url, token: 'tok' }], speakerOf: () => speaker });
+    const via = { app: 'vega', host: os.hostname().replace(/\.local$/, '') };
+
+    const { echoed } = await registry.execute('pi5', 'session.send', { sessionId: 's-1', prompt: 'go' });
+    expect(echoed.origin).toEqual({ device: speaker.device, via: { ...via, sessionID: 'ses_brain' } });
+    expect((await registry.execute('pi5', 'session.send', { sessionId: 'ses_brain', prompt: 'go' })).echoed.origin.via).toEqual(via);
+  });
+
   it('sends the local host internal headers instead of a token', async () => {
     const host = await startHost();
     const registry = makeRegistry({ hosts: [{ id: 'local', label: 'Mac', url: host.url, headers: { 'x-openchamber-internal-auth': 'c' } }] });

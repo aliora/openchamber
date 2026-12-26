@@ -157,7 +157,7 @@ export const createWorkflowAgentSessions = ({
     // on its way interrupts the turn it started, which the run's own
     // interrupts may have missed.
     if (signal.aborted) throw new WorkflowAgentStopped();
-    await client.session.prompt({ sessionID: sessionId, text });
+    await client.session.prompt({ sessionID: sessionId, text, metadata: { openchamber: { origin: { via: { app: 'workflow' } } } } });
     if (signal.aborted) {
       await client.session.interrupt({ sessionID: sessionId }).catch(() => undefined);
       throw new WorkflowAgentStopped();

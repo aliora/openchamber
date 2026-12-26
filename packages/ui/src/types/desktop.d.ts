@@ -3,6 +3,7 @@ import type { DesktopBootOutcome } from '@/lib/desktopBoot';
 declare global {
   interface Window {
     __OPENCHAMBER_HOME__?: string;
+    __OPENCHAMBER_DEVICE_NAME__?: string;
     __OPENCHAMBER_MACOS_MAJOR__?: number;
     __OPENCHAMBER_LOCAL_ORIGIN__?: string;
     __OPENCHAMBER_SSH_FORWARD_API_URL__?: string;

@@ -51,7 +51,8 @@ send never re-resolves mutable UI state:
     { kind: 'synthetic', text },                         // handed to the composer by another surface
   ],
   sendConfig: { providerID, modelID, agent?, variant? },  // required
-  goal?: { objective?, tokenBudget }  // queued with "run as goal" armed
+  goal?: { objective?, tokenBudget }, // queued with "run as goal" armed
+  origin?: { device },  // where the message was written (engine DOCUMENTATION.md, Prompt origin)
 }
 ```
 
@@ -60,6 +61,11 @@ is queued so it belongs to this message and no other. `objective` is present
 only when the arming flow supplied its own (the plan flow); otherwise the
 delivered `text` is the objective. A goal needs message text. Snapshots keep
 `goal`, so the queue row can show it.
+
+`origin` goes out as the prompt's `metadata.openchamber.origin`, so a message
+sent hours later still names the device it was written on. An unreadable one is
+dropped and never refuses the item; snapshots leave it out. A scheduled task's
+item takes none from its sender and goes out as `{ via: { app: 'schedule' } }`.
 
 The server is a courier for `context`: it validates the shape (a kind it
 knows, a `metadata` object on `context` entries) and delivers each entry as a

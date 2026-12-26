@@ -122,6 +122,7 @@ export function createVegaRuntime({
       fetchImpl,
       onReconnect: (hostId) => void broker?.refreshHostJobs(hostId),
       onDisconnect: (hostId) => broker?.hostChanged(hostId),
+      speakerOf: () => broker?.speaker() ?? {},
     });
     const accountChoice = createAccountChoice(path.join(vegaDir, 'accounts.json'));
     const vegaHome = createVegaHome({ hosts, file: path.join(vegaDir, 'homes.json') });

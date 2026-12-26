@@ -551,7 +551,10 @@ export const createSessionGoalRuntime = ({
     await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/prompt`, {
       directory,
       method: 'POST',
-      body: { text: buildContinuationPrompt(goal, maxAutoTurns) },
+      body: {
+        text: buildContinuationPrompt(goal, maxAutoTurns),
+        metadata: { openchamber: { origin: { via: { app: 'goal' } } } },
+      },
     });
   };
 

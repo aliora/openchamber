@@ -7,6 +7,7 @@
  */
 import { z } from 'zod';
 
+import { readClientDevice, type ClientDevice } from '@/lib/clientDevice';
 import { getClientPlatform } from '@/lib/platform';
 import { openRuntimeWebSocket } from '@/lib/relay/runtime-socket';
 import type { RelayTunnelWebSocket } from '@/lib/relay/tunnel-client';
@@ -146,7 +147,7 @@ export type VegaGrantMethod = z.infer<typeof grantMethodSchema>;
 type VegaPlatform = 'web' | 'desktop' | 'ios';
 
 export type VegaClientMessage =
-  | { type: 'hello'; clientId: string; platform: VegaPlatform }
+  | { type: 'hello'; clientId: string; platform: VegaPlatform; origin?: ClientDevice }
   /** `rejoin` marks a client coming back after a drop; it never takes the call from another device. */
   | { type: 'wake'; rejoin?: true }
   | { type: 'sleep' }
@@ -270,7 +271,7 @@ export class VegaClient {
     socket.onopen = () => {
       if (this.socket !== socket) return;
       this.failures = 0;
-      this.send({ type: 'hello', clientId: readVegaClientId(), platform: resolvePlatform() });
+      this.send({ type: 'hello', clientId: readVegaClientId(), platform: resolvePlatform(), origin: readClientDevice() });
       this.handlers.onConnection('open');
     };
     socket.onmessage = (event) => {
