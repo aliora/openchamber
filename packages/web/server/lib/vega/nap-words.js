@@ -8,13 +8,16 @@ const DAY_MS = 24 * HOUR_MS;
 const NAMES = new Set(['vega', 'vegaa', 'vegas', 'veka', 'weka', 'wega', 'vego', 'vegan', 'bega', 'beka', 'vegam', 'vegacim', 'mega']);
 const FILLERS = new Set(['hey', 'hadi', 'haydi', 'tamam', 'peki', 'ok', 'okay', 'lutfen', 'artik', 'simdi', 'sen', 'biraz', 'bakalim', 'canim', 'ya', 'hemen', 've']);
 
+/** What Turkish puts behind the name, joined to it or left loose by an apostrophe. */
+const NAME_SUFFIXES = ['yi', 'ya', 'ye', 'nin', 'da', 'dan', 'yla'];
+
 const SLEEP_PHRASES = new Set([
   'uyu', 'uyuu', 'uyuuu', 'u yu', 'uyuy', 'git uyu', 'uyu uyu', 'uyusana', 'uyuyabilirsin', 'uyuya bilirsin', 'uyuyabilir misin', 'uyumaya basla', 'uyumaya gec', 'uyku modu',
   'uyku moduna gec', 'uyku moduna gir', 'uyku modunu ac', 'uyku moduna gecebilirsin', 'uykuya gec', 'uykuya dal', 'uykuya gir', 'uykuya yat',
 ]);
 const WAKE_PHRASES = new Set(['uyan', 'uyann', 'u yan', 'uyan uyan', 'uyansana', 'uyanabilirsin', 'uyan bilirsin', 'uyanir misin', 'uyanabilir misin', 'uykudan uyan', 'uyku modundan cik', 'uyku modunu kapat']);
 /** Real words of their own that the order is misheard as; they count only together with the name. */
-const SLEEP_MISHEARD = new Set(['oyu', 'uyo', 'uy', 'uyur', 'uyum', 'huyu', 'suyu']);
+const SLEEP_MISHEARD = new Set(['oyu', 'uyo', 'uy', 'uyur', 'uyum', 'huyu', 'suyu', 'uyut']);
 const WAKE_MISHEARD = new Set(['uyar', 'oyan', 'uyen', 'ayan', 'uya', 'duyan']);
 
 const UNITS = { bir: 1, iki: 2, uc: 3, dort: 4, bes: 5, alti: 6, yedi: 7, sekiz: 8, dokuz: 9 };
@@ -106,23 +109,65 @@ const readUntil = (list, from) => {
   return Math.min(...moments.filter((moment) => moment >= earliest));
 };
 
+const timeOf = (list, from) => {
+  let rest = list;
+  if (rest.length > 2 && rest.at(-2) === 'sonra' && ['uyan', 'kalk'].includes(rest.at(-1))) rest = rest.slice(0, -2);
+  else if (rest.at(-1) === 'boyunca') rest = rest.slice(0, -1);
+  else if (rest.at(-1) === 'kadar') {
+    rest = rest.slice(0, -1);
+    const until = readUntil(rest, from);
+    if (until) return until;
+  }
+  const duration = readDuration(rest);
+  return duration ? from + duration : null;
+};
+
+/** "Vega uyan" said about, not to: "… deyince", "… diye bağırdı". What was said ("dediklerimi") is not one of these. */
+const QUOTES = /^(?:diy\w*|dey\w*|der|ders\w*|derk\w*|des\w*|dem\w*|den\w*|dedi(?:m|n|k|niz|ler)?|dedig\w*de)$/;
+/** What was said during the nap, as the order to wake names it. */
+const SAID = /^(?:dedi(?:k|g)\w*|soyledi(?:k|g)\w*|istedi(?:k|g)\w*|anlatti(?:k|g)\w*|yazdi(?:k|g)\w*|not\w*|hepsini)$/;
+const DO = new Set(['yap', 'yapsana', 'yapabilirsin', 'yapar', 'hallet', 'halleder', 'uygula', 'baslat', 'basla']);
+const DO_NOT = new Set(['yapma', 'yapmadan', 'baslama', 'baslatma', 'uygulama', 'halletme']);
+
+const isName = (word) => NAMES.has(word) || NAME_SUFFIXES.some((suffix) => word.endsWith(suffix) && NAMES.has(word.slice(0, -suffix.length)));
+
+/** The words with the name as `NAME`, whatever its spelling and suffix. */
+const NAME = 'vega';
+const spoken = (text) => {
+  const list = words(text).filter((word) => word !== '-').map((word) => (isName(word) ? NAME : word));
+  return list.filter((word, index) => !(NAME_SUFFIXES.includes(word) && list[index - 1] === NAME));
+};
+
 /** The sentence without the name and the small words around it; `named` says the name was there. */
 const core = (sentence) => {
-  const list = words(sentence).filter((word) => word !== '-');
-  const named = list.some((word) => NAMES.has(word));
-  return { named, list: list.filter((word) => !NAMES.has(word) && !FILLERS.has(word)) };
+  const list = spoken(sentence);
+  return { named: list.includes(NAME), list: list.filter((word) => word !== NAME && !FILLERS.has(word)) };
 };
 
 const isPhrase = ({ named, list }, phrases, misheard) => {
-  const phrase = list.join(' ');
+  // "Bir uyu": the small word, not a number; with an hour behind it, it is never right before the order.
+  const phrase = (list.length > 1 && list[0] === 'bir' ? list.slice(1) : list).join(' ');
   return phrases.has(phrase) || (named && misheard.has(phrase));
 };
 
+/** Sentences as written; the point in "09.00" ends none. */
+const sentencesOf = (text) => String(text ?? '').split(/(?<=[.!?…])\s+|\n+/).filter((sentence) => sentence.trim());
+
 /**
- * The order to go to sleep, `{ until }` in ms when it names a time, or null. The whole sentence has to be the order:
- * a sentence that only has the word in it is about something else.
+ * The order at the start of a sentence, up to one of its commas: `read` says what the first clauses are. The rest must
+ * not be about the words themselves.
  */
-export const sleepOrder = (sentence, from = Date.now()) => {
+const beforeComma = (sentence, read) => {
+  const clauses = sentence.split(/,\s+/);
+  for (let length = clauses.length - 1; length > 0; length -= 1) {
+    const rest = clauses.slice(length).join(', ');
+    const order = QUOTES.test(spoken(rest)[0] ?? '') ? null : read(clauses.slice(0, length).join(', '));
+    if (order) return { order, rest };
+  }
+  return null;
+};
+
+const wholeSleepOrder = (sentence, from) => {
   const said = core(sentence);
   if (isPhrase(said, SLEEP_PHRASES, SLEEP_MISHEARD)) return {};
   const { list, named } = said;
@@ -140,18 +185,59 @@ export const sleepOrder = (sentence, from = Date.now()) => {
   return null;
 };
 
-const timeOf = (list, from) => {
-  let rest = list;
-  if (rest.length > 2 && rest.at(-2) === 'sonra' && ['uyan', 'kalk'].includes(rest.at(-1))) rest = rest.slice(0, -2);
-  else if (rest.at(-1) === 'boyunca') rest = rest.slice(0, -1);
-  else if (rest.at(-1) === 'kadar') {
-    rest = rest.slice(0, -1);
-    const until = readUntil(rest, from);
-    if (until) return until;
+/**
+ * The order to go to sleep, or null: `until` in ms when it names a time, `before` and `after` what else was said around
+ * it. A whole sentence has to be the order, or with the name its part before a comma: a sentence that only has the
+ * word in it is about something else.
+ */
+export const sleepOrder = (text, from = Date.now()) => {
+  const whole = wholeSleepOrder(text, from);
+  if (whole) return whole;
+  const sentences = sentencesOf(text);
+  for (const [index, sentence] of sentences.entries()) {
+    // Among other sentences these two words are as likely a heading.
+    const own = sentences.length > 1 && spoken(sentence).join(' ') === 'uyku modu' ? null : wholeSleepOrder(sentence, from);
+    const part = own ? { order: own } : beforeComma(sentence, (start) => (core(start).named ? wholeSleepOrder(start, from) : null));
+    if (!part) continue;
+    const before = sentences.slice(0, index).join(' ');
+    const after = [part.rest, ...sentences.slice(index + 1)].filter(Boolean).join(' ');
+    return { ...part.order, ...(before && { before }), ...(after && { after }) };
   }
-  const duration = readDuration(rest);
-  return duration ? from + duration : null;
+  return null;
 };
 
-/** The order to wake up; like the order to sleep, only as a whole sentence. */
-export const isWakeOrder = (sentence) => isPhrase(core(sentence), WAKE_PHRASES, WAKE_MISHEARD);
+const isWholeWakeOrder = (sentence) => {
+  const said = core(sentence);
+  return said.named && isPhrase(said, WAKE_PHRASES, WAKE_MISHEARD);
+};
+
+/** The words behind "Vega uyan" at the start of a sentence without a comma, or null when it is about something else. */
+const behindWakeOrder = (sentence) => {
+  const list = spoken(sentence);
+  const start = list.findIndex((word) => word === NAME || !FILLERS.has(word));
+  if (start < 0 || !isWholeWakeOrder(list.slice(start, start + 2).join(' '))) return null;
+  const rest = list.slice(start + 2);
+  const goesOn = rest[0] === 've' ? rest.length > 1 && !SLEEP_PHRASES.has(rest[1]) : SAID.test(rest[0] ?? '') && !QUOTES.test(rest[0]);
+  return goesOn ? rest.join(' ') : null;
+};
+
+const givesLeave = (text) => {
+  const list = spoken(text);
+  return list.some((word) => SAID.test(word)) && list.some((word) => DO.has(word)) && !list.some((word) => DO_NOT.has(word));
+};
+
+/**
+ * The order to wake up, or null. The name has to be in it, since anybody says "uyan" in a room. `doIt` says the words
+ * behind it give leave to do what was said during the nap.
+ */
+export const wakeOrder = (text) => {
+  if (isWholeWakeOrder(text)) return { doIt: false };
+  const sentences = sentencesOf(text);
+  for (const [index, sentence] of sentences.entries()) {
+    let rest = null;
+    if (isWholeWakeOrder(sentence) || /(?:^| )vega uyan$/.test(spoken(sentence).join(' '))) rest = '';
+    else rest = beforeComma(sentence, (start) => isWholeWakeOrder(start))?.rest ?? behindWakeOrder(sentence);
+    if (rest !== null) return { doIt: givesLeave([rest, ...sentences.slice(index + 1)].join(' ')) };
+  }
+  return null;
+};
