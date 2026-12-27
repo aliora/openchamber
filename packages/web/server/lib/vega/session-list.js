@@ -7,7 +7,7 @@ const STATUSES = { running: 'running', 'waiting-input': 'waiting', 'waiting-perm
 const ORDER = ['running', 'waiting', 'error', 'done'];
 const statusOf = (row) => STATUSES[row.state] ?? 'done';
 const titleOf = (row) => cardTitle(row.title) || 'Adsız oturum';
-const CHANGES = /^(?:session\.(?:created|updated|renamed|deleted|execution\.\w+)|(?:permission|form)\.\w+)$/;
+const CHANGES = /^(?:session\.(?:created|updated|renamed|archived|unarchived|deleted|execution\.\w+)|(?:permission|form)\.\w+)$/;
 
 /** Whether an event can change a list of sessions: which there are, their names or what they do. */
 export const changesSessionList = (type) => CHANGES.test(type);

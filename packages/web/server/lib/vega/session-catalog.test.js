@@ -104,6 +104,16 @@ describe('createSessionCatalog', () => {
     expect(phone.sent[0].revision).not.toBe(revision);
   });
 
+  it.each(['session.archived', 'session.unarchived'])('reads the list again at %s', async (type) => {
+    const { catalog, settle, of, phone, machines } = setup({ local: [record('a'), record('b')] });
+    catalog.watch(phone, {});
+    await settle();
+    machines.local.records = [record('b')];
+    catalog.onEvent('local', { type });
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(of('local').at(-1)).toMatchObject({ type: 'sessions.change', gone: ['a'] });
+  });
+
   it('spares a client the list it already has', async () => {
     const { catalog, settle, of, phone } = setup({ local: [record('a')], garden: [record('g')] });
     catalog.watch(phone, {});

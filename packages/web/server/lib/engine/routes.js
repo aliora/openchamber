@@ -337,6 +337,15 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
   const announceTitle = (sessionId, title) => {
     streamHub.broadcast(sessionId, { type: 'session.renamed', created: Date.now(), data: { sessionID: sessionId, title } });
   };
+  // Clients read the archive time from `created`, so it is the time the session list serves.
+  const announceArchive = ({ id, archived, updatedAt }) => {
+    streamHub.broadcast(id, { type: archived ? 'session.archived' : 'session.unarchived', created: updatedAt, data: { sessionID: id } });
+  };
+  // `session.metadata.updated` replaces the record's metadata in every client.
+  const announceMetadata = (sessionId, metadata) => {
+    streamHub.broadcast(sessionId, { type: 'session.metadata.updated', created: Date.now(), data: { sessionID: sessionId, metadata } });
+    summary.publish(sessionId);
+  };
   const titler = generateText ? createSessionTitler({
     store,
     generateText,
@@ -1044,6 +1053,8 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
     if (read.error) return read;
     const session = await store.updateSession(loaded.session.id, read.patch);
     if (typeof read.patch.title === 'string') announceTitle(session.id, session.title);
+    if (read.patch.archived !== undefined) announceArchive(session);
+    if (read.patch.metadata) announceMetadata(session.id, session.metadata);
     if (read.patch.permissionMode) await runtime.applyPermissionMode(loaded.session.id, read.patch.permissionMode);
     summary.publish(loaded.session.id);
     return { session };
@@ -1518,12 +1529,6 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
       await runtime.prompt({ ...prepared, text, context: takeSynthetic(current.id) });
     });
   });
-
-  // `session.metadata.updated` replaces the record's metadata in every client.
-  const announceMetadata = (sessionId, metadata) => {
-    streamHub.broadcast(sessionId, { type: 'session.metadata.updated', created: Date.now(), data: { sessionID: sessionId, metadata } });
-    summary.publish(sessionId);
-  };
 
   const fetchScopedQuota = dependencies.fetchQuota
     ? async (engineId, accountId) => {

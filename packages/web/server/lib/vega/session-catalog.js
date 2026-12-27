@@ -147,7 +147,7 @@ export function createSessionCatalog({ hosts, send, isHidden, isMuted, isUnread,
     }
   };
 
-  // An archive made in OpenChamber's own window is told to nobody else.
+  // An older machine does not tell of an archive.
   const rereadLater = () => {
     timers.clearTimeout(rereadTimer);
     rereadTimer = timers.setTimeout(() => {

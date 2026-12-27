@@ -1431,6 +1431,24 @@ describe('engine routes', () => {
     expect(events.slice(before).some((e) => e.type === 'session.renamed')).toBe(false);
   });
 
+  it('tells every client the whole metadata when a part of the app changes it', async () => {
+    const created = await request('/api/session', { body: { engine: 'fake', title: 'Quiet' } });
+    const id = created.body.data.id;
+    await request(`/api/session/${id}`, { method: 'PATCH', body: { metadata: { openchamber: { notify: false } } } });
+    expect(events.at(-1)).toMatchObject({ type: 'session.metadata.updated', data: { sessionID: id, metadata: { openchamber: { notify: false } } } });
+  });
+
+  it('tells every client when a session is archived and restored, with the time the list serves', async () => {
+    const created = await request('/api/session', { body: { engine: 'fake', title: 'Done' } });
+    const id = created.body.data.id;
+    await request(`/api/session/${id}`, { method: 'PATCH', body: { archived: true } });
+    const { archived } = (await request(`/api/session/${id}`)).body.data.time;
+    expect(events.at(-1)).toMatchObject({ type: 'session.archived', created: archived, data: { sessionID: id } });
+
+    await request(`/api/session/${id}`, { method: 'PATCH', body: { archived: false } });
+    expect(events.at(-1)).toMatchObject({ type: 'session.unarchived', data: { sessionID: id } });
+  });
+
   it('answers a one-off prompt on the engine of the requested model', async () => {
     generateReply = async () => 'Short answer';
     const res = await request('/api/experimental/generate', { body: { prompt: 'Title this', model: { providerID: 'fake-provider', id: 'slow' } } });

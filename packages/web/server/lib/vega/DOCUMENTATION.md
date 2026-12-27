@@ -1262,9 +1262,9 @@ never asks and sees what it saw before.
 
 ### Why the list is read again every minute
 
-OpenChamber tells an archive only to its own windows, and an older machine cannot be
-taught to tell it. Reading again also closes any gap a dropped event line leaves. The
-price is that an archive made elsewhere shows on the phone up to a minute later.
+A machine sends `session.archived` and `session.unarchived`, and an older one sends
+neither. Reading again shows its archives up to a minute later. It also closes any gap
+a dropped event line leaves.
 
 ### Why a watched session is read again next to its events
 
