@@ -71,8 +71,12 @@ shows the conversation, the jobs and anything waiting for an answer.
   the task with which the brain reads that, `nap-words.js` tells an order to sleep
   or wake from a sentence that only has the word in it,
   `session-list.js` reads the sessions of every host for a client that lists
-  them, `session-panel.js` opens one of them, answers what it waits for, writes
-  to it and stops it, `session-transcript.js` turns its records into the
+  them, `session-catalog.js` sends a client every session of every machine and
+  what changes in that list, `session-records.js` reads the records behind it,
+  `session-marks.js` keeps which sessions the owner has looked at from the phone,
+  `json-file.js` reads and writes these small files,
+  `session-panel.js` opens one session, answers what it waits for, writes
+  to it, stops it, names, silences, archives and deletes it, `session-transcript.js` turns its records into the
   messages of a chat, `open-sessions.js` keeps the one each client has open up
   to date, `phone-notices.js` decides what the owner's phone is told
   while the app is closed and `phone-notice-store.js` keeps its settings, muted
@@ -288,6 +292,28 @@ gets the following; one that does not gets what is above, unchanged.
   `message`. An answer is at most 64 KB.
 - `session.image {hostId, sessionId, messageId, n}` is answered with `item`, a
   file as in `media`, or `ok: false` and `message`.
+
+A server that lists every session, also the old ones, says `sessionCatalog: true`.
+
+- `sessions.all {have: {hostId: revision}}` starts the list and `sessions.all
+  {on: false}` ends it. `have` names the revision of each machine's list the
+  client already keeps.
+- `sessions.machines {machines: [{id, label}]}` comes first and names every
+  machine. Each machine then answers by itself.
+- `sessions.page {hostId, label, online, readAt, revision, from, total, sessions}`
+  is a machine's whole list, newest first, 200 rows at a time. The client shows
+  it once it has `total` rows.
+- `sessions.change {hostId, label, online, readAt?, revision?, sessions, gone}`
+  replaces the rows in `sessions` and removes the ids in `gone`. A machine
+  that is away has `online: false`. Without a `revision` this server has never
+  read it, and the client keeps the list it stored.
+- A row is `{id, title, status, updatedAt, project, model, engine, parentID?,
+  muted?, unread?}` with status `running`, `waiting`, `error` or `done`. The parent
+  may be missing from the list. Steps come with `sessions {hosts}` as before.
+- `session.rename {title}`, `session.unread`, `session.mute {muted}`,
+  `session.archive` and `session.delete {confirmed: true}`, each with `hostId`,
+  `sessionId` and `messageId`, are answered by `session.done` with `action`
+  `rename`, `unread`, `mute`, `archive` or `delete`.
 
 In a text that is still open, the last word goes out only as far as it is plain
 letters or digits; from the first sign a key or password may go on with
@@ -900,6 +926,24 @@ capability ends the nap, because its call button is the only one it has.
   voice (Samantha, then Daniel, then the first of the locale), or the
   dictation catalog's English model where there is no `say`.
 
+### The list of every session
+
+- One slow or closed machine holds back no other. After 5 seconds without an
+  answer a machine counts as away, and its last list stays with the time it was read.
+- A failed read never empties a list. Only a successful one removes rows.
+- The list has the sessions OpenChamber's own sidebar has: archived sessions and
+  the sub-sessions of an archived parent are left out. Vega's own sessions are
+  left out too, and a request to change one of them is refused.
+- A delete without `confirmed: true` is refused. Archive and delete include the
+  sub-sessions.
+- Whether a session is silenced is `openchamber.notify` in its metadata, `true` or
+  `false`, which OpenChamber shows as well. Where it is absent the phone's own list
+  of muted sessions decides, so a mute from an older app keeps working.
+- `session-marks.json` (mode 0600) says when the owner last had a session open on
+  the phone. A session is unread when its last turn ended later. Turns that
+  ended before the file existed count as read.
+- Machines are read only while a client shows the list, and again every 60 seconds.
+
 ### Chats
 
 - One chat is active for all clients. While a client holds the voice, only that
@@ -1206,6 +1250,20 @@ that forgets it writing into the wrong chat without an error. `chats.run` puts t
 work in an `AsyncLocalStorage` scope, and whatever it starts writes to its own
 chat. The price is that something long-lived created inside a scope (the call,
 its timers, a socket) would inherit it, so those are started in `desk.outside`.
+
+### Why the whole list is a message of its own
+
+`sessions {hosts}` goes to every client that draws work, at every change, and
+has only recent sessions. With hundreds of rows it would cost each of them that
+traffic all day. `sessions.all` is asked for by the client that shows the list,
+and a client that stored a machine's list gets only what changed. An older app
+never asks and sees what it saw before.
+
+### Why the list is read again every minute
+
+OpenChamber tells an archive only to its own windows, and an older machine cannot be
+taught to tell it. Reading again also closes any gap a dropped event line leaves. The
+price is that an archive made elsewhere shows on the phone up to a minute later.
 
 ### Why a watched session is read again next to its events
 

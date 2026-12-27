@@ -353,12 +353,31 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
       return request(hostOf(hostId), 'POST', `/api/session/${encodeURIComponent(sessionId)}/prompt`, { id, text, metadata: { openchamber: { origin: { device } } } });
     },
 
+    renameSession(hostId, sessionId, title) {
+      return request(hostOf(hostId), 'PATCH', `/api/session/${encodeURIComponent(sessionId)}`, { title });
+    },
+
+    /** Silences a session, or lets it be heard, for every window and phone that follows it. */
+    setSessionNotify(hostId, sessionId, notify) {
+      return request(hostOf(hostId), 'POST', `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/metadata`, { patch: { openchamber: { notify } } });
+    },
+
+    async archiveSessions(hostId, ids) {
+      const { failedIds = [] } = await request(hostOf(hostId), 'POST', '/api/openchamber/sessions/archive', { ids });
+      if (failedIds.length > 0) throw new Error(`${failedIds.length} oturum arşivlenemedi`);
+    },
+
+    /** Gone for good; the caller has the owner's confirmation. */
+    deleteSession(hostId, sessionId) {
+      return request(hostOf(hostId), 'DELETE', `/api/session/${encodeURIComponent(sessionId)}`);
+    },
+
     /** Stops the turn a session is running; the session stays usable. */
     interruptSession(hostId, sessionId) {
       return request(hostOf(hostId), 'POST', `/api/session/${encodeURIComponent(sessionId)}/interrupt`, {});
     },
 
-    /** OpenChamber's settings: the only write Vega makes outside the control actions and replies. */
+    /** Writes OpenChamber's own settings. */
     putSettings(hostId, patch) {
       return request(hostOf(hostId), 'PUT', '/api/config/settings', patch);
     },

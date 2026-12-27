@@ -10,9 +10,10 @@ const CHANGES = /^(?:session\.(?:execution|inbox)|form|permission)\./;
 
 /**
  * Keeps the one session each client has open up to date. `read` runs again when that session changes; for a client
- * that asked for `live`, what is written in between is sent as it comes.
+ * that asked for `live`, what is written in between is sent as it comes. `onSeen` is told a session's place when a
+ * client opens it and when it leaves it.
  */
-export function createOpenSessions({ read, send, describe, timers = globalThis, now = Date.now, logger = console }) {
+export function createOpenSessions({ read, send, describe, onSeen = () => {}, timers = globalThis, now = Date.now, logger = console }) {
   const watched = new Map();
   const openRuns = createOpenRuns();
 
@@ -56,6 +57,7 @@ export function createOpenSessions({ read, send, describe, timers = globalThis, 
     timers.clearTimeout(watch?.timer);
     timers.clearTimeout(watch?.liveTimer);
     watched.delete(ws);
+    if (watch) onSeen(watch.place);
   };
 
   const readSoon = (ws, watch, delay) => {
@@ -112,9 +114,11 @@ export function createOpenSessions({ read, send, describe, timers = globalThis, 
         isStale: false,
       };
       watched.set(ws, watch);
+      onSeen(watch.place);
       return refresh(ws, watch);
     },
     close,
+    isOpen: (hostId, sessionId) => !each(hostId, sessionId).next().done,
     onEvent(hostId, sessionId, { type, data = {}, created = now() }) {
       openRuns.onEvent(hostId, sessionId, { type, data });
       const isChange = CHANGES.test(type);

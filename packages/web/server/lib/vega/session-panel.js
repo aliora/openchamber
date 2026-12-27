@@ -1,4 +1,5 @@
 import { describeFailure } from './errors.js';
+import { archivableIds, readSessionRecords, subtreeOf } from './session-records.js';
 import { stepDetail } from './session-steps.js';
 import { readTranscript } from './session-transcript.js';
 
@@ -9,6 +10,8 @@ const MISSING_LINE = 'Bu oturum artık yok.';
 const LOST_AFTER_MS = 10_000;
 const STEP_GONE_LINE = 'Bu adım artık okunamıyor.';
 const MESSAGE_ID = /^msg_[0-9A-Za-z]{1,64}$/;
+
+const MAX_TITLE_CHARS = 200;
 
 const clipStart = (text) => (text.length > MAX_LINE_CHARS ? `…${text.slice(1 - MAX_LINE_CHARS)}` : text);
 
@@ -125,6 +128,22 @@ export function createSessionPanel({ hosts, rowOf, describe, reply, device, show
 
   const stop = ({ hostId, sessionId }) => hosts.interruptSession(hostId, sessionId);
 
+  const rename = async ({ hostId, sessionId, title }) => {
+    const name = String(title ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE_CHARS);
+    if (!name) throw new Error('ad boş olamaz');
+    await hosts.renameSession(hostId, sessionId, name);
+  };
+
+  const mute = ({ hostId, sessionId, muted }) => hosts.setSessionNotify(hostId, sessionId, muted !== true);
+
+  const archive = async ({ hostId, sessionId }) => hosts.archiveSessions(hostId, archivableIds(await readSessionRecords(hosts, hostId), sessionId));
+
+  const remove = async ({ hostId, sessionId, confirmed }) => {
+    if (confirmed !== true) throw new Error('silme onaylanmadı');
+    // The deepest first, so a failure half way leaves no sub-session without its parent.
+    for (const { id } of subtreeOf(await readSessionRecords(hosts, hostId), sessionId)) await hosts.deleteSession(hostId, id);
+  };
+
   const pendingNow = async (message) => {
     const row = await findRow(message);
     return row ? readPending(message.hostId, row) : null;
@@ -147,6 +166,11 @@ export function createSessionPanel({ hosts, rowOf, describe, reply, device, show
     readImage,
     send: (message) => act('send', message, send),
     stop: (message) => act('stop', message, stop),
+    rename: (message) => act('rename', message, rename),
+    mute: (message) => act('mute', message, mute),
+    archive: (message) => act('archive', message, archive),
+    remove: (message) => act('delete', message, remove),
+    markUnread: (message) => act('unread', message, async () => {}),
     async answer(message) {
       let answer;
       try {

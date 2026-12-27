@@ -411,7 +411,9 @@ export function createPhoneNotices({ hosts, file, push, readSession, jobOf, isBr
       store.configure(patch);
       onChange();
     },
+    isMuted: (hostId, sessionId) => store.isMuted(keyOf(hostId, sessionId)),
     mute({ hostId, sessionId, muted }) {
+      if (store.isMuted(keyOf(hostId, sessionId)) === (muted === true)) return;
       store.mute(keyOf(hostId, sessionId), muted === true);
       onChange();
     },

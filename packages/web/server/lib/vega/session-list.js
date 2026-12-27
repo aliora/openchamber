@@ -9,6 +9,9 @@ const statusOf = (row) => STATUSES[row.state] ?? 'done';
 const titleOf = (row) => cardTitle(row.title) || 'Adsız oturum';
 const CHANGES = /^(?:session\.(?:created|updated|renamed|deleted|execution\.\w+)|(?:permission|form)\.\w+)$/;
 
+/** Whether an event can change a list of sessions: which there are, their names or what they do. */
+export const changesSessionList = (type) => CHANGES.test(type);
+
 /** A session's name and status as every screen of the app shows them. */
 export const describeRow = (row) => ({ title: titleOf(row), status: statusOf(row), updatedAt: row.updatedAt });
 
@@ -94,7 +97,7 @@ export function createSessionList({ hosts, publish, isHidden, isWatched, now = D
     hostChanged: schedule,
     current: () => listed,
     onEvent(hostId, { type }) {
-      if (CHANGES.test(type)) schedule(hostId);
+      if (changesSessionList(type)) schedule(hostId);
     },
     toolCalled(hostId, sessionId, text) {
       if (!text) return;

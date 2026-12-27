@@ -82,6 +82,7 @@ const fakeHosts = () => {
     replyForm: vi.fn(async () => null),
     replyPermission: vi.fn(async () => null),
     setSessionAccount: vi.fn(async () => ({})),
+    setSessionNotify: vi.fn(async () => ({})),
     getJson: vi.fn(async (hostId, route) => {
       if (route === '/api/engines/claude/accounts') return { supported: true, data: [{ id: 'default', label: 'Default', isDefault: true }, { id: 'acc-2', label: 'demo kişisel' }] };
       if (route.endsWith('/auth/status')) return { loggedIn: true };

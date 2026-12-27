@@ -1463,6 +1463,35 @@ describe('a question Vega asks', () => {
     expect(env.brain.sent).toEqual([]);
   });
 
+  it('is listed with every other one and changed from there, a mute made elsewhere included', async () => {
+    const env = await setup({ capabilities: APP });
+    inPanel(env, {});
+    const summary = env.hosts.getJson.getMockImplementation();
+    const record = { id: 'ses_x', title: 'Site', directory: '/iş/site', time: {}, metadata: {} };
+    env.hosts.getJson.mockImplementation(async (host, route) => (route === '/api/session' ? { data: [record], cursor: { next: null } } : summary(host, route)));
+    Object.assign(env.hosts, {
+      renameSession: vi.fn(async (_host, _id, title) => void Object.assign(record, { title })),
+      setSessionNotify: vi.fn(async (_host, _id, notify) => void Object.assign(record, { metadata: { openchamber: { notify } } })),
+      deleteSession: vi.fn(async () => {}),
+    });
+    const place = { hostId: 'local', sessionId: 'ses_x' };
+    const row = () => env.client.messages.filter(({ type }) => type.startsWith('sessions.')).flatMap(({ sessions = [] }) => sessions).at(-1);
+    expect(env.client.of('state').at(-1).sessionCatalog).toBe(true);
+    env.client.say({ type: 'sessions.all', have: {} });
+    await vi.waitFor(() => expect(row()).toMatchObject({ id: 'ses_x', title: 'Site', project: 'site' }));
+    env.client.say({ type: 'session.rename', ...place, title: 'Yeni ad' });
+    await vi.waitFor(() => expect(row()).toMatchObject({ title: 'Yeni ad' }));
+    env.client.say({ type: 'session.mute', ...place, muted: true });
+    await vi.waitFor(() => expect(row()).toMatchObject({ muted: true }));
+    env.client.say({ type: 'session.unread', ...place });
+    await vi.waitFor(() => expect(row()).toMatchObject({ unread: true }));
+    env.client.say({ type: 'session.watch', ...place });
+    await vi.waitFor(() => expect(row().unread).toBeUndefined());
+    env.client.say({ type: 'session.delete', ...place });
+    await vi.waitFor(() => expect(env.client.of('session.done').at(-1)).toMatchObject({ action: 'delete', ok: false }));
+    expect(env.hosts.deleteSession).not.toHaveBeenCalled();
+  });
+
   it('is followed word by word by a client that asks for it, and as before by one that does not', async () => {
     const env = await setup({ capabilities: APP });
     inPanel(env, {});

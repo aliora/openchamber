@@ -199,3 +199,55 @@ describe('a session opened as a chat', () => {
     });
   });
 });
+
+describe('a session changed from the list', () => {
+  const tree = [
+    { id: 'ses_1', time: {} },
+    { id: 'child', parentID: 'ses_1', time: { archived: 5 } },
+    { id: 'grandchild', parentID: 'child', time: {} },
+    { id: 'other', time: {} },
+  ];
+  const change = (options) => {
+    const env = setup(options);
+    const calls = [];
+    const note = (name) => async (...args) => void calls.push([name, ...args.slice(1)]);
+    Object.assign(env.hosts, { renameSession: note('rename'), setSessionNotify: note('notify'), archiveSessions: note('archive'), deleteSession: note('delete') });
+    const { getJson } = env.hosts;
+    env.hosts.getJson = async (host, route) => (route === '/api/session' ? { data: tree, cursor: {} } : getJson(host, route));
+    return { ...env, calls };
+  };
+
+  it('gets a new name, but never an empty one', async () => {
+    const { panel, calls } = change();
+    expect(await panel.rename({ ...HERE, title: '  Yeni \n ad ' })).toMatchObject({ type: 'session.done', action: 'rename', ok: true });
+    expect(await panel.rename({ ...HERE, title: '  ' })).toMatchObject({ ok: false, message: expect.stringContaining('boş') });
+    expect(calls).toEqual([['rename', 'ses_1', 'Yeni ad']]);
+  });
+
+  it('is silenced and heard again', async () => {
+    const { panel, calls } = change();
+    await panel.mute({ ...HERE, muted: true });
+    await panel.mute({ ...HERE, muted: false });
+    expect(calls).toEqual([['notify', 'ses_1', false], ['notify', 'ses_1', true]]);
+  });
+
+  it('is archived with what is still active below it', async () => {
+    const { panel, calls } = change();
+    expect(await panel.archive(HERE)).toMatchObject({ action: 'archive', ok: true });
+    expect(calls).toEqual([['archive', ['grandchild', 'ses_1']]]);
+  });
+
+  it('is deleted with everything below it only when the owner confirmed', async () => {
+    const { panel, calls } = change();
+    expect(await panel.remove(HERE)).toMatchObject({ action: 'delete', ok: false });
+    expect(calls).toEqual([]);
+    expect(await panel.remove({ ...HERE, confirmed: true })).toMatchObject({ ok: true });
+    expect(calls).toEqual([['delete', 'grandchild'], ['delete', 'child'], ['delete', 'ses_1']]);
+  });
+
+  it('stays as it was when it is not on the list', async () => {
+    const { panel, calls } = change();
+    expect(await panel.remove({ hostId: 'msi', sessionId: 'ses_9', confirmed: true })).toMatchObject({ ok: false });
+    expect(calls).toEqual([]);
+  });
+});

@@ -251,6 +251,7 @@ export function createVegaRuntime({
       sendPhonePush,
       isAtComputer,
       phoneNoticesFile: path.join(vegaDir, 'phone-notices.json'),
+      sessionMarksFile: path.join(vegaDir, 'session-marks.json'),
       platform,
       logger,
     });

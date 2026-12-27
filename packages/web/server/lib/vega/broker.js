@@ -32,7 +32,9 @@ import { compareReading } from './read-drift.js';
 import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
 import { createOpenSessions } from './open-sessions.js';
 import { createPhoneNotices } from './phone-notices.js';
+import { createSessionCatalog } from './session-catalog.js';
 import { createSessionList, describeRow } from './session-list.js';
+import { createSessionMarks } from './session-marks.js';
 import { createSessionPanel } from './session-panel.js';
 import { createSessionWatch, formatWatchNews } from './session-watch.js';
 import { createOpenQuestions } from './open-questions.js';
@@ -209,6 +211,7 @@ export function createBroker({
   sendPhonePush,
   isAtComputer = () => false,
   phoneNoticesFile,
+  sessionMarksFile,
   timers = globalThis,
   logger = console,
 }) {
@@ -339,6 +342,7 @@ export function createBroker({
       sessionPanel: true,
       sessions: true,
       sessionLive: true,
+      sessionCatalog: true,
       phoneNotices: Boolean(phoneNotices),
       voiceAvailable,
       voiceEngine: engine,
@@ -2836,10 +2840,13 @@ export function createBroker({
       })
     : null;
 
-  const panelFor = (ws) =>
+  /** A session of the list; a brain's own belongs to a chat of Vega and is not renamed, archived or deleted here. */
+  const listedRow = async (hostId, sessionId) => (brainChat(hostId, sessionId) ? null : panelRow(hostId, sessionId));
+
+  const panelFor = (ws, findRow = panelRow) =>
     createSessionPanel({
       hosts,
-      rowOf: panelRow,
+      rowOf: findRow,
       describe: describePanel,
       device: deviceOf(ws),
       showImage: showSessionImage,
@@ -2848,7 +2855,61 @@ export function createBroker({
 
   const openSession = async (ws, { hostId, sessionId }) => send(ws, await panelFor(ws).read({ hostId, sessionId }));
 
-  const openSessions = createOpenSessions({ read: (ws, place, options) => panelFor(ws).readChat(place, options), send, describe: describePanel, now, timers, logger });
+  const sessionMarks = createSessionMarks({ file: sessionMarksFile, now, logger });
+  const openSessions = createOpenSessions({
+    read: (ws, place, options) => panelFor(ws).readChat(place, options),
+    send,
+    describe: describePanel,
+    onSeen: ({ hostId, sessionId }) => {
+      if (!hosts.has(hostId)) return;
+      sessionMarks.view(hostId, sessionId);
+      sessionCatalog.marksChanged(hostId);
+    },
+    now,
+    timers,
+    logger,
+  });
+
+  const sessionCatalog = createSessionCatalog({
+    hosts,
+    send,
+    // The brains' own sessions are the chats of Vega, which the phone lists by themselves.
+    isHidden: (hostId, sessionId) => isHiddenSession(hostId, sessionId) || Boolean(brainChat(hostId, sessionId)),
+    // The session's own setting counts; without one, what an older app silenced on this machine alone.
+    isMuted: (hostId, sessionId, notify) => (notify === undefined ? Boolean(phoneNotices?.isMuted(hostId, sessionId)) : notify === false),
+    isUnread: (hostId, sessionId, endedAt) => !openSessions.isOpen(hostId, sessionId) && sessionMarks.isUnread(hostId, sessionId, endedAt),
+    now,
+    timers,
+    logger,
+  });
+
+  /** A session silenced or heard again in any OpenChamber window is so on the phone too. */
+  const followMute = (hostId, { type, data = {} }) => {
+    const notify = type === 'session.metadata.updated' ? data.metadata?.openchamber?.notify : undefined;
+    if (notify === true || notify === false) phoneNotices?.mute({ hostId, sessionId: data.sessionID, muted: !notify });
+  };
+
+  /** An older app silences on this machine alone; the session's own setting lets every window show it. */
+  const muteFromOldApp = async ({ hostId, sessionId, muted }) => {
+    phoneNotices?.mute({ hostId, sessionId, muted });
+    if (!hosts.has(hostId) || isHiddenSession(hostId, sessionId) || brainChat(hostId, sessionId)) return;
+    await hosts.setSessionNotify(hostId, sessionId, muted !== true).catch((error) => logger.warn('[vega] a session was silenced on the phone alone:', error.message));
+  };
+
+  /** One of the owner's changes to a session of the list: `rename`, `markUnread`, `mute`, `archive` or `remove`. */
+  const changeSession = async (ws, change, message) => {
+    const { hostId, sessionId } = message;
+    const done = await panelFor(ws, listedRow)[change](message);
+    if (done.ok && change === 'markUnread') {
+      sessionMarks.markUnread(hostId, sessionId);
+      sessionCatalog.marksChanged(hostId);
+    }
+    if (done.ok && change === 'mute') phoneNotices?.mute(message);
+    send(ws, done);
+    if (!hosts.has(hostId) || change === 'markUnread') return;
+    sessionCatalog.refreshHost(hostId);
+    await sessionList.refreshHost(hostId);
+  };
 
   const answerSession = async (ws, message) => {
     send(ws, await panelFor(ws).answer(message));
@@ -3089,6 +3150,8 @@ export function createBroker({
     const sessionId = data.sessionID ?? data.form?.sessionID;
     if (event?.type) {
       sessionList.onEvent(hostId, event);
+      sessionCatalog.onEvent(hostId, event);
+      followMute(hostId, event);
       phoneNotices?.onEvent(hostId, event);
       openSessions.onEvent(hostId, sessionId, event);
     }
@@ -3202,6 +3265,7 @@ export function createBroker({
 
   const refreshHostJobs = async (hostId) => {
     sessionList.hostChanged(hostId);
+    sessionCatalog.hostChanged(hostId);
     openSessions.hostChanged(hostId);
     for (const job of jobs.list()) {
       if (job.hostId !== hostId || (job.status !== 'running' && job.status !== 'waiting')) continue;
@@ -3372,6 +3436,25 @@ export function createBroker({
       case 'session.stop':
         void panelFor(ws).stop(message).then((done) => send(ws, done));
         return;
+      case 'sessions.all':
+        if (message.on === false) sessionCatalog.unwatch(ws);
+        else sessionCatalog.watch(ws, message.have);
+        return;
+      case 'session.rename':
+        void changeSession(ws, 'rename', message);
+        return;
+      case 'session.unread':
+        void changeSession(ws, 'markUnread', message);
+        return;
+      case 'session.mute':
+        void changeSession(ws, 'mute', message);
+        return;
+      case 'session.archive':
+        void changeSession(ws, 'archive', message);
+        return;
+      case 'session.delete':
+        void changeSession(ws, 'remove', message);
+        return;
       case 'notices.screen':
         phoneNotices?.screen(ws, message);
         return;
@@ -3379,7 +3462,7 @@ export function createBroker({
         phoneNotices?.configure(message.settings);
         return;
       case 'notices.mute':
-        phoneNotices?.mute(message);
+        void muteFromOldApp(message);
         return;
       case 'chat.new':
       case 'chat.open':
@@ -3900,6 +3983,7 @@ export function createBroker({
         clients.get(ws)?.hearing?.drop();
         phoneNotices?.clientLeft(ws);
         openSessions.close(ws);
+        sessionCatalog.unwatch(ws);
         clients.delete(ws);
         if (owner !== ws) return;
         dropGrant('owner-gone');
@@ -3921,6 +4005,7 @@ export function createBroker({
     hostConnected: (hostId) => phoneNotices?.connected(hostId),
     hostLost(hostId) {
       sessionList.hostChanged(hostId);
+      sessionCatalog.hostChanged(hostId);
       phoneNotices?.disconnected(hostId);
     },
     injectText,
@@ -3937,6 +4022,7 @@ export function createBroker({
       narrator.dispose();
       jobSteps.dispose();
       sessionList.dispose();
+      sessionCatalog.dispose();
       openSessions.dispose();
       sessionWatch.sleep();
       nap.dispose();
