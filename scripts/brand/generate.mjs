@@ -27,6 +27,7 @@ import {
   FLAT_TIER_REST,
   GLYPH_UNSEEN_WALLS,
   MENU_BAR_GLYPH_ZOOM,
+  VEGA_ICON_TIERS,
   appIconDocument,
   appIconLayerSvgs,
   flatLogoInner,
@@ -42,6 +43,7 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const at = (...parts) => join(repoRoot, ...parts);
 
 const ELECTRON_ICONS = at('packages/electron/resources/icons');
+const VEGA_ICON = at('packages/vega-ios/Resources/AppIcon.icon');
 const WEB_PUBLIC = at('packages/web/public');
 const VSCODE_ASSETS = at('packages/vscode/assets');
 const ANDROID_RES = at('packages/mobile/android/app/src/main/res');
@@ -159,6 +161,7 @@ const androidBackgroundColor = () => `<?xml version="1.0" encoding="utf-8"?>
 const textOutputs = () => {
   const files = new Map([
     [join(ELECTRON_ICONS, 'AppIcon.icon/icon.json'), `${JSON.stringify(appIconDocument(), null, 2)}\n`],
+    [join(VEGA_ICON, 'icon.json'), `${JSON.stringify(appIconDocument({ tiers: VEGA_ICON_TIERS }), null, 2)}\n`],
     [join(ELECTRON_ICONS, 'icon-win.svg'), noTileIconSvg()],
     [join(ELECTRON_ICONS, 'app-icon.svg'), noTileIconSvg()],
     [join(ELECTRON_ICONS, 'dev-icon-win.svg'), noTileIconSvg({ tape: true })],
@@ -194,7 +197,9 @@ const imageOutputs = async () => {
 
   // macOS / iOS app icon layers.
   for (const [name, svg] of Object.entries(appIconLayerSvgs())) {
-    put(join(ELECTRON_ICONS, 'AppIcon.icon/Assets', name), await svgToPng(svg, 1024));
+    const png = await svgToPng(svg, 1024);
+    put(join(ELECTRON_ICONS, 'AppIcon.icon/Assets', name), png);
+    put(join(VEGA_ICON, 'Assets', name), png);
   }
 
   // Windows and Linux: the icon without a tile; the .ico takes the pixel cube below 32 px.

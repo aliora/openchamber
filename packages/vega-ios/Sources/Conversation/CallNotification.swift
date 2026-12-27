@@ -11,7 +11,7 @@ final class CallNotification {
 
     private var activity: Activity<CallActivity>?
     private var loop: Task<Void, Never>?
-    private let log = Logger(subsystem: AppIdentity.bundleId, category: "CallNotification")
+    private let log = Logger(subsystem: AppIdentity.name, category: "CallNotification")
 
     init() {
         Self.endAll()

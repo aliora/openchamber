@@ -1,8 +1,9 @@
 import UIKit
 
 enum AppIdentity {
-    /// The share menu speaks to the host as the app too.
-    static let bundleId = "com.agft.vega"
+    /// The name of the app's logs and Keychain items, and what the host knows it by, also in the share menu. It is not the
+    /// bundle's: TestFlight carries Vega as `com.agft.openchamber`, and a phone paired before that keeps its pairing.
+    static let name = "com.agft.vega"
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
 
     /// What the owner may call this phone when several are connected. Only the kind of device: iOS keeps its name to itself.

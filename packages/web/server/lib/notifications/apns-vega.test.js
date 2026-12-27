@@ -86,7 +86,7 @@ describe('sendApnsToVegaApps', () => {
 
     expect(apple.received).toHaveLength(1);
     const [{ headers, body, payload }] = apple.received;
-    expect(headers['apns-topic']).toBe('com.agft.vega');
+    expect(headers['apns-topic']).toBe('com.agft.openchamber');
     expect(headers['apns-collapse-id']).toBe('tag-1');
     expect(payload.aps).toMatchObject({
       alert: { title: 'Vega', body: 'Yeni bir bildirim var.' },
@@ -127,9 +127,24 @@ describe('sendApnsToVegaApps', () => {
     await runtime.sendApnsToAllUiSessions({ title: 'Ready', body: 'Task', tag: 'old' });
 
     expect(apple.received.map(({ token, headers }) => [token, headers['apns-topic']])).toEqual([
-      ['vega-phone', 'com.agft.vega'],
+      ['vega-phone', 'com.agft.openchamber'],
       ['old-phone', 'com.agft.openchamber'],
     ]);
+  });
+
+  it('counts a phone only for the app that registered its token last', async () => {
+    const runtime = createRuntime(apple);
+    await register(runtime, 'phone', { app: null });
+    await register(runtime, 'phone', { pushKey: PUSH_KEY, session: 's2' });
+
+    await runtime.sendApnsToAllUiSessions({ title: 'Ready', body: 'Task', tag: 'old' });
+    expect(apple.received).toHaveLength(0);
+    await runtime.sendApnsToVegaApps(NOTICE);
+    expect(apple.received).toHaveLength(1);
+
+    await register(runtime, 'phone', { app: null, session: 's3' });
+    await runtime.sendApnsToVegaApps(NOTICE);
+    expect(apple.received).toHaveLength(1);
   });
 
   it('sends once to a phone registered under two sessions', async () => {

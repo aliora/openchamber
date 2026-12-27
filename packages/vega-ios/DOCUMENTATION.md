@@ -70,8 +70,8 @@ are listed in the script; `story` plays a whole piece of work from the question 
 | `Sources/Media` | Files from and to the computer: the cache, the streaming player, uploads, and what waits to be sent |
 | `Sources/Screens` | SwiftUI views |
 | `Sources/Shared` | The live notification's data and buttons, compiled into the app and the extension |
-| `Live` | The widget extension (`com.agft.vega.live`) that draws the live notification |
-| `Share` | The share extension (`com.agft.vega.share`) that sends files and text from another app |
+| `Live` | The widget extension (`com.agft.openchamber.live`) that draws the live notification |
+| `Share` | The share extension (`com.agft.openchamber.share`) that sends files and text from another app |
 
 ## Behaviour
 

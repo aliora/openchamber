@@ -468,7 +468,7 @@ const notify = async (notice: Notice) => {
   const cipher = createCipheriv('aes-256-gcm', Buffer.from(pushKey, 'base64'), nonce);
   const sealed = Buffer.concat([nonce, cipher.update(JSON.stringify(notice)), cipher.final(), cipher.getAuthTag()]);
   const payload = { aps: { alert: { title: notice.title, body: notice.body }, sound: 'default', category: notice.data.kind }, enc: `v1.${sealed.toString('base64')}` };
-  await Bun.spawn(['xcrun', 'simctl', 'push', device, 'com.agft.vega', '-'], { stdin: Buffer.from(JSON.stringify(payload)) }).exited;
+  await Bun.spawn(['xcrun', 'simctl', 'push', device, 'com.agft.openchamber', '-'], { stdin: Buffer.from(JSON.stringify(payload)) }).exited;
 };
 // An answered request never comes back, so every showing is a new one.
 let mailId = '';

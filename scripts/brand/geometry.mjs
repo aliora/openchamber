@@ -284,14 +284,23 @@ const layer = (name, { glass, opacity = [{ value: 1 }], fill }) => ({
   'fill-specializations': fill,
 });
 
+/** The accent of the Vega app (AccentColor in packages/vega-ios), outer tier to core. */
+export const VEGA_ICON_TIERS = {
+  light: [[0.043, 0.435, 0.796], [0.043, 0.435, 0.796], [0.043, 0.435, 0.796]],
+  dark: [[0.09, 0.36, 0.66], [0.184, 0.576, 0.941], [0.62, 0.83, 1]],
+};
+
 /**
  * The Icon Composer document. Light Default: light tile, flat grey shell
  * lines and grey tiers. Dark: near-black tile, white glass shell, opaque grey
  * tiers. Clear and Tinted (the `tinted` appearance): white glass shell, opaque
  * tiers in the Canary's violets, which the system turns into separate tones.
  * Layers hidden in an appearance keep glass off there, or they still show.
+ *
+ * `tiers` ({ light, dark }, outer to core) lights the roof in a colour of its
+ * own; the Vega app sets the accent its cube speaks in.
  */
-export const appIconDocument = () => {
+export const appIconDocument = ({ tiers = null } = {}) => {
   const white = [0.96, 0.96, 0.97];
   const lineGrey = [0.22, 0.22, 0.23];
   const tierGrey = [0.42, 0.42, 0.43];
@@ -304,12 +313,12 @@ export const appIconDocument = () => {
   const restingTiers = [2, 1, 0].map((i) => layer(`tier${i}`, {
     glass: [{ value: true }],
     opacity: lightOnly,
-    fill: [solid(tierGrey), solid(white, 'dark'), solid(white, 'tinted')],
+    fill: [solid(tiers?.light[i] ?? tierGrey), solid(white, 'dark'), solid(white, 'tinted')],
   }));
   const solidTiers = [2, 1, 0].map((i) => layer(`ttier${i}`, {
     glass: shellGlass,
     opacity: lightHidden,
-    fill: [solid(tintedTiers[i]), solid([darkTierGreys[i], darkTierGreys[i], darkTierGreys[i] + 0.01], 'dark')],
+    fill: [solid(tintedTiers[i]), solid(tiers?.dark[i] ?? [darkTierGreys[i], darkTierGreys[i], darkTierGreys[i] + 0.01], 'dark')],
   }));
   return {
     'fill-specializations': [

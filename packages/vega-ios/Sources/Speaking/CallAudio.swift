@@ -36,7 +36,7 @@ final class CallAudio {
     /// The user chose the phone's speaker although headphones are connected.
     private var prefersSpeaker = false
     private let session = AVAudioSession.sharedInstance()
-    private let log = Logger(subsystem: AppIdentity.bundleId, category: "CallAudio")
+    private let log = Logger(subsystem: AppIdentity.name, category: "CallAudio")
 
     func start() throws {
         observe()

@@ -63,7 +63,7 @@ actor RelayLink: HostLink {
         var parts = URLComponents(url: relay.relayUrl, resolvingAgainstBaseURL: false)!
         var query = [
             URLQueryItem(name: "v", value: "1"), URLQueryItem(name: "role", value: "client"),
-            URLQueryItem(name: "serverId", value: relay.serverId), URLQueryItem(name: "appId", value: AppIdentity.bundleId),
+            URLQueryItem(name: "serverId", value: relay.serverId), URLQueryItem(name: "appId", value: AppIdentity.name),
             URLQueryItem(name: "appVersion", value: AppIdentity.version), URLQueryItem(name: "platform", value: "ios"),
         ]
         if let grant = relay.grant { query.append(URLQueryItem(name: "grant", value: grant)) }

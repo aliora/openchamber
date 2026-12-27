@@ -9,8 +9,8 @@ settings:
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "16"
+    MARKETING_VERSION: "1.16"
+    CURRENT_PROJECT_VERSION: "35"
     DEVELOPMENT_LANGUAGE: tr
 targets:
   Vega:
@@ -21,7 +21,7 @@ targets:
       - Resources
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.agft.vega
+        PRODUCT_BUNDLE_IDENTIFIER: com.agft.openchamber
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: Info.plist
@@ -67,7 +67,7 @@ targets:
       - Sources/Shared
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.agft.vega.live
+        PRODUCT_BUNDLE_IDENTIFIER: com.agft.openchamber.live
     info:
       path: Live/Info.plist
       properties:
@@ -86,7 +86,7 @@ targets:
       - Sources/Push/SealedNotice.swift
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.agft.vega.push
+        PRODUCT_BUNDLE_IDENTIFIER: com.agft.openchamber.push
     # The key that opens a notice is in the app's part of the Keychain.
     entitlements:
       path: Push/VegaPush.entitlements
@@ -122,7 +122,7 @@ targets:
       - Sources/Screens/MediaProgress.swift
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.agft.vega.share
+        PRODUCT_BUNDLE_IDENTIFIER: com.agft.openchamber.share
     # The paired computer is in the app's part of the Keychain.
     entitlements:
       path: Share/VegaShare.entitlements

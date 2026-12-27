@@ -5,7 +5,7 @@ struct KeychainItem {
     let account: String
 
     private var query: [CFString: Any] {
-        [kSecClass: kSecClassGenericPassword, kSecAttrService: AppIdentity.bundleId, kSecAttrAccount: account]
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: AppIdentity.name, kSecAttrAccount: account]
     }
 
     func load() -> Data? {

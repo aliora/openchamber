@@ -4,11 +4,12 @@
 
 `scripts/brand` owns every drawing of the OpenChamber logo. `geometry.mjs` describes the shapes; `raster.mjs` turns them into PNG, the pixel-exact small cube and `.ico` files; `generate.mjs` writes each file where its runtime reads it. `bun run brand:generate` rewrites all of them; `bun run brand:generate --check` fails when a generated text file was edited by hand.
 
-The logo has four drawings, each for a kind of place:
+The logo has five drawings, each for a kind of place:
 
 | Drawing | Where it shows |
 |---|---|
 | App icon, an Icon Composer document (`packages/electron/resources/icons/AppIcon.icon`) | macOS Dock and Finder, the iOS app. Its layers carry the six macOS appearances: Default, Dark, Clear and Tinted, light and dark |
+| Vega app icon, the same document with the roof lit in the app's accent (`packages/vega-ios/Resources/AppIcon.icon`) | the Vega iOS app |
 | Icon without a tile: the open shell with a dark grey inside, white edges, black outline | Windows, Linux, the VS Code Marketplace; on a black square for phone home screens, PWA and Android |
 | In-app logo: the open shell in one colour | Every splash, About, sign-in, empty states, README |
 | Glyph: cube outline and two roof rings, one colour | macOS menu bar, favicon, VS Code activity bar and title buttons, model picker sprite, Android notification and themed icon, iOS Control Center |

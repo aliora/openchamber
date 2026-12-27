@@ -24,7 +24,6 @@ const APNS_HOST_SANDBOX = 'https://api.sandbox.push.apple.com';
 const JWT_TTL_MS = 50 * 60 * 1000;
 const DEFAULT_BUNDLE_ID = 'com.agft.openchamber';
 const VEGA_APP = 'vega';
-const VEGA_BUNDLE_ID = 'com.agft.vega';
 const KEY_FILE_PATTERN = /^AuthKey_([A-Z0-9]+)\.p8$/;
 const OTHER_USERS_ACCESS = 0o077;
 const DEFAULT_RELAY_URL = 'https://api.openchamber.dev/v1/push/send';
@@ -214,7 +213,11 @@ export const createApnsRuntime = (deps) => {
     const now = Date.now();
 
     await persistTokenUpdate((current) => {
-      const tokensBySession = { ...(current.tokensBySession || {}) };
+      // Both apps have the same bundle, so one can replace the other and keep the phone's token: it belongs to
+      // the app that registered it last.
+      const tokensBySession = Object.fromEntries(Object.entries(current.tokensBySession || {})
+        .map(([session, record]) => [session, normalizeTokens(record).filter((entry) => entry.deviceToken !== token || entry.app === parseApp(app))])
+        .filter(([, entries]) => entries.length > 0));
       const existing = normalizeTokens(tokensBySession[sessionKey]);
       const filtered = existing.filter((entry) => entry.deviceToken !== token);
       filtered.unshift({
@@ -232,7 +235,7 @@ export const createApnsRuntime = (deps) => {
       return { version: APNS_TOKENS_VERSION, tokensBySession };
     });
 
-    // The relay cannot reach the Vega app's bundle.
+    // Only this server's own key can send what the Vega app reads.
     if (parseApp(app) === VEGA_APP) return;
 
     // (Re)bind this token to our server on the relay so only we can push to it. The device
@@ -663,7 +666,7 @@ export const createApnsRuntime = (deps) => {
     await Promise.all([...devices.values()].map((entry) => sendViaDirectApns(
       new Map([[entry.environment, [entry.deviceToken]]]),
       entry.pushKey ? { ...payload, data: { enc: sealPushContent(entry.pushKey, sealed) } } : payload,
-      { ...config, bundleId: VEGA_BUNDLE_ID },
+      config,
     )));
   };
 
