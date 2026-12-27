@@ -47,7 +47,9 @@ final class Conversation {
     /// The session opened in the list.
     private(set) var panel: SessionPanel? { didSet { reportScreen() } }
     /// The session opened as a full screen, instead of the panel.
-    private(set) var session: SessionChat? { didSet { reportScreen() } }
+    var session: SessionChat? { sessions.last }
+    /// That one with the sessions it was opened from under it. Only the last one is watched.
+    private(set) var sessions: [SessionChat] = [] { didSet { reportScreen() } }
     /// Silent about a drop: the message itself shows that it waits.
     @ObservationIgnored private(set) lazy var sessionOutbox = SessionOutbox { [weak self] in self?.connection.send($0) ?? false }
     /// Nil with a host that cannot send notices to the phone.
@@ -203,6 +205,7 @@ final class Conversation {
 
     func enteredForeground() {
         isInForeground = true
+        if isOnline { session?.lineCameBack() }
         connection.start()
         audio.recover()
         dictation.prepare()
@@ -213,6 +216,7 @@ final class Conversation {
         isInForeground = false
         tapped = nil
         ChatStore.save(chat.lines)
+        session?.close()
         if !isInCall { leaveLine() }
     }
 
@@ -235,7 +239,7 @@ final class Conversation {
         ChatStore.forget()
         napNotes.forget()
         ownQuestion = nil
-        (panel, session) = (nil, nil)
+        (panel, sessions) = (nil, [])
         sessionOutbox.clear()
         phone.forget()
         player.stop()
@@ -294,22 +298,24 @@ final class Conversation {
 
     func closeSession() { panel = nil }
 
-    /// False when the host cannot show it as a chat.
-    func openSessionChat(_ place: SessionPlace, fromList: Bool = false) -> Bool {
+    /// `onTop` keeps the session it was opened from under it. False when the host cannot show it as a chat.
+    func openSessionChat(_ place: SessionPlace, fromList: Bool = false, onTop: Bool = false) -> Bool {
         guard canChatWithSessions else { return false }
         guard session?.place != place else { return true }
         panel = nil
-        session = SessionChat(place: place, row: row(place), approval: approval.another(), outbox: sessionOutbox) { [weak self] in self?.connection.send($0) ?? false }
-        session?.cameFromList = fromList
+        let chat = SessionChat(place: place, row: row(place), approval: approval.another(), outbox: sessionOutbox) { [weak self] in self?.connection.send($0) ?? false }
+        chat.cameFromList = fromList
+        sessions = (onTop ? sessions : []) + [chat]
         return true
     }
 
-    /// Back leads to where the session was opened.
-    func closeSessionChat() {
-        guard let closing = session else { return }
-        closing.close()
-        session = nil
-        if closing.cameFromList { visit = NoticeVisit(showsSessions: true) }
+    /// Back leads to where the session was opened; `depth` is how many stay.
+    func closeSessionChats(to depth: Int = 0) {
+        guard depth < sessions.count, let first = sessions.first else { return }
+        session?.close()
+        sessions = Array(sessions.prefix(depth))
+        session?.lineCameBack()
+        if sessions.isEmpty, first.cameFromList { visit = NoticeVisit(showsSessions: true) }
     }
 
     /// A visit counts once: the chat screen appears again each time a session is left.
@@ -344,7 +350,7 @@ final class Conversation {
         if target.kind == "undelivered" {
             // Vega's own chat is behind it.
             session?.close()
-            session = nil
+            sessions = []
             draft = target.draft
         } else {
             guard isOnline, canOpenSessions else { return }
@@ -576,7 +582,8 @@ final class Conversation {
         isRegistered = false
         outbox.cameOnline()
         panel?.lineCameBack()
-        session?.lineCameBack()
+        // A call goes on behind the lock screen, where no session is read.
+        if isInForeground { session?.lineCameBack() }
     }
 
     func receive(_ frame: SocketFrame) {
@@ -616,12 +623,18 @@ final class Conversation {
         case .sessions(let hosts):
             sessionsChanged(hosts)
         case .session(let detail):
-            session?.receive(detail)
+            for session in sessions { session.receive(detail) }
             panel?.receive(detail)
             if panel?.isDone == true { (panel, answeredInPanel) = (nil, answeredInPanel + 1) }
         case .sessionDone(let done):
             sessionOutbox.receive(done)
-            session?.receive(done)
+            for session in sessions { session.receive(done) }
+        case .sessionLive(let patch):
+            session?.receive(patch)
+        case .sessionStep(let answer):
+            for session in sessions { session.receive(answer) }
+        case .sessionImage(let answer):
+            for session in sessions { session.receive(answer) }
         case .chats(let activeId, let chats):
             chatsChanged(chats, activeId: activeId)
         case .chatNotice(let notice):

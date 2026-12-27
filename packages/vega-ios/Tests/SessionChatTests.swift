@@ -44,7 +44,7 @@ struct SessionChatTests {
         #expect(line.types() == ["session.watch"])
         chat.receive(try detail(#"[{"id":"m1","role":"user","at":1,"text":"Bak","files":["a.png"]},{"id":"m2","role":"assistant","at":2,"parts":[{"type":"steps","count":12,"seconds":48},{"type":"text","text":"Baktım"}]}]"#, #","project":"vega","hasOlder":true"#))
         #expect(chat.messages?.count == 2 && chat.hasOlder && chat.project == "vega" && chat.readAt != nil)
-        #expect(chat.messages?[0].files == ["a.png"] && chat.messages?[1].parts?.items[0].steps == "12 adım · 0:48")
+        #expect(chat.messages?[0].files == ["a.png"] && chat.messages?[1].parts?.items[0].summary == "12 adım · 0:48")
         chat.receive(try detail(nil, #","failed":"unreachable","message":"Yok""#))
         #expect(chat.messages?.count == 2 && chat.panel.detail?.failed == "unreachable" && !chat.isGone)
         chat.close()
@@ -120,5 +120,148 @@ struct SessionChatTests {
         guard case .state(let old)? = ServerMessage(#"{"type":"state","state":"asleep","voiceAvailable":true,"reason":null,"sessionPanel":true}"#),
               case .state(let new)? = ServerMessage(#"{"type":"state","state":"asleep","voiceAvailable":true,"reason":null,"sessionPanel":true,"sessions":true}"#) else { throw CancellationError() }
         #expect(old.sessions == nil && new.sessions == true)
+    }
+
+    // MARK: - Live
+
+    private static let talk = #"[{"id":"m1","role":"user","at":1,"text":"Bak"},{"id":"m2","role":"assistant","at":2,"parts":[{"type":"steps","count":2,"seconds":3,"steps":[{"id":"a","messageId":"m2","kind":"other","text":"Okudu","status":"done"},{"id":"b","messageId":"m2","kind":"command","text":"Deniyor","status":"running","hasOutput":true}]},{"type":"text","text":"Bak"}]}]"#
+
+    private func patch(_ json: String) throws -> SessionPatch {
+        guard case .sessionLive(let patch)? = ServerMessage(#"{"type":"session.live","hostId":"h","sessionId":"s","at":2,\#(json)}"#) else { throw CancellationError() }
+        return patch
+    }
+
+    private func text(_ chat: SessionChat) -> String? { chat.messages?.last?.parts?.items.last?.text }
+
+    @Test func followsAnAnswerWhileItIsWritten() throws {
+        let chat = chat()
+        #expect(line.sent[0]["live"] as? Bool == true)
+        chat.receive(try patch(#""messageId":"m2","keep":0,"parts":[]"#))
+        #expect(chat.messages == nil)
+        chat.receive(try detail(Self.talk, status: "running"))
+        chat.receive(try patch(#""messageId":"m2","keep":2,"append":"tım, ","parts":[]"#))
+        chat.receive(try patch(#""messageId":"m2","keep":2,"append":"tamam.","parts":[{"type":"stopped"}]"#))
+        #expect(chat.messages?.last?.parts?.items.map(\.type) == ["steps", "text", "stopped"])
+        #expect(chat.messages?.last?.parts?.items[1].text == "Baktım, tamam.")
+        chat.receive(try patch(#""messageId":"m2","keep":1,"steps":{"count":3,"seconds":5,"keep":1,"steps":[{"id":"b","messageId":"m2","kind":"command","text":"Denedi","status":"done"},{"id":"c","messageId":"m2","kind":"other","text":"Yazıyor","status":"running","child":"kid"}]},"parts":[]"#))
+        let steps = try #require(chat.messages?.last?.parts?.items.last)
+        #expect(steps.summary == "3 adım · 0:05" && steps.steps?.items.map(\.text) == ["Okudu", "Denedi", "Yazıyor"] && steps.steps?.items[2].child == "kid")
+        chat.receive(try patch(#""messageId":"m3","keep":0,"parts":[{"type":"text","text":"Yeni"}]"#))
+        #expect(chat.messages?.map(\.id) == ["m1", "m2", "m3"] && text(chat) == "Yeni" && line.types() == ["session.watch"])
+    }
+
+    @Test(arguments: [
+        #""messageId":"m2","keep":3,"parts":[]"#,
+        #""messageId":"m9","keep":1,"append":"x","parts":[]"#,
+        #""messageId":"m2","keep":1,"append":"x","parts":[]"#,
+        #""messageId":"m2","keep":2,"steps":{"count":1,"seconds":1,"keep":0,"steps":[]},"parts":[]"#,
+        #""messageId":"m2","keep":1,"steps":{"count":1,"seconds":1,"keep":5,"steps":[]},"parts":[]"#,
+    ])
+    func aChangeThatDoesNotFitReadsTheSessionAgain(_ json: String) throws {
+        let chat = chat()
+        chat.receive(try detail(Self.talk, status: "running"))
+        chat.receive(try patch(json))
+        #expect(line.types() == ["session.watch", "session.watch"] && text(chat) == "Bak" && chat.messages?.count == 2)
+    }
+
+    @Test func anotherSessionsChangeIsNotShown() throws {
+        let chat = chat(SessionPlace(hostId: "h", sessionId: "other"))
+        chat.receive(try patch(#""messageId":"m2","keep":0,"parts":[]"#))
+        #expect(chat.messages == nil && line.types() == ["session.watch"])
+    }
+
+    @Test func anOlderServerOnlyCountsItsSteps() throws {
+        let chat = chat()
+        chat.receive(try detail(#"[{"id":"m2","role":"assistant","at":2,"parts":[{"type":"steps","count":2,"seconds":0}]}]"#))
+        #expect(chat.messages?[0].parts?.items[0].steps == nil && chat.messages?[0].parts?.items[0].summary == "2 adım")
+    }
+
+    // MARK: - What a step did
+
+    private func page(_ json: String) throws -> StepAnswer {
+        guard case .sessionStep(let answer)? = ServerMessage(#"{"type":"session.step","hostId":"h","sessionId":"s","messageId":"m2",\#(json)}"#) else { throw CancellationError() }
+        return answer
+    }
+
+    @Test func readsAnOutputPageByPageThroughADrop() throws {
+        let chat = chat()
+        chat.receive(try detail(Self.talk))
+        chat.look(into: try #require(chat.messages?[1].parts?.items[0].steps?.items[1]))
+        let pages = try #require(chat.pages)
+        let asked = try #require(line.sent.last)
+        #expect(asked["type"] as? String == "session.step" && asked["part"] as? String == "output" && asked["stepId"] as? String == "b" && asked["from"] as? Int == 0)
+        chat.receive(try page(#""stepId":"b","part":"output","from":0,"ok":true,"text":"bir","next":3,"command":"ls""#))
+        #expect(pages.text == "bir" && pages.command == "ls" && pages.hasMore && !pages.isLoading)
+        pages.load()
+        pages.load()
+        #expect(line.types().filter { $0 == "session.step" }.count == 2 && line.sent.last?["from"] as? Int == 3)
+        chat.lineCameBack()
+        #expect(line.types().filter { $0 == "session.step" }.count == 3)
+        // Both requests are answered; the page counts once.
+        for _ in 0..<2 { chat.receive(try page(#""stepId":"b","part":"output","from":3,"ok":true,"text":"iki","next":null"#)) }
+        #expect(pages.text == "biriki" && !pages.hasMore)
+        pages.load()
+        #expect(line.types().filter { $0 == "session.step" }.count == 3)
+    }
+
+    @Test func aPageThatCouldNotBeReadIsAskedForAgain() throws {
+        let chat = chat()
+        chat.receive(try detail(Self.talk))
+        let step = try #require(chat.messages?[1].parts?.items[0].steps?.items[1])
+        chat.look(into: step, file: 1)
+        #expect(line.sent.last?["part"] as? String == "diff" && line.sent.last?["file"] as? Int == 1)
+        chat.receive(try page(#""stepId":"b","part":"diff","file":0,"from":0,"ok":true,"text":"yanlış dosya""#))
+        #expect(chat.pages?.text == "")
+        chat.receive(try page(#""stepId":"b","part":"diff","file":1,"from":0,"ok":false,"message":"Yok""#))
+        #expect(chat.pages?.problem == "Yok")
+        chat.pages?.load()
+        chat.receive(try page(#""stepId":"b","part":"diff","file":1,"from":0,"ok":true,"text":"+a","next":null"#))
+        #expect(chat.pages?.text == "+a" && chat.pages?.problem == nil)
+        line.isUp = false
+        chat.look(into: step)
+        #expect(chat.pages?.problem == "Bağlantı yok.")
+        line.isUp = true
+        chat.lineCameBack()
+        #expect(chat.pages?.isLoading == true && chat.pages?.problem == nil)
+    }
+
+    @Test func asksForAPictureOnceAndAgainAfterADrop() throws {
+        let chat = chat()
+        let image = SessionImage(messageId: "m1", n: 0)
+        chat.load(image)
+        chat.load(image)
+        #expect(line.types() == ["session.watch", "session.image"])
+        chat.lineCameBack()
+        #expect(line.types().filter { $0 == "session.image" }.count == 2)
+        guard case .sessionImage(let answer)? = ServerMessage(#"{"type":"session.image","hostId":"h","sessionId":"s","messageId":"m1","n":0,"ok":true,"item":{"id":"f","kind":"image","name":"a.png","mime":"image/png","size":3}}"#) else { throw CancellationError() }
+        chat.receive(answer)
+        chat.load(image)
+        chat.lineCameBack()
+        #expect(try chat.images[image]?.get().id == "f" && line.types().filter { $0 == "session.image" }.count == 2)
+    }
+}
+
+@MainActor
+struct SessionStackTests {
+    private let conversation = Conversation(host: PairedHost(label: "Deneme", addresses: [], token: ""))
+    private func place(_ id: String) -> SessionPlace { SessionPlace(hostId: "h", sessionId: id) }
+
+    @Test func aSubSessionLiesOverItsParent() {
+        #expect(!conversation.openSessionChat(place("a")))
+        conversation.receive(.text(#"{"type":"state","state":"asleep","voiceAvailable":true,"sessions":true}"#))
+        #expect(conversation.openSessionChat(place("a"), fromList: true) && conversation.openSessionChat(place("b"), onTop: true))
+        #expect(conversation.sessions.map(\.place.sessionId) == ["a", "b"] && conversation.session?.place.sessionId == "b")
+        conversation.closeSessionChats(to: 1)
+        #expect(conversation.session?.place.sessionId == "a" && conversation.visit == nil)
+        _ = conversation.openSessionChat(place("b"), onTop: true)
+        _ = conversation.openSessionChat(place("c"))
+        #expect(conversation.sessions.map(\.place.sessionId) == ["c"])
+    }
+
+    @Test func leavingTheFirstOneLeadsToTheList() {
+        conversation.receive(.text(#"{"type":"state","state":"asleep","voiceAvailable":true,"sessions":true}"#))
+        _ = conversation.openSessionChat(place("a"), fromList: true)
+        conversation.closeSessionChats()
+        #expect(conversation.sessions.isEmpty && conversation.visit?.showsSessions == true)
     }
 }

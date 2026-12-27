@@ -1,6 +1,6 @@
 import Foundation
 
-enum WorkStatus: String, Decodable {
+enum WorkStatus: String, Codable {
     case queued, running, waiting, done, error, stopped
 
     /// A status from a newer server shows as stopped instead of costing the whole list.
@@ -181,27 +181,146 @@ extension WorkCount {
 
 /// One message of a session: a prompt, or everything the session said until the next one.
 struct SessionMessage: Codable, Equatable, Identifiable {
-    /// `text`, `steps`, `failure` or `stopped`; one from a newer server is not shown.
+    /// `text`, `steps`, `image`, `failure` or `stopped`; one from a newer server is not shown.
     struct Part: Codable, Equatable {
         let type: String
         var text: String?
         var count: Int?
         var seconds: Double?
+        /// Absent from a server that only counts them.
+        var steps: Lossy<SessionStep>?
+        /// Where the picture of an `image` is.
+        var name: String?
+        var messageId: String?
+        var n: Int?
 
         /// "12 adım · 0:48"
-        var steps: String {
+        var summary: String {
             let time = seconds.flatMap { $0 < 1 ? nil : Duration.seconds($0).formatted(.time(pattern: $0 < 3600 ? .minuteSecond : .hourMinuteSecond)) }
             return ["\(count ?? 1) adım", time].compactMap { $0 }.joined(separator: " · ")
         }
+    }
+
+    /// One of the files of a prompt that can be shown; `n` is its place among them.
+    struct Image: Codable, Equatable {
+        let n: Int
+        let name: String
     }
 
     let id: String
     let role: String
     var text: String?
     var files: [String]?
+    var images: Lossy<Image>?
     var parts: Lossy<Part>?
 
     var isUser: Bool { role == "user" }
+}
+
+/// One thing a session did on its way to an answer.
+struct SessionStep: Codable, Equatable, Identifiable {
+    /// What it changed in one file: the first lines, each with its `+`, `-` or space; an empty one parts two places.
+    struct Diff: Codable, Equatable {
+        let file: String
+        let additions: Int
+        let deletions: Int
+        let lines: [String]
+        /// How many lines there are in all.
+        let count: Int
+    }
+
+    let id: String
+    let messageId: String
+    let text: String
+    let status: WorkStatus
+    var seconds: Double?
+    var hasOutput: Bool?
+    var diffs: Lossy<Diff>?
+    /// The session it started, on the same machine.
+    var child: String?
+    /// What it does right now.
+    var note: String?
+}
+
+/// What was added to the last answer of the watched session since the phone last heard of it.
+struct SessionPatch: Decodable, Equatable {
+    struct Steps: Decodable, Equatable {
+        let count: Int
+        var seconds: Double?
+        let keep: Int
+        let steps: Lossy<SessionStep>
+    }
+
+    let hostId: String
+    let sessionId: String
+    let messageId: String
+    /// How many of the message's first parts stay.
+    let keep: Int
+    /// Goes on with the text of the last one that stays.
+    var append: String?
+    /// The rows of the last one that stays, after its own first `keep`.
+    var steps: Steps?
+    var parts: Lossy<SessionMessage.Part>?
+
+    var place: SessionPlace { SessionPlace(hostId: hostId, sessionId: sessionId) }
+}
+
+extension [SessionMessage] {
+    /// Nil when something before it was missed, and the session has to be read again.
+    func applying(_ patch: SessionPatch) -> [SessionMessage]? {
+        let isNew = last?.id != patch.messageId
+        let shown = isNew ? [] : last?.parts?.items ?? []
+        guard patch.keep >= 0, patch.keep <= shown.count else { return nil }
+        var parts = Array<SessionMessage.Part>(shown.prefix(patch.keep))
+        if let text = patch.append {
+            guard let old = parts.last?.text else { return nil }
+            parts[parts.count - 1].text = old + text
+        }
+        if let change = patch.steps {
+            guard let old = parts.last?.steps?.items, change.keep >= 0, change.keep <= old.count else { return nil }
+            parts[parts.count - 1].count = change.count
+            parts[parts.count - 1].seconds = change.seconds
+            parts[parts.count - 1].steps = Lossy(old.prefix(change.keep) + change.steps.items)
+        }
+        parts += patch.parts?.items ?? []
+        let message = SessionMessage(id: patch.messageId, role: "assistant", parts: Lossy(parts))
+        return (isNew ? self : dropLast()) + [message]
+    }
+}
+
+/// One page of what a step printed or changed.
+struct StepAnswer: Decodable, Equatable {
+    let hostId: String
+    let sessionId: String
+    let messageId: String
+    let stepId: String
+    let part: String
+    var file: Int?
+    var from: Int?
+    let ok: Bool
+    var text: String?
+    /// Where the next page begins; nil on the last one.
+    var next: Int?
+    var command: String?
+    var path: String?
+    var message: String?
+}
+
+/// Where a picture of a session is; its bytes come on request.
+struct SessionImage: Hashable {
+    let messageId: String
+    let n: Int
+}
+
+/// A picture of a session, now a file of Vega's own.
+struct ImageAnswer: Decodable, Equatable {
+    let hostId: String
+    let sessionId: String
+    let messageId: String
+    let n: Int
+    let ok: Bool
+    var item: MediaItem?
+    var message: String?
 }
 
 /// A message written to a session, kept until its machine has it.

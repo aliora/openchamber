@@ -6,7 +6,7 @@ struct HomeScreen: View {
     let onUnpair: () -> Void
 
     private var path: Binding<[SessionChat]> {
-        Binding { conversation.session.map { [$0] } ?? [] } set: { if $0.isEmpty { conversation.closeSessionChat() } }
+        Binding { conversation.sessions } set: { conversation.closeSessionChats(to: $0.count) }
     }
 
     var body: some View {
@@ -20,7 +20,7 @@ struct HomeScreen: View {
 
 /// One session, read and written to like any chat. It follows the end until the user scrolls up.
 struct SessionChatScreen: View {
-    let chat: SessionChat
+    @Bindable var chat: SessionChat
     let conversation: Conversation
     @State private var elsewhere: String?
     @State private var position = ScrollPosition(edge: .bottom)
@@ -39,7 +39,10 @@ struct SessionChatScreen: View {
                 if chat.hasOlder {
                     Text("Daha eski mesajlar burada görünmüyor").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                 }
-                ForEach(chat.messages ?? []) { SessionMessageRow(message: $0).equatable() }
+                ForEach(chat.messages ?? []) { message in
+                    let isLive = chat.isRunning && message.id == chat.messages?.last?.id
+                    SessionMessageRow(message: message, isLive: isLive, chat: chat, conversation: conversation).equatable()
+                }
                 ForEach(chat.mail) { mail in
                     MailRow(mail: mail, isOnline: isOnline) { chat.sendAgain(mail) } onTakeBack: { chat.takeBack(mail) }
                 }
@@ -84,6 +87,7 @@ struct SessionChatScreen: View {
             ToolbarItem(placement: .topBarTrailing) { menu }
         }
         .opensInOpenChamber($elsewhere)
+        .sheet(item: $chat.pages) { StepSheet(pages: $0) }
         .onChange(of: chat.panel.notice ?? chat.problem) { _, notice in
             if let notice { AccessibilityNotification.Announcement(notice).post() }
         }
@@ -145,35 +149,50 @@ struct SessionChatScreen: View {
 
 private struct SessionMessageRow: View, Equatable {
     let message: SessionMessage
+    /// It is still being written.
+    let isLive: Bool
+    let chat: SessionChat
+    let conversation: Conversation
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.message == rhs.message && lhs.isLive == rhs.isLive }
 
     var body: some View {
         if message.isUser {
             VStack(alignment: .trailing, spacing: 4) {
                 if let text = message.text, !text.isEmpty { UserBubble(text: text) }
-                ForEach(Array((message.files ?? []).enumerated()), id: \.offset) { _, name in
-                    Label(name, systemImage: "paperclip").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                ForEach(Array((message.files ?? []).enumerated()), id: \.offset) { index, name in
+                    if message.images?.items.contains(where: { $0.n == index }) == true {
+                        picture(name, of: message.id, index)
+                    } else {
+                        Label(name, systemImage: "paperclip").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.leading, 44)
         } else {
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array((message.parts?.items ?? []).enumerated()), id: \.offset) { _, part in row(part) }
+                let parts = message.parts?.items ?? []
+                ForEach(Array(parts.enumerated()), id: \.offset) { index, part in row(part, isLast: index == parts.count - 1) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    @ViewBuilder private func row(_ part: SessionMessage.Part) -> some View {
+    private func picture(_ name: String, of messageId: String, _ n: Int) -> some View {
+        SessionPicture(name: name, image: SessionImage(messageId: messageId, n: n), isUser: message.isUser, chat: chat, conversation: conversation)
+    }
+
+    @ViewBuilder private func row(_ part: SessionMessage.Part, isLast: Bool) -> some View {
         switch part.type {
         case "text":
             MarkdownView(part.text ?? "").equatable()
         case "steps":
-            Label { Text(part.steps).foregroundStyle(.secondary) } icon: { Image(systemName: "checkmark").foregroundStyle(.green) }
-                .font(.footnote)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 14))
+            StepGroup(part: part, isLive: isLive && isLast, onLook: chat.look) {
+                _ = conversation.openSessionChat(SessionPlace(hostId: chat.place.hostId, sessionId: $0), onTop: true)
+            }
+        case "image":
+            if let messageId = part.messageId, let n = part.n { picture(part.name ?? "Görsel", of: messageId, n) }
         case "failure":
             Label(part.text ?? "Oturum hata verdi.", systemImage: "xmark.circle.fill").font(.callout).foregroundStyle(.red)
         case "stopped":

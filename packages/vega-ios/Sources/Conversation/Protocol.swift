@@ -283,6 +283,10 @@ enum ServerMessage {
     /// The session the user opened, or what became of the answer given there.
     case session(SessionDetail)
     case sessionDone(SessionDone)
+    /// What the watched session just added to its answer.
+    case sessionLive(SessionPatch)
+    case sessionStep(StepAnswer)
+    case sessionImage(ImageAnswer)
     /// Every chat, the most recently used first; before the history of the active one.
     case chats(activeId: String, [ChatRow])
     case chatNotice(ChatNotice)
@@ -341,6 +345,9 @@ enum ServerMessage {
         case "sessions": body(Sessions.self).map { .sessions($0.hosts) }
         case "session": body(SessionDetail.self).map(Self.session)
         case "session.done": body(SessionDone.self).map(Self.sessionDone)
+        case "session.live": body(SessionPatch.self).map(Self.sessionLive)
+        case "session.step": body(StepAnswer.self).map(Self.sessionStep)
+        case "session.image": body(ImageAnswer.self).map(Self.sessionImage)
         case "chats": body(Chats.self).map { .chats(activeId: $0.activeId, $0.chats.items) }
         case "chat.notice": body(ChatNotice.self).map(Self.chatNotice)
         case "pending": body(Pending.self).map { .pending($0.item) }
@@ -419,6 +426,9 @@ indirect enum ClientMessage {
     /// The session on the screen, one at a time, until `unwatchSession`.
     case watchSession(SessionPlace)
     case unwatchSession
+    /// `file` names one of the changed files; without it the output is meant.
+    case readStep(SessionPlace, SessionStep, file: Int?, from: Int)
+    case showImage(SessionPlace, SessionImage)
     case sendToSession(SessionMail)
     case stopSession(SessionPlace)
     case setNotice(String, Bool)
@@ -492,9 +502,15 @@ indirect enum ClientMessage {
             answer.body.filter { $0.key != "jobId" }
                 .merging(["type": "session.reply", "hostId": place.hostId, "sessionId": place.sessionId]) { $1 }
         case .watchSession(let place):
-            ["type": "session.watch", "hostId": place.hostId, "sessionId": place.sessionId]
+            // An older server does not know `live` and sends whole answers.
+            ["type": "session.watch", "hostId": place.hostId, "sessionId": place.sessionId, "live": true]
         case .unwatchSession:
             ["type": "session.unwatch"]
+        case .readStep(let place, let step, let file, let from):
+            ["type": "session.step", "hostId": place.hostId, "sessionId": place.sessionId, "messageId": step.messageId, "stepId": step.id,
+             "part": file == nil ? "output" : "diff", "file": file ?? 0, "from": from]
+        case .showImage(let place, let image):
+            ["type": "session.image", "hostId": place.hostId, "sessionId": place.sessionId, "messageId": image.messageId, "n": image.n]
         case .sendToSession(let mail):
             ["type": "session.send", "hostId": mail.place.hostId, "sessionId": mail.place.sessionId, "messageId": mail.id, "text": mail.text]
         case .stopSession(let place):

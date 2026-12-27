@@ -32,6 +32,8 @@ The folder holds the sample files of the media scenes; without it they show file
 
 `testSessionPanel` answers from the list of sessions, dark or large with the same prefix.
 `testSessionChat` reads, writes to, stops and decides in a session, through a dropped line, with the same prefix.
+`testSessionSteps` opens what a session did, its pictures and a sub-session, and follows an answer while it is written.
+Every test starts the scripted computer anew with the scene `fresh`, so they can share one.
 
 `testQuestionCards` shows every kind of question card and what is left of it, dark or large with the same prefix.
 
@@ -167,6 +169,13 @@ are listed in the script; `story` plays a whole piece of work from the question 
 - With `sessions` in the state, a session that waits for nothing opens as a full chat (`SessionChat`), and so do the panel's
   button, a sub-session on Vega's work card and a tapped notice. It never mixes with Vega's chat. Leaving it returns to the list if it
   was opened there. A server without `sessions` keeps the panel.
+- `session.watch` always says `live`: a server with `sessionLive` then sends the steps as rows and the answer as changes
+  (`SessionPatch`) while it is written; an older one sends whole messages with counted steps, which show as a line that does
+  not open. A change that does not fit what is shown reads the session again, and so does every reconnect.
+- Finished steps are one line and the running ones show the last six. What a step printed or changed opens in a sheet that
+  asks for 64 KB at a time (`StepPages`); a picture is asked for when it comes near the screen. A step that started a session
+  opens it over the present one: `Conversation.sessions` is that stack, and only its last one is watched.
+- Leaving the screen or the app ends the watching at once, also during a call.
 - What is written to a session waits in `SessionOutbox`, which outlives the screen but not the app. A message keeps its id
   and goes again after a drop until its machine has it, so it appears once. An answer to a question or a permission is
   never kept for later: it is given to what waits now.

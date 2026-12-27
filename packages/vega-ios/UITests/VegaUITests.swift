@@ -456,6 +456,8 @@ final class VegaUITests: XCTestCase {
         app.launch()
         pair(link)
         XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        // A face enrolled after the first tap would come too late for it.
+        try show("face-enrolled")
         let today = app.buttons["Onayla, bugün tekrar sorma"]
 
         try show("order")
@@ -569,7 +571,7 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
 
         try show("notices")
-        defer { try? show("noticesOver") }
+        defer { try? show("fresh") }
         allow()
         app.buttons["Seçenekler"].tap()
         app.buttons["Bildirimler"].tap()
@@ -707,7 +709,7 @@ final class VegaUITests: XCTestCase {
         if !done.isHittable { app.collectionViews.firstMatch.swipeUp() }
         done.tap()
         XCTAssert(line("Üç dosya değişti, testlerin hepsi geçti.").waitForExistence(timeout: 10))
-        XCTAssert(app.staticTexts["3 adım · 0:09"].exists)
+        XCTAssert(app.buttons["3 adım · 0:09"].exists)
         sleep(1)
         shoot("\(name)-sohbet")
         app.scrollViews.firstMatch.swipeDown(velocity: .fast)
@@ -787,6 +789,105 @@ final class VegaUITests: XCTestCase {
             XCTAssertFalse(list.exists)
         }
         try show("talk")
+    }
+
+    /// What a session did: its steps, what they changed and printed, its pictures, a sub-session and an answer while it is
+    /// written, also through a drop. The shots carry `VEGA_SHOT_PREFIX`.
+    func testSessionSteps() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "acik"
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        continueAfterFailure = false
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        try show("sub")
+        app.buttons["Seçenekler"].tap()
+        app.buttons["Oturumlar"].tap()
+        let session = row("Test yardımcısı")
+        XCTAssert(session.waitForExistence(timeout: 10))
+        if !session.isHittable { app.collectionViews.firstMatch.swipeUp() }
+        session.tap()
+        XCTAssert(line("Üç dosya değişti, testlerin hepsi geçti.").waitForExistence(timeout: 10))
+        let picture = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resim: '")).firstMatch
+        XCTAssert(picture.waitForExistence(timeout: 10))
+        sleep(1)
+        shoot("\(name)-adim-kapali")
+        picture.tap()
+        XCTAssert(app.buttons["Kapat"].waitForExistence(timeout: 5))
+        sleep(1)
+        shoot("\(name)-adim-gorsel")
+        app.buttons["Kapat"].tap()
+
+        // Finished work is one line until it is tapped.
+        let output = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Testleri çalıştırdı'")).firstMatch
+        XCTAssertFalse(output.exists)
+        find(app.buttons["3 adım · 0:09"])
+        XCTAssert(output.waitForExistence(timeout: 5))
+        sleep(1)
+        shoot("\(name)-adim-acik")
+        find(output)
+        let text = app.textViews["step-output"]
+        XCTAssert(text.waitForExistence(timeout: 5))
+        let more = app.buttons["Devamını yükle"]
+        XCTAssert(more.waitForExistence(timeout: 10))
+        let first = (text.value as? String)?.count ?? 0
+        XCTAssertLessThan(first, 65_536)
+        shoot("\(name)-adim-cikti")
+        more.tap()
+        wait(for: [expectation(for: NSPredicate { _, _ in (text.value as? String)?.count ?? 0 > first }, evaluatedWith: nil)], timeout: 10)
+        app.buttons["Kapat"].tap()
+
+        find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'OdemeEkrani.swift farkı'")).firstMatch)
+        XCTAssert(app.navigationBars["OdemeEkrani.swift"].waitForExistence(timeout: 5))
+        sleep(1)
+        shoot("\(name)-adim-fark")
+        app.scrollViews.firstMatch.swipeLeft()
+        sleep(1)
+        shoot("\(name)-adim-fark-sag")
+        app.buttons["Kapat"].tap()
+
+        // Back from a sub-session leads to the session it belongs to.
+        let child = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tasarım yardımcısı'")).firstMatch
+        find(child)
+        XCTAssert(line("Altı puntoda karar kıldım.").waitForExistence(timeout: 10))
+        sleep(1)
+        shoot("\(name)-adim-alt-oturum")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(line("Üç dosya değişti, testlerin hepsi geçti.").waitForExistence(timeout: 10))
+
+        // The answer shows while it is written, and its running step without a tap.
+        tell("akan")
+        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
+        let running = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Testleri çalıştırıyor'")).firstMatch
+        XCTAssert(running.waitForExistence(timeout: 5))
+        shoot("\(name)-adim-calisiyor")
+        XCTAssert(line("Akan cevap: kelime1").waitForExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'kelime80'")).firstMatch.exists)
+        shoot("\(name)-adim-akan")
+        try show("lineCut")
+        sleep(3)
+        try show("lineBack")
+        let whole = "Akan cevap: " + (1...80).map { "kelime\($0)" }.joined(separator: " ")
+        let answer = line("Akan cevap: ")
+        wait(for: [expectation(for: NSPredicate { _, _ in answer.exists && answer.label == whole }, evaluatedWith: nil)], timeout: 40)
+        XCTAssert(app.buttons["Oturumu durdur"].waitForNonExistence(timeout: 10))
+        XCTAssertFalse(running.exists)
+        sleep(1)
+        shoot("\(name)-adim-bitti")
+    }
+
+    /// Taps what may be above or below the screen, or behind the field.
+    private func find(_ element: XCUIElement) {
+        let chat = app.scrollViews.firstMatch
+        let (top, bottom) = (app.navigationBars.firstMatch.frame.maxY, app.textFields["session-composer"].frame.minY - 12)
+        func isInView() -> Bool { element.exists && element.frame.minY >= top && element.frame.minY + 30 <= bottom }
+        for _ in 0..<12 where !isInView() {
+            if element.exists, element.frame.minY < top { chat.swipeDown(velocity: .slow) } else { chat.swipeUp(velocity: .slow) }
+        }
+        element.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: min(16, element.frame.height / 2))).tap()
     }
 
     private func tell(_ text: String) {
@@ -903,6 +1004,7 @@ final class VegaUITests: XCTestCase {
     }
 
     private func pair(_ link: String) {
+        try? show("fresh")
         let field = app.textFields["pairing-link"]
         if !field.waitForExistence(timeout: 5) { unpair() }
         XCTAssert(field.waitForExistence(timeout: 5))

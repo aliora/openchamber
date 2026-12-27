@@ -17,8 +17,11 @@ type Step = { id: string; text: string; status: string; steps?: Step[]; hostId?:
 type Card = { id: string; title: string; status: string; startedAt: number; endedAt?: number; steps: Step[]; hostId?: string; sessionId?: string };
 type Session = { id: string; title: string; status: string; parentID?: string; step?: string; updatedAt: number };
 type Opened = { lines: string[]; pending?: Item; failed?: 'unreachable'; message?: string };
-type Part = { type: 'text' | 'failure'; text: string } | { type: 'steps'; count: number; seconds: number } | { type: 'stopped' };
-type Said = { id: string; role: 'user'; at: number; text: string; files: string[] } | { id: string; role: 'assistant'; at: number; parts: Part[] };
+type Diff = { file: string; additions: number; deletions: number; lines: string[]; count: number };
+type Row = { id: string; messageId: string; kind: string; text: string; status: 'running' | 'done' | 'error'; seconds?: number; hasOutput?: boolean; diffs?: Diff[]; child?: string; note?: string };
+type Part = { type: 'text' | 'failure'; text: string } | { type: 'steps'; count: number; seconds: number; steps?: Row[] } | { type: 'image'; name: string; messageId: string; n: number } | { type: 'stopped' };
+type Patch = { keep: number; append?: string; steps?: { count: number; seconds: number; keep: number; steps: Row[] }; parts: Part[] };
+type Said = { id: string; role: 'user'; at: number; text: string; files: string[]; images?: { n: number; name: string }[] } | { id: string; role: 'assistant'; at: number; parts: Part[] };
 type SessionHost = { id: string; label: string; online: boolean; sessions: Session[] };
 type Muted = { hostId: string; sessionId: string };
 type Notice = { title: string; body: string; data: { kind: string; hostId: string; sessionId: string; itemId?: string; canReply?: boolean } };
@@ -31,16 +34,19 @@ type Outgoing =
   | { type: 'sessions'; hosts: SessionHost[] }
   | { type: 'session'; hostId: string; sessionId: string; hostLabel?: string; title?: string; status?: string; pending: Item | null; lines: string[]; failed?: string; message?: string; answer?: { itemId: string; result: string }; project?: string; hasOlder?: boolean; messages?: Said[] }
   | { type: 'session.done'; hostId: string; sessionId: string; action: 'send' | 'stop'; messageId?: string; ok: boolean; message?: string }
+  | ({ type: 'session.live'; hostId: string; sessionId: string; messageId: string; at: number } & Patch)
+  | { type: 'session.step'; hostId: string; sessionId: string; messageId: string; stepId: string; part: string; file?: number; from: number; ok: true; text: string; next: number | null; command?: string; path?: string }
+  | { type: 'session.image'; hostId: string; sessionId: string; messageId: string; n: number; ok: boolean; item?: Media; message?: string }
   | { type: 'history'; lines: Line[] }
   | { type: 'jobs'; jobs: typeof jobs }
   | { type: 'pending'; item: Item | null }
   | { type: 'question'; item: Item | null }
   | { type: 'approve.request'; itemId: string }
-  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; sessionPanel: true; sessions?: boolean; phoneNotices: boolean; nap: Nap | null; napNotes: true }
+  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; sessionPanel: true; sessions?: boolean; sessionLive?: boolean; phoneNotices: boolean; nap: Nap | null; napNotes: true }
   | { type: 'notices'; settings: typeof noticeSettings; muted: Muted[] }
   | ({ type: 'transcript' } & Line);
 type Nap = { since: number; until?: number };
-type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; nap?: boolean; startedAt?: number; itemId?: string; name?: string; archived?: boolean; hostId?: string; sessionId?: string; messageId?: string; settings?: Partial<typeof noticeSettings>; muted?: boolean };
+type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; nap?: boolean; startedAt?: number; itemId?: string; name?: string; archived?: boolean; hostId?: string; sessionId?: string; messageId?: string; stepId?: string; part?: string; file?: number; from?: number; n?: number; settings?: Partial<typeof noticeSettings>; muted?: boolean };
 
 const port = Number(process.argv[2] ?? 3104);
 const LABEL = 'Deneme bilgisayarı';
@@ -154,7 +160,7 @@ let noticeSettings = { asks: true, finished: true, failed: true, undelivered: tr
 let mutedSessions: Muted[] = [];
 const stateMessage = (name: string): Outgoing => {
   voiceState = name;
-  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, sessions: hasChats || undefined, phoneNotices, nap, napNotes: true };
+  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, sessions: hasChats || undefined, sessionLive: hasChats || undefined, phoneNotices, nap, napNotes: true };
 };
 const showNotices = () => show({ type: 'notices', settings: noticeSettings, muted: mutedSessions });
 const setState = (name: string) => show(stateMessage(name));
@@ -210,13 +216,28 @@ const sessionMessage = (hostId: string, sessionId: string, answer?: { itemId: st
 const sessionTalk = new Map<string, Said[]>();
 let watched: Muted | null = null;
 let isLineCut = false;
+const DIFF = [' struct Odeme: View {', '-    let aciklama = "Ödemeniz alındıktan sonra siparişiniz hazırlanmaya başlar"', '+    let aciklama = "Ödemeden sonra hazırlanır"', '+    let satirAraligi: CGFloat = 6 // küçük telefonda iki satıra sığan en geniş aralık bu'];
+const diffLines = Array.from({ length: 120 }, (_, index) => DIFF[index] ?? `${index % 9 ? ' ' : '+'}    satir(${index + 1})`);
+const OUTPUT = Array.from({ length: 4000 }, (_, index) => `✓ ödeme ekranı ${index + 1}. ölçüde iki satıra sığıyor`).join('\n');
+const PAGE = 60_000;
+const rowOf = (messageId: string, index: number, text: string, change: Partial<Row> = {}): Row => ({ id: `${messageId}-${index}`, messageId, kind: 'other', text, status: 'done', seconds: 4, ...change });
+const didIn = (messageId: string): Row[] => [
+  ...Array.from({ length: 8 }, (_, index) => rowOf(messageId, index, `${index + 1}. ekranı okudu`)),
+  rowOf(messageId, 8, 'Testleri çalıştırdı', { hasOutput: true, seconds: 21 }),
+  rowOf(messageId, 9, 'OdemeEkrani.swift dosyasını düzenledi', { diffs: [{ file: 'OdemeEkrani.swift', additions: 15, deletions: 1, lines: diffLines.slice(0, 12), count: diffLines.length }] }),
+  rowOf(messageId, 10, 'Tasarım yardımcısı', { child: 'ses_1a', note: 'Satır aralığını düzenliyor', seconds: 9 }),
+  rowOf(messageId, 11, 'Eski dosyayı okuyamadı', { status: 'error', seconds: 0 }),
+];
 const saidIn = (sessionId: string) => {
-  const messages = sessionTalk.get(sessionId) ?? [
-    { id: 'm1', role: 'user', at: Date.now() - 400_000, text: 'Ödeme ekranını küçük telefonda da düzelt', files: ['ekran.png'] },
-    { id: 'm2', role: 'assistant', at: Date.now() - 390_000, parts: [{ type: 'steps', count: 12, seconds: 48 }, { type: 'text', text: RICH }] },
+  const messages = sessionTalk.get(sessionId) ?? (sessionId === 'ses_1a' ? [
+    { id: 'a1', role: 'user', at: Date.now() - 90_000, text: 'Satır aralığını küçük telefona göre seç', files: [] },
+    { id: 'a2', role: 'assistant', at: Date.now() - 80_000, parts: [{ type: 'text', text: 'Altı puntoda karar kıldım.' }] },
+  ] : [
+    { id: 'm1', role: 'user', at: Date.now() - 400_000, text: 'Ödeme ekranını küçük telefonda da düzelt', files: ['ekran.png'], images: [{ n: 0, name: 'ekran.png' }] },
+    { id: 'm2', role: 'assistant', at: Date.now() - 390_000, parts: [{ type: 'steps', count: 12, seconds: 48, steps: didIn('m2') }, { type: 'text', text: RICH }] },
     { id: 'm3', role: 'user', at: Date.now() - 60_000, text: 'Testleri de çalıştır', files: [] },
-    { id: 'm4', role: 'assistant', at: Date.now() - 50_000, parts: [{ type: 'steps', count: 3, seconds: 9 }, { type: 'text', text: 'Üç dosya değişti, testlerin hepsi geçti.' }] },
-  ];
+    { id: 'm4', role: 'assistant', at: Date.now() - 50_000, parts: [{ type: 'steps', count: 3, seconds: 9, steps: didIn('m4').slice(8, 11) }, { type: 'text', text: 'Üç dosya değişti, testlerin hepsi geçti.' }, { type: 'image', name: 'sonuc.png', messageId: 'm4', n: 0 }] },
+  ]);
   sessionTalk.set(sessionId, messages);
   return messages;
 };
@@ -227,12 +248,41 @@ const setStatus = (sessionId: string, status: string) => {
   showSessions(hosts.map((host) => ({ ...host, sessions: host.sessions.map((row) => (row.id === sessionId ? { ...row, status, step: undefined, updatedAt: Date.now() } : row)) })));
   showWatched();
 };
+/** An answer told while it is written, as a computer with `sessionLive` does. */
+const stream = async (sessionId: string, id: string) => {
+  const messages = saidIn(sessionId);
+  const answer = { id, role: 'assistant' as const, at: Date.now(), parts: [] as Part[] };
+  messages.push(answer);
+  const tell = (parts: Part[], patch: Patch) => {
+    answer.parts = parts;
+    if (watched?.sessionId === sessionId) show({ type: 'session.live', ...watched, messageId: id, at: answer.at, ...patch });
+  };
+  const at = (count: number, steps: Row[]): Part & { type: 'steps' } => ({ type: 'steps', count, seconds: count * 2, steps });
+  const test = rowOf(id, 0, 'Testleri çalıştırıyor', { status: 'running', seconds: undefined, hasOutput: true });
+  tell([at(1, [test])], { keep: 0, parts: [at(1, [test])] });
+  await pause(3000);
+  const rows = [{ ...test, status: 'done' as const, seconds: 3 }, rowOf(id, 1, 'Tasarım yardımcısı', { status: 'running', child: 'ses_1a', note: 'Satır aralığını düzenliyor' })];
+  tell([at(2, rows)], { keep: 1, steps: { count: 2, seconds: 4, keep: 0, steps: rows }, parts: [] });
+  await pause(3000);
+  const done = at(2, rows.map((row) => ({ ...row, status: 'done' as const })));
+  tell([done, { type: 'text', text: 'Akan cevap:' }], { keep: 1, steps: { count: 2, seconds: 4, keep: 0, steps: done.steps ?? [] }, parts: [{ type: 'text', text: 'Akan cevap:' }] });
+  let text = 'Akan cevap:';
+  for (let word = 1; word <= 80; word += 1) {
+    await pause(100);
+    text += ` kelime${word}`;
+    tell([done, { type: 'text', text }], { keep: 2, append: ` kelime${word}`, parts: [] });
+  }
+};
 const writeTo = async (sessionId: string, id: string, text: string) => {
   const messages = saidIn(sessionId);
   if (messages.some((message) => message.id === id)) return;
   messages.push({ id, role: 'user', at: Date.now(), text, files: [] });
   setStatus(sessionId, 'running');
   if (text === 'uzun') return;
+  if (text === 'akan') {
+    await stream(sessionId, `${id}a`);
+    return setStatus(sessionId, 'done');
+  }
   await Bun.sleep(2500);
   messages.push({ id: `${id}a`, role: 'assistant', at: Date.now(), parts: [{ type: 'steps', count: 2, seconds: 3 }, { type: 'text', text: `Tamam: ${text}` }] });
   setStatus(sessionId, 'done');
@@ -266,14 +316,14 @@ const reset = () => {
   show({ type: 'history', lines: talk });
 };
 /** Shows the owner's face, or a stranger's, to the simulator whose id is in `VEGA_SIMULATOR`. */
-const face = async (result: 'match' | 'nomatch') => {
-  const device = process.env.VEGA_SIMULATOR;
-  if (!device) return;
-  const notify = (...args: string[]) => Bun.$`xcrun simctl spawn ${device} notifyutil ${args}`.quiet();
-  await notify('-s', 'com.apple.BiometricKit.enrollmentChanged', '1');
-  await notify('-p', 'com.apple.BiometricKit.enrollmentChanged');
-  await notify('-p', `com.apple.BiometricKit_Sim.pearl.${result}`);
+const simulate = async (...args: string[]) => {
+  if (process.env.VEGA_SIMULATOR) await Bun.$`xcrun simctl spawn ${process.env.VEGA_SIMULATOR} notifyutil ${args}`.quiet();
 };
+const enrollFace = async () => {
+  await simulate('-s', 'com.apple.BiometricKit.enrollmentChanged', '1');
+  await simulate('-p', 'com.apple.BiometricKit.enrollmentChanged');
+};
+const face = (result: 'match' | 'nomatch') => simulate('-p', `com.apple.BiometricKit_Sim.pearl.${result}`);
 // The computer has chats only after the scene `chats`; before it, it is one that does not know them.
 let activeChat = '';
 const chats = new Map<string, Chat & { lines: Line[] }>();
@@ -341,7 +391,15 @@ const scenes = {
   sessionPermission: () => waitsFor([{ ...pending.get('izin')!, jobId: 'wait_0', approvalType: undefined }]),
   sessionTwo: () => waitsFor([questions.get('choice')!, { ...pending.get('izin')!, jobId: 'wait_1', approvalType: undefined }]),
   notices: () => { reset(); phoneNotices = true; setState('asleep'); showNotices(); },
-  noticesOver: () => { phoneNotices = false; reset(); },
+  // As if the computer had just started, whatever the tests before left behind.
+  fresh: () => {
+    [hasChats, isLineCut, phoneNotices, nap, watched, activeChat, hosts] = [true, false, false, null, null, '', []];
+    [chats, opened, sessionTalk].forEach((map) => map.clear());
+    napNoteIds = [];
+    mutedSessions = [];
+    setState('asleep');
+    reset();
+  },
   noticePermission: () => {
     waitsFor([{ ...pending.get('izin')!, jobId: 'wait_0', approvalType: undefined }]);
     return notify({ title: 'Ödeme ekranı düzeni', body: 'İznini bekliyor: Eski yedekleri sil', data: { kind: 'permission', hostId: 'a', sessionId: 'wait_0', itemId: 'p1' } });
@@ -377,6 +435,7 @@ const scenes = {
   chatResult: () => { chats.get('c2')!.state = 'idle'; show(chatList()); notice('c2', 'result', RESULT); },
   chatApproval: () => { chats.get('c4')!.state = 'waiting'; show(chatList()); notice('c4', 'approval', 'Eski yedekleri sil'); },
   spokenYes: () => show({ type: 'approve.request', itemId: mailId }),
+  'face-enrolled': enrollFace,
   'face-match': () => face('match'),
   'face-nomatch': () => face('nomatch'),
   done: () => { reset(); show({ type: 'work', cards: [finished()] }); show({ type: 'history', lines: [...talk, { id: 'k3', role: 'vega', source: 'manager', text: RESULT, final: true, at: Date.now() }] }); },
@@ -505,6 +564,17 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
     case 'session.unwatch':
       watched = null;
       return;
+    case 'session.step': {
+      const { hostId = '', sessionId = '', messageId = '', stepId = '', part = 'output', file, from = 0 } = message;
+      const whole = part === 'diff' ? diffLines.join('\n') : OUTPUT;
+      const next = from + PAGE < whole.length ? from + PAGE : null;
+      return send({ type: 'session.step', hostId, sessionId, messageId, stepId, part, file, from, ok: true, text: whole.slice(from, from + PAGE), next, ...(part === 'diff' ? { path: 'Sources/OdemeEkrani.swift' } : { command: 'swift test --filter Odeme' }) });
+    }
+    case 'session.image': {
+      const { hostId = '', sessionId = '', messageId = '', n = 0 } = message;
+      const item = mediaOf('image')[messageId === 'm4' ? 1 : 0];
+      return send({ type: 'session.image', hostId, sessionId, messageId, n, ok: Boolean(item), item, ...(!item && { message: 'Bu dosya artık yok.' }) });
+    }
     case 'session.send': {
       const { hostId = '', sessionId = '', messageId = '', text } = message;
       if (text === 'olmaz') return send({ type: 'session.done', hostId, sessionId, action: 'send', messageId, ok: false, message: 'Oturum bu mesajı almadı.' });

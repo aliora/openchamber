@@ -54,6 +54,49 @@ final class SessionOutbox {
     }
 }
 
+/// What a step printed, or what it changed in one file, read a page at a time.
+@MainActor @Observable
+final class StepPages: Identifiable {
+    let step: SessionStep
+    /// Nil for the output.
+    let file: Int?
+    private(set) var text = ""
+    private(set) var command: String?
+    private(set) var problem: String?
+    private(set) var isLoading = false
+    private(set) var hasMore = true
+    @ObservationIgnored private var next = 0
+    @ObservationIgnored private let ask: (Int) -> Bool
+
+    init(step: SessionStep, file: Int?, ask: @escaping (Int) -> Bool) {
+        (self.step, self.file, self.ask) = (step, file, ask)
+        load()
+    }
+
+    func load() {
+        guard hasMore, !isLoading else { return }
+        isLoading = ask(next)
+        problem = isLoading ? nil : "Bağlantı yok."
+    }
+
+    func lineCameBack() {
+        guard isLoading || problem != nil else { return }
+        isLoading = false
+        load()
+    }
+
+    func receive(_ answer: StepAnswer) {
+        guard isLoading, answer.messageId == step.messageId, answer.stepId == step.id, answer.part == (file == nil ? "output" : "diff"),
+              file == nil || answer.file == file, answer.from == next else { return }
+        isLoading = false
+        guard answer.ok else { return problem = answer.message ?? "Okunamadı." }
+        text += answer.text ?? ""
+        if let command = answer.command, !command.isEmpty { self.command = command }
+        hasMore = answer.next != nil
+        next = answer.next ?? next
+    }
+}
+
 /// A session opened as a full screen: both sides of its talk, and what the user writes to it. None of it is Vega's chat.
 @MainActor @Observable
 final class SessionChat {
@@ -67,6 +110,10 @@ final class SessionChat {
     private(set) var isStopping = false
     private(set) var problem: String?
     var cameFromList = false
+    /// The step the user looks into.
+    var pages: StepPages?
+    private(set) var images: [SessionImage: Result<MediaItem, ImageProblem>] = [:]
+    @ObservationIgnored private var askedImages: Set<SessionImage> = []
     @ObservationIgnored private let outbox: SessionOutbox
     @ObservationIgnored private let send: (ClientMessage) -> Bool
 
@@ -108,9 +155,20 @@ final class SessionChat {
     func lineCameBack() {
         isStopping = false
         panel.lineCameBack()
+        pages?.lineCameBack()
+        for image in askedImages { _ = send(.showImage(place, image)) }
     }
 
     func close() { _ = send(.unwatchSession) }
+
+    func look(into step: SessionStep, file: Int? = nil) {
+        pages = StepPages(step: step, file: file) { [send, place] in send(.readStep(place, step, file: file, from: $0)) }
+    }
+
+    func load(_ image: SessionImage) {
+        guard images[image] == nil, askedImages.insert(image).inserted else { return }
+        _ = send(.showImage(place, image))
+    }
 
     func receive(_ detail: SessionDetail) {
         guard detail.place == place else { return }
@@ -123,10 +181,31 @@ final class SessionChat {
         outbox.shown(messages, in: place, isRunning: isRunning)
     }
 
+    func receive(_ patch: SessionPatch) {
+        guard patch.place == place, let messages else { return }
+        guard let next = messages.applying(patch) else { return panel.refresh() }
+        (self.messages, readAt) = (next, .now)
+    }
+
+    func receive(_ answer: StepAnswer) {
+        if answer.hostId == place.hostId, answer.sessionId == place.sessionId { pages?.receive(answer) }
+    }
+
+    func receive(_ answer: ImageAnswer) {
+        guard answer.hostId == place.hostId, answer.sessionId == place.sessionId else { return }
+        let image = SessionImage(messageId: answer.messageId, n: answer.n)
+        askedImages.remove(image)
+        images[image] = answer.item.map { .success($0) } ?? .failure(ImageProblem(text: answer.message ?? "Görsel açılamadı."))
+    }
+
     func receive(_ done: SessionDone) {
         guard done.action == "stop", done.hostId == place.hostId, done.sessionId == place.sessionId, !done.ok else { return }
         (isStopping, problem) = (false, done.message ?? "Oturum durdurulamadı.")
     }
+}
+
+struct ImageProblem: Error, Equatable {
+    let text: String
 }
 
 /// Each opening is its own screen.
