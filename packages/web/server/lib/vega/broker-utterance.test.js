@@ -1463,6 +1463,45 @@ describe('a question Vega asks', () => {
     expect(env.brain.sent).toEqual([]);
   });
 
+  it('is followed word by word by a client that asks for it, and as before by one that does not', async () => {
+    const env = await setup({ capabilities: APP });
+    inPanel(env, {});
+    const summary = env.hosts.getJson.getMockImplementation();
+    const key = `sk-${'a1B2'.repeat(8)}`;
+    const step = { type: 'tool', id: 't1', name: 'Bash', time: { created: 2, completed: 9 }, state: { status: 'completed', input: { command: 'ls' }, content: [{ type: 'text', text: key }] } };
+    const records = [
+      { id: 'msg_1', type: 'user', time: { created: 1 }, text: 'Başla' },
+      { id: 'msg_2', type: 'assistant', time: { created: 2 }, content: [step] },
+    ];
+    env.hosts.getJson.mockImplementation(async (host, route) => {
+      if (route.endsWith('/message/msg_2')) return { data: records[1] };
+      return route.includes('/message?') ? { data: records.toReversed(), cursor: { next: null } } : summary(host, route);
+    });
+    const old = new Client();
+    env.broker.attachClient(old);
+    old.say({ type: 'hello', clientId: 'old', platform: 'ios', capabilities: APP });
+    const place = { hostId: 'local', sessionId: 'ses_x' };
+    expect(env.client.of('state').at(-1).sessionLive).toBe(true);
+    env.client.say({ type: 'session.watch', ...place, live: true });
+    old.say({ type: 'session.watch', ...place });
+    await vi.waitFor(() => expect(old.of('session').at(-1)?.messages.at(-1).parts).toEqual([{ type: 'steps', count: 1, seconds: 0 }]));
+    await vi.waitFor(() => expect(env.client.of('session').at(-1)?.messages.at(-1).parts[0].steps).toEqual([expect.objectContaining({ id: 't1', messageId: 'msg_2', hasOutput: true })]));
+    const tell = (type, data) => env.emit({ type: `session.text.${type}`, created: 5, data: { sessionID: 'ses_x', assistantMessageID: 'msg_2', ordinal: 0, ...data } });
+    tell('started');
+    tell('delta', { delta: `Anahtar ${key.slice(0, 12)}` });
+    await vi.waitFor(() => expect(env.client.of('session.live').at(-1)).toMatchObject({ ...place, messageId: 'msg_2', keep: 1, parts: [{ type: 'text', text: 'Anahtar' }] }));
+    tell('delta', { delta: `${key.slice(12)} bu ` });
+    await vi.waitFor(() => expect(env.client.of('session.live').at(-1)).toMatchObject({ keep: 2, append: ' *** bu' }));
+    env.client.say({ type: 'session.step', ...place, messageId: 'msg_2', stepId: 't1', part: 'output' });
+    await vi.waitFor(() => expect(env.client.of('session.step').at(-1)).toMatchObject({ ok: true, command: 'ls', text: '***', next: null }));
+    env.client.say({ type: 'session.unwatch' });
+    const sent = env.client.of('session.live').length;
+    tell('delta', { delta: 've sonrası ' });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(env.client.of('session.live')).toHaveLength(sent);
+    expect(old.of('session.live')).toEqual([]);
+  });
+
   it('of a job is answered from the session list and leaves its card', async () => {
     const fields = FIELDS.slice(0, 1);
     const env = await askedByJob(fields);

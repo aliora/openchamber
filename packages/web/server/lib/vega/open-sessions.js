@@ -1,10 +1,37 @@
+import { createLiveTurn, createOpenRuns, livePatch } from './session-live.js';
+
 const GROUP_MS = 300;
-// A message that arrived, a turn that began or ended, a question or a permission: never the text while it is written.
+const LIVE_MS = 100;
+const REREAD_MS = 1000;
+// More than this still on its way to a client means a slow line: the next words wait and go together.
+const MAX_WAITING_BYTES = 256 * 1024;
+// A message that arrived, a turn that began or ended, a question or a permission.
 const CHANGES = /^(?:session\.(?:execution|inbox)|form|permission)\./;
 
-/** Keeps the one session each client has open up to date: `read` runs again when that session changes. */
-export function createOpenSessions({ read, send, timers = globalThis }) {
+/**
+ * Keeps the one session each client has open up to date. `read` runs again when that session changes; for a client
+ * that asked for `live`, what is written in between is sent as it comes.
+ */
+export function createOpenSessions({ read, send, describe, timers = globalThis, now = Date.now, logger = console }) {
   const watched = new Map();
+  const openRuns = createOpenRuns();
+
+  const readOnce = async (ws, watch) => {
+    watch.live?.beginRead();
+    const { turn, isStopped, ...session } = await read(ws, watch.place, { live: Boolean(watch.live) });
+    if (watched.get(ws) !== watch) return;
+    if (watch.live && turn) {
+      watch.live.read(turn, !watch.isStale && !watch.timer);
+      watch.isStopped = isStopped;
+      const answer = watch.live.answer(isStopped);
+      const older = session.messages.at(-1)?.role === 'assistant' ? session.messages.slice(0, -1) : session.messages;
+      if (answer) session.messages = [...older, answer];
+      watch.sent = answer;
+      watch.sentAt = now();
+      watch.isRead = true;
+    }
+    send(ws, session);
+  };
 
   const refresh = async (ws, watch) => {
     if (watch.isReading) {
@@ -12,44 +39,103 @@ export function createOpenSessions({ read, send, timers = globalThis }) {
       return;
     }
     watch.isReading = true;
-    do {
-      watch.isStale = false;
-      const session = await read(ws, watch.place);
-      if (watched.get(ws) === watch) send(ws, session);
-    } while (watch.isStale && watched.get(ws) === watch);
-    watch.isReading = false;
+    try {
+      do {
+        watch.isStale = false;
+        await readOnce(ws, watch);
+      } while (watch.isStale && watched.get(ws) === watch);
+    } catch (error) {
+      logger.warn('[vega] open session was not read:', error.message);
+    } finally {
+      watch.isReading = false;
+    }
   };
 
   const close = (ws) => {
-    timers.clearTimeout(watched.get(ws)?.timer);
+    const watch = watched.get(ws);
+    timers.clearTimeout(watch?.timer);
+    timers.clearTimeout(watch?.liveTimer);
     watched.delete(ws);
   };
 
-  const changed = (matches) => {
+  const readSoon = (ws, watch, delay) => {
+    const at = now() + delay;
+    if (watch.timer && watch.readAt <= at) return;
+    timers.clearTimeout(watch.timer);
+    watch.readAt = at;
+    watch.timer = timers.setTimeout(() => {
+      watch.timer = null;
+      void refresh(ws, watch);
+    }, delay);
+  };
+
+  const sendSoon = (ws, watch) => {
+    if (watch.liveTimer) return;
+    const wait = ws.bufferedAmount > MAX_WAITING_BYTES ? LIVE_MS : Math.max(0, watch.sentAt + LIVE_MS - now());
+    watch.liveTimer = timers.setTimeout(() => {
+      watch.liveTimer = null;
+      // The first reading brings all of it.
+      if (!watch.isRead) return;
+      if (ws.bufferedAmount > MAX_WAITING_BYTES) {
+        sendSoon(ws, watch);
+        return;
+      }
+      const answer = watch.live.answer(watch.isStopped);
+      const patch = answer && livePatch(watch.sent, answer);
+      if (!patch) return;
+      send(ws, { type: 'session.live', ...watch.place, ...patch });
+      watch.sent = answer;
+      watch.sentAt = now();
+    }, wait);
+  };
+
+  const each = function* each(hostId, sessionId) {
     for (const [ws, watch] of watched) {
-      if (!matches(watch.place) || watch.timer) continue;
-      watch.timer = timers.setTimeout(() => {
-        watch.timer = null;
-        void refresh(ws, watch);
-      }, GROUP_MS);
+      if (watch.place.hostId === hostId && (sessionId === undefined || watch.place.sessionId === sessionId)) yield [ws, watch];
     }
   };
 
   return {
-    open(ws, { hostId, sessionId }) {
+    open(ws, { hostId, sessionId, live = false }) {
       const current = watched.get(ws);
-      if (current?.place.hostId === hostId && current.place.sessionId === sessionId) return refresh(ws, current);
+      if (current?.place.hostId === hostId && current.place.sessionId === sessionId && Boolean(current.live) === live) return refresh(ws, current);
       close(ws);
-      const watch = { place: { hostId, sessionId }, timer: null, isReading: false, isStale: false };
+      const watch = {
+        place: { hostId, sessionId },
+        live: live ? createLiveTurn(describe, openRuns.of(hostId, sessionId)) : null,
+        sent: null,
+        sentAt: 0,
+        timer: null,
+        liveTimer: null,
+        isRead: false,
+        isReading: false,
+        isStale: false,
+      };
       watched.set(ws, watch);
       return refresh(ws, watch);
     },
     close,
-    onEvent(hostId, sessionId, type) {
-      if (CHANGES.test(type)) changed((place) => place.hostId === hostId && place.sessionId === sessionId);
+    onEvent(hostId, sessionId, { type, data = {}, created = now() }) {
+      openRuns.onEvent(hostId, sessionId, { type, data });
+      const isChange = CHANGES.test(type);
+      for (const [ws, watch] of each(hostId, sessionId)) {
+        if (isChange) {
+          watch.live?.fallBehind();
+          readSoon(ws, watch, GROUP_MS);
+        }
+        const effect = watch.live?.onEvent({ type, data, created });
+        if (effect === 'unknown') readSoon(ws, watch, REREAD_MS);
+        if (effect === 'changed') sendSoon(ws, watch);
+      }
     },
     /** What happened while a machine was away is not told again, so its open sessions are read again. */
-    hostChanged: (hostId) => changed((place) => place.hostId === hostId),
+    hostChanged(hostId) {
+      openRuns.forget(hostId);
+      for (const [ws, watch] of each(hostId)) {
+        watch.live?.forget();
+        readSoon(ws, watch, GROUP_MS);
+      }
+    },
     dispose() {
       for (const ws of [...watched.keys()]) close(ws);
     },

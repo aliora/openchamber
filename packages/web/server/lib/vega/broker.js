@@ -20,7 +20,7 @@ import { createJobSteps } from './job-steps.js';
 import { NOTHING_NEW_LINE, createNap, napLine, wakeSummary } from './nap.js';
 import { NOTES_FULL_LINE, createNapNotes, lateNotes, notesTask, openingLine, unreadLine } from './nap-notes.js';
 import { sleepOrder, takeSleep, wakeOrder } from './nap-words.js';
-import { mediaKindOf, mediaPathsIn, mediaUrl, resolveMediaFile, takeFiles } from './media.js';
+import { mediaKindOf, mediaPathsIn, mediaUrl, plainPath, resolveMediaFile, takeFiles } from './media.js';
 import { createMediaStore } from './media-store.js';
 import { createNarrator as createDefaultNarrator } from './narrator.js';
 import { formatAutoApproval, formatAutoApprovalGroup, formatPermission, formatQuestion } from './narrator-phrases.js';
@@ -156,6 +156,7 @@ const MAX_SHOWN_FILES = 20;
 const MAX_PAGE_IMAGES = 20;
 // A drawing or page kept as a file is shown as what it draws, not as its source.
 const PAGE_FILE_TYPES = new Set(['text/html', 'image/svg+xml']);
+const ATTACHMENT_ROUTE = /^\/api\/session\/([\w-]+)\/attachment\/[\w.-]+$/;
 const OPENCHAMBER_TOOL = /(?:^|_)openchamber$/;
 const fileOpenedBy = (toolName, input = {}) => {
   const file = input.action === 'file.open' && OPENCHAMBER_TOOL.test(toolName ?? '') ? (input.parameters?.path ?? input.path) : null;
@@ -337,6 +338,7 @@ export function createBroker({
       napNotes: true,
       sessionPanel: true,
       sessions: true,
+      sessionLive: true,
       phoneNotices: Boolean(phoneNotices),
       voiceAvailable,
       voiceEngine: engine,
@@ -2792,7 +2794,22 @@ export function createBroker({
     return maskSecrets([speech, screen].filter(Boolean).join('\n\n'));
   };
 
-  const describePanel = { row: describeRow, pending: panelItem, line: shownLine, text: wholeText, prompt: maskSecrets };
+  const describePanel = {
+    row: describeRow,
+    pending: panelItem,
+    line: shownLine,
+    text: wholeText,
+    prompt: maskSecrets,
+    step: (toolName, input) => stepText(toolName, input, hosts.list()),
+    files: (text) => (media ? takeFiles(text).files.map(({ file, caption }) => ({ file, name: maskSecrets(caption ?? file.split(/[\\/]/).at(-1)) })) : []),
+  };
+
+  /** A picture of a session: one sent with its prompt, which its own machine keeps, or a file on that machine. */
+  const showSessionImage = (hostId, sessionId, { file, name }) => {
+    const isKept = ATTACHMENT_ROUTE.exec(file)?.[1] === encodeURIComponent(sessionId);
+    if (isKept) return media?.registerAttachment(hostId, file, name);
+    return file.startsWith('/api/') ? null : media?.register(hostId, plainPath(file));
+  };
 
   const phoneNotices = sendPhonePush
     ? createPhoneNotices({
@@ -2825,12 +2842,13 @@ export function createBroker({
       rowOf: panelRow,
       describe: describePanel,
       device: deviceOf(ws),
+      showImage: showSessionImage,
       reply: (message, pending) => replyFromPanel(ws, message, pending),
     });
 
   const openSession = async (ws, { hostId, sessionId }) => send(ws, await panelFor(ws).read({ hostId, sessionId }));
 
-  const openSessions = createOpenSessions({ read: (ws, place) => panelFor(ws).readChat(place), send, timers });
+  const openSessions = createOpenSessions({ read: (ws, place, options) => panelFor(ws).readChat(place, options), send, describe: describePanel, now, timers, logger });
 
   const answerSession = async (ws, message) => {
     send(ws, await panelFor(ws).answer(message));
@@ -3072,7 +3090,7 @@ export function createBroker({
     if (event?.type) {
       sessionList.onEvent(hostId, event);
       phoneNotices?.onEvent(hostId, event);
-      openSessions.onEvent(hostId, sessionId, event.type);
+      openSessions.onEvent(hostId, sessionId, event);
     }
     if (event?.type && sessionId) followWork(hostId, sessionId, { type: event.type, data });
     const parentId = event?.type === 'session.created' ? (data.info?.parentID ?? data.parentID) : undefined;
@@ -3337,10 +3355,16 @@ export function createBroker({
         void answerSession(ws, message);
         return;
       case 'session.watch':
-        void openSessions.open(ws, message);
+        void openSessions.open(ws, { ...message, live: message.live === true });
         return;
       case 'session.unwatch':
         openSessions.close(ws);
+        return;
+      case 'session.step':
+        void panelFor(ws).readStep(message).then((detail) => send(ws, detail));
+        return;
+      case 'session.image':
+        void panelFor(ws).readImage(message).then((image) => send(ws, image));
         return;
       case 'session.send':
         void panelFor(ws).send(message).then((done) => send(ws, done));

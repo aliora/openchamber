@@ -66,4 +66,42 @@ describe('a session as a chat', () => {
     expect(messages).toEqual([expect.objectContaining({ id: 'msg_2', parts: [text(huge)] })]);
     expect(hasOlder).toBe(true);
   });
+
+  describe('for a client that draws its steps', () => {
+    const words = { ...plain, files: (value) => [...value.matchAll(/!\[(\w+)\]\(([^)]+)\)/g)].map(([, name, file]) => ({ name, file })), step: (name) => (name === 'Hidden' ? null : `${name} çalışıyor`) };
+    const call = (id, name = 'Bash', state = {}) => ({ type: 'tool', id, name, time: { created: 0, completed: 1000 }, state: { status: 'completed', input: {}, ...state } });
+    const rich = (records, options) => toTranscript(records, words, 'claude', { rich: true, ...options });
+
+    it('names every step, and counts only what it shows', () => {
+      const [answer] = rich([said('msg_1', [call('t1'), call('t2', 'Hidden')]), said('msg_2', [call('t3'), text('Bitti.')])]);
+      expect(answer.parts).toEqual([{ type: 'steps', count: 2, seconds: 2, steps: [expect.objectContaining({ id: 't1', messageId: 'msg_1' }), expect.objectContaining({ id: 't3', messageId: 'msg_2' })] }, text('Bitti.')]);
+      expect(rich([said('msg_1', [call('t2', 'Hidden')])])).toEqual([]);
+    });
+
+    it('tells the pictures of both sides by their place, never by their path', () => {
+      const files = [{ name: 'plan.pdf', mime: 'application/pdf' }, { name: 'a.png', mime: 'image/png', source: { uri: '/api/session/s/attachment/f' } }];
+      const [prompt, answer] = rich([user('msg_1', 'Bak', { files }), said('msg_2', [text('Biri ![bir](/x/1.png)'), text('![iki](/x/2.png)')])]);
+      expect(prompt).toMatchObject({ files: ['plan.pdf', 'a.png'], images: [{ n: 1, name: 'a.png' }] });
+      expect(answer.parts.filter(({ type }) => type === 'image')).toEqual([{ type: 'image', name: 'bir', messageId: 'msg_2', n: 0 }, { type: 'image', name: 'iki', messageId: 'msg_2', n: 1 }]);
+      expect(toTranscript([user('msg_1', 'Bak', { files })], plain)[0].images).toBeUndefined();
+    });
+
+    it('shows only so many changes in the chat itself', () => {
+      const edits = Array.from({ length: 70 }, (_, index) => call(`t${index}`, 'Edit', { input: { file_path: '/a.js', old_string: 'a', new_string: 'b' } }));
+      const { steps } = rich([said('msg_1', edits)])[0].parts[0];
+      expect(steps[59].diffs[0].lines).toEqual(['-a', '+b']);
+      expect(steps[60].diffs[0]).toMatchObject({ lines: [], count: 2, additions: 1 });
+    });
+  });
+
+  it('holds back the last word of a text that is still written', () => {
+    const open = { time: { created: 2 } };
+    expect(toTranscript([said('msg_1', [text('Önce'), step(1), text('sonra bu')], open)], plain)[0].parts).toEqual([text('Önce'), { type: 'steps', count: 1, seconds: 1 }, text('sonra ')]);
+    expect(toTranscript([said('msg_1', [text('yarım')], open)], plain)).toEqual([]);
+  });
+
+  it('says that a turn was stopped before its first word', () => {
+    expect(toTranscript([user('msg_1', 'Dur')], plain, 'claude', { isStopped: true }).at(-1)).toMatchObject({ role: 'assistant', parts: [{ type: 'stopped' }] });
+    expect(toTranscript([user('msg_1', 'Dur'), said('msg_2', [text('Tamam')])], plain, 'claude', { isStopped: true }).at(-1).parts).toEqual([text('Tamam')]);
+  });
 });

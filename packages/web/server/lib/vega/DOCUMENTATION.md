@@ -265,6 +265,33 @@ A server where a session can also be read as a chat and written to says
   and after a dropped line sends the same id again until it is `ok`. The agent is
   told the device it was written on.
 
+A server that can also tell an answer while it is written, and what its steps did,
+says `sessionLive: true`. A client that sends `session.watch` with `live: true`
+gets the following; one that does not gets what is above, unchanged.
+
+- A `steps` part has `steps`, one row per call: `{id, messageId, kind, text,
+  status: 'running' | 'done' | 'error', seconds?, hasOutput?, diffs?, child?, note?}`.
+  `diffs` is `[{file, additions, deletions, lines, count}]` with the first 12
+  lines; `child` is the session the call opened on the same machine. Calls the
+  user has no use for have no row and are not counted.
+- An `image {name, messageId, n}` part follows the text that names it, and a
+  prompt has `images [{n, name}]` next to `files`.
+- `session.live {hostId, sessionId, messageId, at, keep, append?, steps?, parts}`
+  changes the last message, at most every 100 ms. Its first `keep` parts stay,
+  `append` continues the text of the last of these, `steps {count, seconds, keep,
+  steps}` replaces its rows after its own first `keep`, and `parts` follow. A
+  `messageId` the client does not show last begins a new assistant message. When
+  `keep` does not fit what it shows, the client watches again.
+- `session.step {hostId, sessionId, messageId, stepId, part: 'output' | 'diff',
+  file, from}` is answered with the same keys and `ok`, `text`, `next` (where the
+  next page starts, or null) and `command` or `path`; or `ok: false` and
+  `message`. An answer is at most 64 KB.
+- `session.image {hostId, sessionId, messageId, n}` is answered with `item`, a
+  file as in `media`, or `ok: false` and `message`.
+
+The last word of a text that is still open is held back in every form, so half of
+a key never leaves the server.
+
 A client that draws questions sends `capabilities: ['questions']`. After `hello`,
 on a change of chat and whenever it changes it gets `question {item}`, what Vega
 itself asks in the active chat, or `null`. The item has `jobId: 'vega'`, `kind:
@@ -1178,11 +1205,15 @@ work in an `AsyncLocalStorage` scope, and whatever it starts writes to its own
 chat. The price is that something long-lived created inside a scope (the call,
 its timers, a socket) would inherit it, so those are started in `desk.outside`.
 
-### Why a watched session is read again and not followed event by event
+### Why a watched session is read again next to its events
 
-The events of a machine differ by engine and are not repeated after a drop, so a
-client that built the chat from them would show gaps that nobody notices. Each
-change makes `open-sessions.js` read the last messages again from the session's own
+The events of a machine are not repeated after a drop, so a client that built the
+chat from them alone would show gaps that nobody notices. Each change makes `open-sessions.js` read the last messages again from the session's own
 machine, and the phone replaces what it shows. Changes within 300 ms share one
-read. The price is that a long answer appears when it is finished and not while
-it is written; live text can be sent next to this without changing it.
+read. In between, `session-live.js` joins the events to the last reading. Text only
+grows and a step only moves on, so of the two the one that knows more of an item
+is right, and an event told twice changes nothing. What it cannot place asks for a
+new reading. The phone never sees raw events, only what `livePatch` finds
+different from the last thing it was sent. The price is that MAIN keeps the open
+answer of each watched session, and the open sentence of every running one, in
+memory.

@@ -10,6 +10,7 @@ import { describeMedia, textProblem } from './media-info.js';
 import { isDeniedPath } from './read-tools.js';
 
 const MAX_KEPT_BYTES = 1024 * 1024 * 1024;
+const MAX_ATTACHMENTS = 500;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
 export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 const ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -23,7 +24,7 @@ export class MediaError extends Error {
 }
 
 const gone = () => new MediaError(410, 'gone', 'Bu dosya artık yok.');
-const rawRoute = (entry) => `/api/fs/raw?${new URLSearchParams({ path: entry.path, directory: entry.root })}`;
+const rawRoute = (entry) => entry.route ?? `/api/fs/raw?${new URLSearchParams({ path: entry.path, directory: entry.root })}`;
 const baseName = (file) => String(file).split(/[\\/]/).at(-1);
 
 /** A name that is safe on every disk and in a prompt, with its ending kept. */
@@ -59,6 +60,7 @@ export function createMediaStore({ dir, hosts, locate, maxKeptBytes = MAX_KEPT_B
   const uploading = new Map();
   /** The state of a text file, by id, in which no key was found. */
   const checked = new Map();
+  const attachments = new Map();
   let prunedAt = -Infinity;
 
   const entryFile = (id) => path.join(indexDir, `${id}.json`);
@@ -156,8 +158,9 @@ export function createMediaStore({ dir, hosts, locate, maxKeptBytes = MAX_KEPT_B
     return { size: Number(total) || 0, version: `${total}-${response.headers.get('last-modified') ?? ''}` };
   };
 
-  const readerOf = (entry) => (entry.hostId === LOCAL_HOST_ID ? readLocal(entry.path) : readRemote(entry));
-  const statsOf = (entry) => (entry.hostId === LOCAL_HOST_ID ? localStats(entry) : remoteStats(entry));
+  const isLocalFile = (entry) => entry.hostId === LOCAL_HOST_ID && !entry.route;
+  const readerOf = (entry) => (isLocalFile(entry) ? readLocal(entry.path) : readRemote(entry));
+  const statsOf = (entry) => (isLocalFile(entry) ? localStats(entry) : remoteStats(entry));
 
   const locateFile = async (hostId, file) => {
     if (hostId === LOCAL_HOST_ID) {
@@ -177,6 +180,20 @@ export function createMediaStore({ dir, hosts, locate, maxKeptBytes = MAX_KEPT_B
     checked.set(entry.id, stats.version);
   };
 
+  const add = async (entry) => {
+    const stats = await statsOf(entry);
+    await refuseKeys(entry, stats);
+    Object.assign(entry, { size: stats.size }, await describeMedia({ name: entry.name, size: stats.size, read: readerOf(entry) }));
+    await save(entry);
+    void pruneQuietly();
+    return { item: itemOf(entry), version: stats.version };
+  };
+  const refusal = (error) => {
+    if (error instanceof MediaError) return { error: error.message.replace(/\.$/, '') };
+    logger.warn('[vega] file was not shown:', error.message);
+    return { error: 'dosya okunamadı' };
+  };
+
   const itemOf = ({ id, kind, name, mime, size, width, height, duration }) => ({ id, kind, name, mime, size, width, height, duration });
 
   return {
@@ -193,18 +210,24 @@ export function createMediaStore({ dir, hosts, locate, maxKeptBytes = MAX_KEPT_B
       try {
         const found = await locateFile(hostId, file);
         if (found.error) return { error: found.error };
-        const entry = { id: crypto.randomUUID(), hostId, path: found.path, root: found.root, name: baseName(found.path) };
-        const stats = await statsOf(entry);
-        await refuseKeys(entry, stats);
-        Object.assign(entry, { size: stats.size }, await describeMedia({ name: entry.name, size: stats.size, read: readerOf(entry) }));
-        await save(entry);
-        void pruneQuietly();
-        return { item: itemOf(entry), path: found.path, version: stats.version };
+        const added = await add({ id: crypto.randomUUID(), hostId, path: found.path, root: found.root, name: baseName(found.path) });
+        return { ...added, path: found.path };
       } catch (error) {
-        if (error instanceof MediaError) return { error: error.message.replace(/\.$/, '') };
-        logger.warn('[vega] file was not shown:', error.message);
-        return { error: 'dosya okunamadı' };
+        return refusal(error);
       }
+    },
+
+    /** The same for a file a session keeps with its prompt, read from its own machine through `route`. */
+    async registerAttachment(hostId, route, name) {
+      const key = `${hostId} ${route}`;
+      if (!attachments.has(key)) {
+        const adding = add({ id: crypto.randomUUID(), hostId, route, name: safeName(name) }).catch(refusal);
+        attachments.set(key, adding);
+        if ((await adding).error) attachments.delete(key);
+        if (attachments.size > MAX_ATTACHMENTS) attachments.delete(attachments.keys().next().value);
+        return adding;
+      }
+      return attachments.get(key);
     },
 
     /** The whole text of a registered file, for one small enough to become a page. */
@@ -226,7 +249,7 @@ export function createMediaStore({ dir, hosts, locate, maxKeptBytes = MAX_KEPT_B
         ...stats,
         async stream({ start, end }) {
           if (stats.size === 0) return Readable.from([]);
-          if (entry.hostId === LOCAL_HOST_ID) return fsSync.createReadStream(entry.path, { start, end });
+          if (isLocalFile(entry)) return fsSync.createReadStream(entry.path, { start, end });
           const response = await openRemote(entry, `bytes=${start}-${end}`);
           // Without a partial answer the bytes would start at the wrong place.
           if (response.status !== 206 && !(start === 0 && end === stats.size - 1)) {
@@ -294,6 +317,7 @@ export function createMediaStore({ dir, hosts, locate, maxKeptBytes = MAX_KEPT_B
 
     async clear() {
       checked.clear();
+      attachments.clear();
       await clearMedia(dir);
       await fs.mkdir(outDir, { recursive: true, mode: 0o700 });
     },

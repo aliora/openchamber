@@ -12,7 +12,7 @@ import { createVegaRuntime } from './runtime.js';
 const GOOD_ORIGIN = 'http://good.test';
 const opened = [];
 
-const start = async ({ authEnabled = false, enabled = false, settingsDelayMs = 0, settings = {}, env = {}, createGemini, dataDir } = {}) => {
+const start = async ({ authEnabled = false, enabled = false, settingsDelayMs = 0, settings = {}, env = {}, createGemini, dataDir, heartbeatMs } = {}) => {
   const server = http.createServer((_req, res) => res.writeHead(404).end());
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { rejectWebSocketUpgrade } = createRequestSecurityRuntime({ readSettingsFromDiskMigrated: async () => ({}) });
@@ -32,15 +32,16 @@ const start = async ({ authEnabled = false, enabled = false, settingsDelayMs = 0
     },
     env,
     createGemini,
+    heartbeatMs,
     logger: { warn: () => {}, info: () => {} },
   });
   opened.push({ server, runtime });
   return `ws://127.0.0.1:${server.address().port}`;
 };
 
-const dial = (url, origin) =>
+const dial = (url, origin, options) =>
   new Promise((resolve) => {
-    const ws = new WebSocket(url, { headers: origin ? { Origin: origin } : {} });
+    const ws = new WebSocket(url, { headers: origin ? { Origin: origin } : {}, ...options });
     const messages = [];
     ws.on('message', (data) => messages.push(JSON.parse(data.toString())));
     ws.on('unexpected-response', (_req, res) => resolve({ status: res.statusCode }));
@@ -124,6 +125,16 @@ describe('createVegaRuntime', () => {
     second.ws.send(JSON.stringify({ type: 'hello', clientId: 'c1', platform: 'web' }));
     await waitFor(() => second.messages.some((message) => message.type === 'state'));
     second.ws.close();
+  });
+
+  it('cuts the line of a client that stopped answering, and keeps one that answers', async () => {
+    const base = await start({ enabled: true, heartbeatMs: 40 });
+    const gone = await dial(`${base}/api/vega/ws`, GOOD_ORIGIN, { autoPong: false });
+    const here = await dial(`${base}/api/vega/ws`, GOOD_ORIGIN);
+    await waitFor(() => gone.ws.readyState === WebSocket.CLOSED);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(here.ws.readyState).toBe(WebSocket.OPEN);
+    here.ws.close();
   });
 
   it('keeps voice off in enterprise mode and says why', async () => {

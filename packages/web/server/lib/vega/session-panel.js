@@ -1,16 +1,19 @@
 import { describeFailure } from './errors.js';
+import { stepDetail } from './session-steps.js';
 import { readTranscript } from './session-transcript.js';
 
 const MAX_LINES = 3;
 const MAX_LINE_CHARS = 600;
 const GONE_LINE = 'Bu istek başka yerden cevaplanmış ya da süresi dolmuş.';
 const MISSING_LINE = 'Bu oturum artık yok.';
+const LOST_AFTER_MS = 10_000;
+const STEP_GONE_LINE = 'Bu adım artık okunamıyor.';
 const MESSAGE_ID = /^msg_[0-9A-Za-z]{1,64}$/;
 
 const clipStart = (text) => (text.length > MAX_LINE_CHARS ? `…${text.slice(1 - MAX_LINE_CHARS)}` : text);
 
 // Reads the session's own machine every time, so an answer given elsewhere is never hidden.
-export function createSessionPanel({ hosts, rowOf, describe, reply, device }) {
+export function createSessionPanel({ hosts, rowOf, describe, reply, device, showImage, now = Date.now }) {
   const readPending = async (hostId, row) => {
     const directory = encodeURIComponent(row.directory);
     const [forms, permissions] = await Promise.all([
@@ -52,10 +55,47 @@ export function createSessionPanel({ hosts, rowOf, describe, reply, device }) {
   const read = readWith(async (hostId, sessionId) => ({ lines: await readLines(hostId, sessionId) }));
 
   /** The session as a whole chat: both sides' last messages in place of the panel's few lines. */
-  const readChat = readWith(async (hostId, sessionId, { directory, engine }) => ({
-    project: directory.split(/[\\/]/).filter(Boolean).at(-1) ?? '',
-    ...(await readTranscript(hosts, hostId, sessionId, describe, engine)),
-  }));
+  const readChat = (place, { live = false } = {}) =>
+    readWith(async (hostId, sessionId, { directory, engine, state, outcome, updatedAt }) => {
+      // A turn stopped before its first word leaves nothing in the history; only the session's state tells.
+      const isStopped = state === 'idle' && (outcome ? outcome === 'interrupted' : now() - updatedAt > LOST_AFTER_MS);
+      const { turn, ...chat } = await readTranscript(hosts, hostId, sessionId, describe, engine, { rich: live, isStopped });
+      return { project: directory.split(/[\\/]/).filter(Boolean).at(-1) ?? '', ...chat, ...(live && { turn, isStopped }) };
+    })(place);
+
+  const readMessage = async ({ hostId, sessionId, messageId }) =>
+    (await hosts.getJson(hostId, `/api/session/${encodeURIComponent(sessionId)}/message/${encodeURIComponent(messageId)}`)).data;
+
+  /** Answers a question about one message of a session the user may open. */
+  const ask = (type, keys, work) => async (message) => {
+    const { hostId, sessionId, messageId } = message;
+    const base = { type, hostId, sessionId, messageId, ...Object.fromEntries(keys.map((key) => [key, message[key]])) };
+    try {
+      if (!(await findRow(message))) return { ...base, ok: false, message: MISSING_LINE };
+      return { ...base, ok: true, ...(await work(message)) };
+    } catch (error) {
+      return { ...base, ok: false, message: error.isShown ? error.message : describeFailure(error.message, { hostLabel: labelOf(hostId) }).line };
+    }
+  };
+  const shown = (line) => Object.assign(new Error(line), { isShown: true });
+
+  /** One page of what a step printed or changed. */
+  const readStep = ask('session.step', ['stepId', 'part', 'file', 'from'], async (message) => {
+    const item = (await readMessage(message))?.content?.find(({ type, id }) => type === 'tool' && id === message.stepId);
+    const detail = item && stepDetail(item, message, describe.prompt);
+    if (!detail) throw shown(STEP_GONE_LINE);
+    return detail;
+  });
+
+  /** A picture sent with a prompt or named in an answer, as a file of Vega's own media. */
+  const readImage = ask('session.image', ['n'], async (message) => {
+    const record = await readMessage(message);
+    const files = record?.type === 'user' ? (record.files ?? []).map(({ name, source }) => ({ name, file: source?.uri })) : (record?.content ?? []).flatMap(({ type, text }) => (type === 'text' ? describe.files(text) : []));
+    const file = files[message.n];
+    const { item, error } = (file?.file && (await showImage?.(message.hostId, message.sessionId, file))) || { error: 'görsel bulunamadı' };
+    if (!item) throw shown(`Görsel açılamadı: ${error}.`);
+    return { item };
+  });
 
   /** Runs `work` on a session the user may open, and says what became of it. */
   const act = async (action, message, work) => {
@@ -103,6 +143,8 @@ export function createSessionPanel({ hosts, rowOf, describe, reply, device }) {
   return {
     read,
     readChat,
+    readStep,
+    readImage,
     send: (message) => act('send', message, send),
     stop: (message) => act('stop', message, stop),
     async answer(message) {

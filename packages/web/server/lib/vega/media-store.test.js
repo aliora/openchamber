@@ -98,6 +98,22 @@ describe('shown files', () => {
     await expect(store.open('../../x')).rejects.toMatchObject({ status: 410 });
   });
 
+  it('shows what a session keeps with its prompt from its own machine, once', async () => {
+    remote.body = PIXEL;
+    const route = '/api/session/ses_1/attachment/f1';
+    const { item } = await store.registerAttachment('msi', route, '../a.png');
+    expect(item).toMatchObject({ kind: 'image', mime: 'image/png', width: 1 });
+    expect(item.name).not.toContain('/');
+    const asked = remote.asked.length;
+    expect((await store.registerAttachment('msi', route, 'a.png')).item.id).toBe(item.id);
+    expect(remote.asked).toHaveLength(asked);
+    expect(await bytes(item.id, 1, 3)).toEqual(PIXEL.subarray(1, 4));
+    // This machine's own sessions keep theirs behind the same route, not at a path.
+    expect((await store.registerAttachment('local', route, 'a.png')).item.kind).toBe('image');
+    remote.body = null;
+    expect((await store.registerAttachment('msi', `${route}2`, 'b.png')).error).toEqual(expect.any(String));
+  });
+
   it('does not follow a link out of the output folder', async () => {
     fs.symlinkSync(put('x.png', PIXEL, root), path.join(store.outDir, 'x.png'));
     expect(await store.register('local', path.join(store.outDir, 'x.png'))).toEqual({ error: 'izinli klasörlerin dışında' });

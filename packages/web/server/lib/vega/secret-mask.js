@@ -15,7 +15,7 @@ const NAMED_SECRET = new RegExp(`(["']?\\b\\w*${SECRET_NAME}["']?\\s*[=:]\\s*["'
 const HEADER_SECRET = /((?:authorization|proxy-authorization)\s*:\s*(?:bearer|basic|token)?\s*|\bbearer\s+)([^\s"',;]+)/gi;
 const FLAG_SECRET = /(--(?:password|passwd|token|secret|api-key|apikey)(?:=|\s+))([^\s"']+)/gi;
 // `postgres://user:pass@host`: the password between the user and the host.
-const URL_CREDENTIALS = /(\b[a-z][a-z0-9+.-]*:\/\/[^:@\s/]*:)[^@\s/]+(@)/gi;
+const URL_CREDENTIALS = /(\b[a-z][a-z0-9+.-]{0,30}:\/\/[^:@\s/]*:)[^@\s/]+(@)/gi;
 // mysql style "-psecret": the value is glued to the flag.
 const GLUED_PASSWORD = /((?:^|\s)-p)([^\s-]\S*)/g;
 

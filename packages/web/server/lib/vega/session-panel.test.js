@@ -20,17 +20,20 @@ const setup = ({ forms = [], permissions = [], rows = [{ id: 'ses_1', directory:
     waiting.forms = [];
     waiting.permissions = [];
   });
+  const showImage = vi.fn(async () => ({ item: { id: 'm-1', kind: 'image' } }));
   const panel = createSessionPanel({
     hosts,
     rowOf: async (_host, sessionId) => {
       if (down) throw new Error('MSI is unreachable: fetch failed');
       return rows.find(({ id }) => id === sessionId) ?? null;
     },
-    describe: { row: () => ({ title: 'Boss tasarımı', status: 'waiting' }), pending: (_host, _session, { kind, id }) => ({ kind, id }), line: (text) => text, text: (text) => text, prompt: (text) => text },
+    describe: { row: () => ({ title: 'Boss tasarımı', status: 'waiting' }), pending: (_host, _session, { kind, id }) => ({ kind, id }), line: (text) => text, text: (text) => text, prompt: (text) => text, step: (name) => name, files: () => [{ name: 'şema', file: '/iş/şema.png' }] },
     reply,
+    showImage,
+    now: () => 100_000,
     device: { app: 'mobile', name: 'Telefon' },
   });
-  return { panel, reply, waiting, hosts };
+  return { panel, reply, waiting, hosts, showImage };
 };
 const HERE = { hostId: 'msi', sessionId: 'ses_1' };
 
@@ -150,5 +153,49 @@ describe('a session opened as a chat', () => {
     const { panel, hosts } = withWords();
     expect(await panel.stop(HERE)).toMatchObject({ action: 'stop', ok: true });
     expect(hosts.interruptSession).toHaveBeenCalledExactlyOnceWith('msi', 'ses_1');
+  });
+
+  it.each([
+    [{ state: 'idle', outcome: 'interrupted' }, true],
+    [{ state: 'idle', updatedAt: 80_000 }, true],
+    // A prompt just sent has no turn yet.
+    [{ state: 'idle', updatedAt: 99_000 }, false],
+    [{ state: 'idle', outcome: 'succeeded' }, false],
+    [{ state: 'running', outcome: 'interrupted' }, false],
+  ])('with %o and no answer is shown as stopped: %s', async (row, isStopped) => {
+    const { panel } = withWords({ rows: [{ id: 'ses_1', directory: '/iş', ...row }] });
+    expect((await panel.readChat(HERE)).messages.at(-1).role).toBe(isStopped ? 'assistant' : 'user');
+  });
+
+  describe('asked for one of its steps or pictures', () => {
+    const withRecord = (record, options) => {
+      const env = withWords(options);
+      const before = env.hosts.getJson.getMockImplementation();
+      env.hosts.getJson.mockImplementation(async (host, route) => (route.endsWith('/message/msg_2') ? { data: record } : before(host, route)));
+      return env;
+    };
+    const step = { ...HERE, messageId: 'msg_2', stepId: 't1', part: 'output' };
+    const call = { type: 'tool', id: 't1', name: 'Bash', state: { status: 'completed', input: { command: 'ls' }, content: [{ type: 'text', text: 'x'.repeat(1024 * 1024) }] } };
+
+    it('sends a page of it at a time', async () => {
+      const { panel } = withRecord({ type: 'assistant', content: [call] });
+      const first = await panel.readStep(step);
+      expect(first).toMatchObject({ type: 'session.step', ...step, ok: true, command: 'ls' });
+      expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(64 * 1024);
+      expect(await panel.readStep({ ...step, from: first.next })).toMatchObject({ ok: true, from: first.next });
+      expect(await panel.readStep({ ...step, stepId: 't9' })).toMatchObject({ ok: false, message: expect.stringContaining('adım') });
+      expect(await panel.readStep({ ...step, sessionId: 'ses_9' })).toMatchObject({ ok: false });
+    });
+
+    it('opens the picture at its place', async () => {
+      const asked = { ...HERE, messageId: 'msg_2', n: 0 };
+      const answer = withRecord({ type: 'assistant', content: [{ type: 'text', text: '![şema](/iş/şema.png)' }] });
+      expect(await answer.panel.readImage(asked)).toMatchObject({ type: 'session.image', ...asked, ok: true, item: { id: 'm-1' } });
+      expect(answer.showImage).toHaveBeenCalledWith('msi', 'ses_1', { name: 'şema', file: '/iş/şema.png' });
+      expect(await answer.panel.readImage({ ...asked, n: 4 })).toMatchObject({ ok: false, message: expect.stringContaining('bulunamadı') });
+      const prompt = withRecord({ type: 'user', files: [{ name: 'a.png', source: { uri: '/api/session/ses_1/attachment/f1' } }] });
+      await prompt.panel.readImage(asked);
+      expect(prompt.showImage).toHaveBeenCalledWith('msi', 'ses_1', { name: 'a.png', file: '/api/session/ses_1/attachment/f1' });
+    });
   });
 });

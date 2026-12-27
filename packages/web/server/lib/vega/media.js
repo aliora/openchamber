@@ -62,7 +62,7 @@ const ATTRIBUTE = /(makine|ad)\s*=\s*"([^"]*)"/gi;
 // The path of a picture on this machine; one on the web stays an ordinary picture of the text.
 const MARKDOWN_IMAGE = /!\[([^\]\n]*)\]\(\s*<?((?:file:\/\/|~\/|\/(?!\/)|[a-z]:[\\/])[^)>\n]+?)>?\s*\)/gi;
 
-const plainPath = (source) => {
+export const plainPath = (source) => {
   const file = source.trim().replace(/^file:\/\//i, '');
   try {
     return source === file ? file : decodeURIComponent(file);

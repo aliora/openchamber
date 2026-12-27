@@ -70,6 +70,7 @@ export function createVegaRuntime({
   isAtComputer,
   platform = process.platform,
   fetchImpl = fetch,
+  heartbeatMs = VEGA_WS_HEARTBEAT_INTERVAL_MS,
   logger = console,
 }) {
   const vegaDir = path.join(dataDir, 'vega');
@@ -273,9 +274,18 @@ export function createVegaRuntime({
   const wsServer = new WebSocketServer({ noServer: true, maxPayload: VEGA_WS_MAX_PAYLOAD_BYTES });
 
   wsServer.on('connection', async (socket) => {
+    // A phone that lost its network says no goodbye; without an answer to a ping its line is cut here.
+    let isAlive = true;
+    socket.on('pong', () => {
+      isAlive = true;
+    });
     const heartbeat = setInterval(() => {
-      if (socket.readyState === 1) socket.ping();
-    }, VEGA_WS_HEARTBEAT_INTERVAL_MS);
+      if (!isAlive) socket.terminate();
+      else if (socket.readyState === 1) {
+        isAlive = false;
+        socket.ping();
+      }
+    }, heartbeatMs);
     socket.on('close', () => clearInterval(heartbeat));
     socket.on('error', () => {});
     // A client says hello as soon as the socket opens, before settings are read and the broker is up.
