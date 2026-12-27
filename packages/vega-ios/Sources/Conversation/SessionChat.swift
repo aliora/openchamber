@@ -19,10 +19,15 @@ final class SessionOutbox {
     }
 
     func prepareFiles(for place: SessionPlace) {
-        if files[place] == nil { files[place] = Outbox(send: upload) }
+        if files[place] == nil { files[place] = newFiles() }
     }
 
+    func newFiles() -> Outbox { Outbox(send: upload) }
+
     func files(for place: SessionPlace) -> Outbox? { files[place] }
+
+    /// What was written before the session was there.
+    func adopt(_ text: String, _ box: Outbox, for place: SessionPlace) { (drafts[place], files[place]) = (text, box) }
 
     /// Sends the draft with its files, once the server has them all. False when a file could not be sent; everything stays then.
     func sendDraft(to place: SessionPlace) async -> Bool {

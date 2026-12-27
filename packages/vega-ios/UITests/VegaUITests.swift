@@ -860,6 +860,95 @@ final class VegaUITests: XCTestCase {
         try show("fresh")
     }
 
+    /// A new session from the + of a machine: what it starts with, the errors, and one session for two taps.
+    /// The shots carry `VEGA_SHOT_PREFIX`.
+    func testNewSession() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "acik"
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        continueAfterFailure = false
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        try show("face-enrolled")
+        try show("newServer")
+        try show("composer")
+        tab("Oturumlar").tap()
+        XCTAssert(row("Ödeme ekranı düzeni").waitForExistence(timeout: 10))
+        let plus = app.buttons["new-session-a"].firstMatch
+        XCTAssertFalse(plus.exists)
+        try show("newSession")
+        XCTAssert(plus.waitForExistence(timeout: 10))
+        plus.tap()
+
+        let project = app.buttons["new-project"], create = app.buttons["new-create"], account = app.buttons["new-account"], mode = app.buttons["new-mode"]
+        XCTAssert(labelled("Proje: Seç").waitForExistence(timeout: 10))
+        XCTAssert(labelled("Model: Opus").waitForExistence(timeout: 10))
+        XCTAssertFalse(create.isEnabled)
+        app.buttons["new-machine"].tap()
+        let away = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Oyun bilgisayarı'")).allElementsBoundByIndex.last
+        XCTAssertEqual(away?.isEnabled, false)
+        // The list behind the sheet has a heading of the same name.
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Deneme bilgisayarı'")).allElementsBoundByIndex.first { $0.isHittable }?.tap()
+        project.tap()
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'magaza'")).firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        shoot("\(name)-yeni-proje")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'magaza'")).firstMatch.tap()
+        XCTAssert(labelled("Proje: magaza").waitForExistence(timeout: 5))
+        XCTAssert(app.switches["new-separate"].waitForExistence(timeout: 5))
+
+        if ProcessInfo.processInfo.environment["VEGA_FACE_ID"] != nil {
+            let risky = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sormadan çalış'")).firstMatch
+            reveal(mode)
+            mode.tap()
+            XCTAssert(risky.waitForExistence(timeout: 5))
+            risky.tap()
+            faceID("nomatch")
+            let cancel = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons.matching(NSPredicate(format: "label IN {'Vazgeç', 'Cancel', 'İptal'}")).firstMatch
+            if cancel.waitForExistence(timeout: 5) { cancel.tap() }
+            XCTAssert(app.staticTexts["new-problem"].waitForExistence(timeout: 10))
+            XCTAssertEqual(mode.label, "İzin: Her adımda sor")
+        }
+        reveal(account)
+        account.tap()
+        app.buttons["Ev"].tap()
+        XCTAssert(labelled("Hesap: Ev").waitForExistence(timeout: 5))
+
+        let text = app.descendants(matching: .any).matching(identifier: "new-message").firstMatch
+        text.tap()
+        text.typeText("Kargo ekranını düzelt")
+        sleep(1)
+        shoot("\(name)-yeni-oturum")
+        create.doubleTap()
+        XCTAssert(line("Tamam: Kargo ekranını düzelt").waitForExistence(timeout: 20))
+        XCTAssertEqual(said("Kargo ekranını düzelt"), 1)
+        XCTAssertEqual(app.buttons["choice-model"].label, "Model: Opus")
+        sleep(1)
+        shoot("\(name)-yeni-acildi")
+        app.buttons["Seçenekler"].tap()
+        XCTAssert(app.buttons["Hesap: Ev"].waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        leaveSession()
+        tab("Oturumlar").tap()
+        XCTAssert(row("Yeni oturum 1").waitForExistence(timeout: 10))
+        XCTAssertFalse(row("Yeni oturum 2").exists)
+
+        // The next one starts with what the last one had.
+        for _ in 0..<4 where !plus.isHittable { app.collectionViews.firstMatch.swipeDown() }
+        plus.tap()
+        XCTAssert(labelled("Proje: magaza").waitForExistence(timeout: 10))
+        XCTAssert(labelled("Hesap: Ev").waitForExistence(timeout: 10))
+        try show("fresh")
+    }
+
+    /// Large text puts the last rows of the sheet under its message.
+    private func reveal(_ element: XCUIElement) {
+        for _ in 0..<5 where !element.isHittable { app.collectionViews.firstMatch.swipeUp(velocity: .slow) }
+    }
+
     private func labelled(_ label: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch }
 
     /// Large text puts a choice beside the screen.

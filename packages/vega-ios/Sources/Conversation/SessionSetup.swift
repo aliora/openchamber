@@ -68,6 +68,9 @@ struct SessionOptions: Decodable, Equatable {
     let ok: Bool
     var engines: Lossy<Engine>?
     var message: String?
+    /// The folder the question named, and whether it can have a separate working copy.
+    var directory: String?
+    var isRepository: Bool?
 
     func engine(_ id: String?) -> Engine? { engines?.items.first { $0.id == id } }
     func model(_ key: SessionModel?) -> Model? { engines?.items.lazy.flatMap(\.models.items).first { $0.key == key } }
@@ -87,6 +90,45 @@ struct SessionAccounts: Decodable, Equatable {
     let ok: Bool
     var accounts: Lossy<Account>?
     var message: String?
+}
+
+/// The projects of a machine, and the model it starts with.
+struct SessionPlaces: Decodable, Equatable {
+    struct Project: Codable, Hashable {
+        let path: String
+        let label: String
+    }
+
+    let hostId: String
+    let ok: Bool
+    var projects: Lossy<Project>?
+    var model: SessionModel?
+    var message: String?
+}
+
+/// A session to be made. The phone names it, so asking again brings the same one.
+struct NewSessionOrder: Equatable {
+    var place: SessionPlace
+    let directory: String
+    let isSeparate: Bool
+    let model: SessionModel
+    var effort: String?
+    var mode: SessionMode?
+    var accountId: String?
+
+    var body: [String: Any] {
+        var body: [String: Any] = [
+            "type": "session.create", "hostId": place.hostId, "sessionId": place.sessionId, "directory": directory,
+            "model": ["providerID": model.providerID, "id": model.id],
+        ]
+        if isSeparate { body["isSeparate"] = true }
+        body["effort"] = effort
+        body["accountId"] = accountId
+        body["permissionMode"] = mode?.id
+        // It is sent only after the owner was confirmed.
+        if mode?.isRisky == true { body["method"] = "faceid" }
+        return body
+    }
 }
 
 /// One change the user makes to a session.
@@ -119,18 +161,31 @@ enum SessionChoice: Equatable {
 final class SessionOffers {
     private(set) var options: [String: SessionOptions] = [:]
     private(set) var accounts: [String: SessionAccounts] = [:]
-    /// Why the last question brought nothing, by machine.
+    private(set) var places: [String: SessionPlaces] = [:]
+    /// Which folders of a machine are repositories, as far as it was asked.
+    private(set) var repositories: [String: [String: Bool]] = [:]
+    /// Why the last question brought nothing, by machine; for the accounts by machine and engine.
     private(set) var problems: [String: String] = [:]
     @ObservationIgnored private let send: (ClientMessage) -> Bool
 
     init(send: @escaping (ClientMessage) -> Bool) { self.send = send }
 
-    func ask(_ hostId: String) {
-        problems[hostId] = send(.sessionOptions(hostId: hostId)) ? nil : "Bağlantı yok."
+    func ask(_ hostId: String, directory: String? = nil) {
+        problems[hostId] = send(.sessionOptions(hostId: hostId, directory: directory)) ? nil : "Bağlantı yok."
     }
 
+    func askPlaces(_ hostId: String) {
+        problems[Self.placesKey(hostId)] = send(.sessionPlaces(hostId: hostId)) ? nil : "Bağlantı yok."
+    }
+
+    func placesProblem(_ hostId: String) -> String? { problems[Self.placesKey(hostId)] }
+
+    func accountsProblem(_ hostId: String, engine: String?) -> String? { engine.flatMap { problems["\(hostId) \($0)"] } }
+
+    private static func placesKey(_ hostId: String) -> String { "\(hostId) /places" }
+
     func askAccounts(_ hostId: String, engine: String) {
-        problems[hostId] = send(.sessionAccounts(hostId: hostId, engine: engine)) ? nil : "Bağlantı yok."
+        problems["\(hostId) \(engine)"] = send(.sessionAccounts(hostId: hostId, engine: engine)) ? nil : "Bağlantı yok."
     }
 
     func accounts(_ hostId: String, engine: String?) -> [SessionAccounts.Account]? {
@@ -140,14 +195,22 @@ final class SessionOffers {
     func receive(_ answer: SessionOptions) {
         guard answer.ok else { return problems[answer.hostId] = answer.message ?? "Seçenekler okunamadı." }
         (options[answer.hostId], problems[answer.hostId]) = (answer, nil)
+        if let directory = answer.directory { repositories[answer.hostId, default: [:]][directory] = answer.isRepository == true }
+    }
+
+    func receive(_ answer: SessionPlaces) {
+        let key = Self.placesKey(answer.hostId)
+        guard answer.ok else { return problems[key] = answer.message ?? "Projeler okunamadı." }
+        (places[answer.hostId], problems[key]) = (answer, nil)
     }
 
     func receive(_ answer: SessionAccounts) {
-        guard answer.ok else { return problems[answer.hostId] = answer.message ?? "Hesaplar okunamadı." }
-        (accounts["\(answer.hostId) \(answer.engine)"], problems[answer.hostId]) = (answer, nil)
+        let key = "\(answer.hostId) \(answer.engine)"
+        guard answer.ok else { return problems[key] = answer.message ?? "Hesaplar okunamadı." }
+        (accounts[key], problems[key]) = (answer, nil)
     }
 
-    func clear() { (options, accounts, problems) = ([:], [:], [:]) }
+    func clear() { (options, accounts, places, repositories, problems) = ([:], [:], [:], [:], [:]) }
 }
 
 /// What the user wrote to sessions and has not sent, kept over a restart of the app.

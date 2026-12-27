@@ -6,13 +6,14 @@ const MAX_FILES = 20;
 const MAX_QUEUED = 20;
 const MAX_REMEMBERED = 500;
 
-const shown = (line) => Object.assign(new Error(line), { isShown: true });
+/** An error whose words are for the user, shown as they are. */
+export const shown = (line) => Object.assign(new Error(line), { isShown: true });
 const RISKY_REFUSED = 'Sormadan çalışma yalnız Face ID ile seçilir.';
 const STILL_ANSWERING = /still answering/i;
 const NOT_SIGNED_IN = /sign in to (?:the(?: active)?|this session's) (.+?) account(?: "([^"]+)")?/i;
 
 /** The phone's words for what a machine says when it turns a choice down. */
-const refusal = (error) => {
+export const refusal = (error) => {
   if (STILL_ANSWERING.test(error.message)) return shown('Oturum cevap yazıyor; bitince yeniden dene.');
   const [, engine, account] = NOT_SIGNED_IN.exec(error.message) ?? [];
   if (engine) return shown(`${[engine, account].filter(Boolean).join(' · ')} hesabı oturum açmamış; önce o makinede giriş yap.`);

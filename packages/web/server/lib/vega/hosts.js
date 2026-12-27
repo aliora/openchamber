@@ -356,6 +356,16 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
 
     readSession: (hostId, sessionId) => readSession(hostOf(hostId), sessionId),
 
+    /** A session under the id the caller chose. The machine replaces a session of that id, so look for it first. */
+    async openSession(hostId, session) {
+      return (await request(hostOf(hostId), 'POST', '/api/session', session)).data;
+    },
+
+    /** A new worktree on a new branch from the repository's default one; the session's agent may name the branch better. */
+    createWorktree(hostId, directory, name) {
+      return request(hostOf(hostId), 'POST', `/api/git/worktrees?directory=${encodeURIComponent(directory)}`, { mode: 'new', worktreeName: name, branchName: name, generatedBranchName: name });
+    },
+
     /** Model, effort and permission mode of a session; the machine refuses a value it does not know before it stores any. */
     patchSession(hostId, sessionId, patch) {
       return request(hostOf(hostId), 'PATCH', `/api/session/${encodeURIComponent(sessionId)}`, patch);

@@ -127,6 +127,8 @@ struct StateMessage: Decodable {
     var sessions: Bool?
     /// Whether the server lists every session and can name, silence, archive and delete one; absent from an older server.
     var sessionCatalog: Bool?
+    /// Whether a session can be started from here; absent from an older server.
+    var sessionCreate: Bool?
     /// Whether the server can send notices to this phone; absent from an older server.
     var phoneNotices: Bool?
     let nap: Nap?
@@ -137,7 +139,7 @@ struct StateMessage: Decodable {
     /// Absent from a server that cannot have speech heard for the phone.
     let voiceStages: VoiceStages?
 
-    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, sessionPanel, sessions, sessionCatalog, phoneNotices, nap, napNotes, voiceStages }
+    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, sessionPanel, sessions, sessionCatalog, sessionCreate, phoneNotices, nap, napNotes, voiceStages }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -148,6 +150,7 @@ struct StateMessage: Decodable {
         sessionPanel = try fields.decodeIfPresent(Bool.self, forKey: .sessionPanel)
         sessions = try fields.decodeIfPresent(Bool.self, forKey: .sessions)
         sessionCatalog = try fields.decodeIfPresent(Bool.self, forKey: .sessionCatalog)
+        sessionCreate = try fields.decodeIfPresent(Bool.self, forKey: .sessionCreate)
         phoneNotices = try fields.decodeIfPresent(Bool.self, forKey: .phoneNotices)
         nap = try fields.decodeIfPresent(Nap.self, forKey: .nap)
         canNap = fields.contains(.nap)
@@ -298,6 +301,7 @@ enum ServerMessage {
     case sessionSetup(SessionSetup)
     case sessionOptions(SessionOptions)
     case sessionAccounts(SessionAccounts)
+    case sessionPlaces(SessionPlaces)
     /// Every chat, the most recently used first; before the history of the active one.
     case chats(activeId: String, [ChatRow])
     case chatNotice(ChatNotice)
@@ -366,6 +370,7 @@ enum ServerMessage {
         case "session.composer": body(SessionSetup.self).map(Self.sessionSetup)
         case "session.options": body(SessionOptions.self).map(Self.sessionOptions)
         case "session.accounts": body(SessionAccounts.self).map(Self.sessionAccounts)
+        case "session.places": body(SessionPlaces.self).map(Self.sessionPlaces)
         case "chats": body(Chats.self).map { .chats(activeId: $0.activeId, $0.chats.items) }
         case "chat.notice": body(ChatNotice.self).map(Self.chatNotice)
         case "pending": body(Pending.self).map { .pending($0.item) }
@@ -453,8 +458,10 @@ indirect enum ClientMessage {
     case unqueue(QueuedMessage, SessionPlace, messageId: String)
     case sendQueuedNow(QueuedMessage, SessionPlace, messageId: String)
     /// What a machine offers, and the accounts it has for one engine.
-    case sessionOptions(hostId: String)
+    case sessionOptions(hostId: String, directory: String? = nil)
     case sessionAccounts(hostId: String, engine: String)
+    case sessionPlaces(hostId: String)
+    case createSession(NewSessionOrder)
     /// Every session of every machine, until `endSessionList`; `have` names the lists this phone already keeps.
     case listSessions(have: [String: String])
     case endSessionList
@@ -551,8 +558,12 @@ indirect enum ClientMessage {
             ["type": "session.unqueue", "hostId": place.hostId, "sessionId": place.sessionId, "messageId": messageId, "itemId": message.id]
         case .sendQueuedNow(let message, let place, let messageId):
             ["type": "session.sendNow", "hostId": place.hostId, "sessionId": place.sessionId, "messageId": messageId, "itemId": message.id]
-        case .sessionOptions(let hostId):
-            ["type": "session.options", "hostId": hostId]
+        case .sessionOptions(let hostId, let directory):
+            ["type": "session.options", "hostId": hostId].merging(directory.map { ["directory": $0] } ?? [:]) { $1 }
+        case .sessionPlaces(let hostId):
+            ["type": "session.places", "hostId": hostId]
+        case .createSession(let order):
+            order.body
         case .sessionAccounts(let hostId, let engine):
             ["type": "session.accounts", "hostId": hostId, "engine": engine]
         case .listSessions(let have):

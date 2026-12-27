@@ -56,6 +56,12 @@ final class Conversation {
     } send: { [weak self] in self?.connection.send($0) ?? false }
     /// What the machines offer for a session; empty with a host that does not tell.
     @ObservationIgnored private(set) lazy var offers = SessionOffers { [weak self] in self?.connection.send($0) ?? false }
+    /// False with a host that cannot start a session for the phone.
+    private(set) var canStartSessions = false
+    /// The session being put together. It stays when its sheet closes, until the machine has made it.
+    private(set) var newSession: NewSession?
+    /// The sheet of `newSession` is open.
+    private(set) var isStartingSession = false
     /// Nil with a host that cannot send notices to the phone.
     private(set) var notices: NoticeChoices?
     /// Which of the two main pages is under everything.
@@ -257,6 +263,9 @@ final class Conversation {
         (panel, sessions) = (nil, [])
         sessionOutbox.clear()
         offers.clear()
+        newSession?.files.clear()
+        (newSession, isStartingSession) = (nil, false)
+        LastStart.forget()
         phone.forget()
         player.stop()
         outbox.clear()
@@ -313,6 +322,35 @@ final class Conversation {
     }
 
     func closeSession() { panel = nil }
+
+    /// The sheet for a new session on that machine, with what an earlier look at it left there.
+    func startSession(on hostId: String) {
+        guard canStartSessions else { return }
+        let start = newSession ?? NewSession(offers: offers, approval: approval.another(), last: LastStart.load(), files: sessionOutbox.newFiles()) { [weak self] in
+            self?.connection.send($0) ?? false
+        }
+        start.open(on: hostId)
+        (newSession, isStartingSession) = (start, true)
+    }
+
+    func closeNewSession() {
+        isStartingSession = false
+        if newSession?.isWorthKeeping == false { newSession = nil }
+    }
+
+    /// The machine has made it: what was written goes there, and it opens unless the user has left the sheet.
+    private func sessionStarted(_ start: NewSession) {
+        LastStart.save(start.remembered)
+        sessionOutbox.adopt(start.text, start.files, for: start.place)
+        let isLooking = isStartingSession
+        (newSession, isStartingSession) = (nil, false)
+        if isLooking, openSessionChat(start.place) {
+            session?.write()
+        } else {
+            Task { [sessionOutbox] in _ = await sessionOutbox.sendDraft(to: start.place) }
+            tell("Yeni oturum açıldı.")
+        }
+    }
 
     /// `onTop` keeps the session it was opened from under it. False when the host cannot show it as a chat.
     func openSessionChat(_ place: SessionPlace, onTop: Bool = false) -> Bool {
@@ -393,6 +431,7 @@ final class Conversation {
             }
         }
         tapped = nil
+        closeNewSession()
         visits += 1
     }
 
@@ -679,6 +718,9 @@ final class Conversation {
         case .sessionDone(let done):
             sessionOutbox.receive(done)
             directory.receive(done)
+            if let newSession {
+                if newSession.receive(done) { sessionStarted(newSession) } else if done.action == "create", !isStartingSession, let problem = newSession.problem { tell(problem) }
+            }
             for session in sessions { session.receive(done) }
         case .sessionLive(let patch):
             session?.receive(patch)
@@ -691,8 +733,13 @@ final class Conversation {
             for session in sessions { session.receive(setup) }
         case .sessionOptions(let options):
             offers.receive(options)
+            newSession?.fill()
         case .sessionAccounts(let accounts):
             offers.receive(accounts)
+            newSession?.fill()
+        case .sessionPlaces(let places):
+            offers.receive(places)
+            newSession?.fill()
         case .chats(let activeId, let chats):
             chatsChanged(chats, activeId: activeId)
         case .chatNotice(let notice):
@@ -743,6 +790,7 @@ final class Conversation {
         canSendFiles = state.files == true
         canOpenSessions = state.sessionPanel == true
         canChatWithSessions = state.sessions == true
+        canStartSessions = state.sessionCreate == true && canChatWithSessions
         directory.serverSends(everySession: state.sessionCatalog == true)
         if state.phoneNotices != true { notices = nil }
         followTapped()
@@ -757,6 +805,7 @@ final class Conversation {
         if mustResend {
             mustResend = false
             sessionOutbox.lineCameBack()
+            newSession?.lineCameBack()
             for utterance in spoken.undelivered { connection.send(.utterance(utterance, final: true)) }
             for note in napNotes.unconfirmed where takesNapNotes {
                 chat.receive(Line(note: note))

@@ -1509,6 +1509,61 @@ describe('a question Vega asks', () => {
     await vi.waitFor(() => expect(env.client.of('session.options').at(-1)).toMatchObject({ hostId: 'yok', ok: false, message: expect.any(String) }));
   });
 
+  it('opens from the phone with what the machine offers, once and only as it was asked for', async () => {
+    const env = await setup({ capabilities: APP });
+    inPanel(env, {});
+    const summary = env.hosts.getJson.getMockImplementation();
+    const sessions = new Map();
+    const permissionModes = [{ id: 'manual', tier: 'ask' }, { id: 'bypassPermissions', tier: 'full', dangerous: true }];
+    const answers = {
+      '/api/engines/controls': { data: [{ engine: 'claude', providerID: 'claude', defaultPermissionMode: 'manual', permissionModes }] },
+      '/api/engines/readiness': { data: [{ engine: 'claude', state: 'ready' }] },
+      '/api/engines/claude/accounts': { supported: true, data: [{ id: 'is', label: 'İş' }, { id: 'ev', label: 'Ev' }] },
+      '/api/engines/claude/accounts/is/auth/status': { loggedIn: true },
+      '/api/engines/claude/accounts/ev/auth/status': { loggedIn: false },
+      '/api/config/settings': {},
+    };
+    env.hosts.getJson.mockImplementation(async (host, route) => {
+      if (route in answers) return answers[route];
+      if (route.startsWith('/api/model/default')) return { data: { providerID: 'claude', id: 'haiku' } };
+      if (route.startsWith('/api/model')) return { data: [{ providerID: 'claude', id: 'haiku', name: 'Haiku' }] };
+      if (route.startsWith('/api/git/check')) return { isGitRepository: false };
+      return summary(host, route);
+    });
+    Object.assign(env.hosts, {
+      execute: vi.fn(async () => ({ projects: [{ id: 'p', path: '/iş', label: 'İş' }] })),
+      readSession: vi.fn(async (_host, id) => {
+        if (!sessions.has(id)) throw Object.assign(new Error('Session not found'), { status: 404 });
+        return sessions.get(id);
+      }),
+      openSession: vi.fn(async (_host, session) => {
+        sessions.set(session.id, session);
+        return session;
+      }),
+    });
+    const place = { hostId: 'local', sessionId: '0f8fad5b-d9cb-469f-a165-70867728950e' };
+    const asked = { type: 'session.create', ...place, directory: '/iş', model: { providerID: 'claude', id: 'haiku' }, permissionMode: 'manual', accountId: 'is' };
+    const done = () => env.client.of('session.done');
+    expect(env.client.of('state').at(-1).sessionCreate).toBe(true);
+    env.client.say({ type: 'session.places', hostId: 'local' });
+    await vi.waitFor(() => expect(env.client.of('session.places').at(-1)).toMatchObject({ ok: true, projects: [{ path: '/iş', label: 'İş' }] }));
+    env.client.say({ type: 'session.places', hostId: 'yok' });
+    await vi.waitFor(() => expect(env.client.of('session.places').at(-1)).toMatchObject({ hostId: 'yok', ok: false, message: expect.any(String) }));
+
+    env.client.say({ ...asked, accountId: 'ev' });
+    await vi.waitFor(() => expect(done().at(-1)).toMatchObject({ action: 'create', ...place, ok: false, message: expect.stringContaining('oturum açmamış') }));
+    env.client.say({ ...asked, permissionMode: 'bypassPermissions', method: 'tap' });
+    await vi.waitFor(() => expect(done().at(-1)).toMatchObject({ ok: false, message: expect.stringContaining('Face ID') }));
+    expect(env.hosts.openSession).not.toHaveBeenCalled();
+
+    const before = done().length;
+    env.client.say(asked);
+    env.client.say(asked);
+    await vi.waitFor(() => expect(done().slice(before)).toMatchObject([{ ok: true }, { ok: true }]));
+    expect(env.hosts.openSession).toHaveBeenCalledOnce();
+    expect(sessions.get(place.sessionId)).toMatchObject({ location: { directory: '/iş' }, permissionMode: 'manual', accountId: 'is' });
+  });
+
   it('is listed with every other one and changed from there, a mute made elsewhere included', async () => {
     const env = await setup({ capabilities: APP });
     inPanel(env, {});

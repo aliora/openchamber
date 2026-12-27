@@ -31,7 +31,23 @@ struct SessionListView<Top: View>: View {
                         if machine.host.sessions.isEmpty, isReachable { Text("Oturum yok").font(.subheadline).foregroundStyle(.secondary) }
                     }
                 } header: {
-                    MachineHeading(machine: machine, isReachable: isReachable, isClosed: isClosed) { toggle(machine.id) }
+                    HStack(spacing: 4) {
+                        MachineHeading(machine: machine, isReachable: isReachable, isClosed: isClosed) { toggle(machine.id) }
+                        if conversation.canStartSessions {
+                            Button("\(machine.host.label) makinesinde yeni oturum", systemImage: "plus") {
+                                onOpen()
+                                conversation.startSession(on: machine.id)
+                            }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.plain)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(isReachable ? Color.accentColor : .secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.rect)
+                            .disabled(!isReachable)
+                            .accessibilityIdentifier("new-session-\(machine.id)")
+                        }
+                    }
                 }
             }
         }

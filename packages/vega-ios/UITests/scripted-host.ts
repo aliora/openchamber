@@ -56,7 +56,7 @@ type Outgoing =
   | { type: 'notices'; settings: typeof noticeSettings; muted: Muted[] }
   | ({ type: 'transcript' } & Line);
 type Nap = { since: number; until?: number };
-type Incoming = { type: string; waits?: boolean; attachments?: string[]; model?: Setup['model']; effort?: string; permissionMode?: string; accountId?: string; engine?: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; nap?: boolean; startedAt?: number; itemId?: string; name?: string; archived?: boolean; hostId?: string; sessionId?: string; messageId?: string; stepId?: string; part?: string; file?: number; from?: number; n?: number; settings?: Partial<typeof noticeSettings>; muted?: boolean; title?: string; confirmed?: boolean };
+type Incoming = { type: string; waits?: boolean; attachments?: string[]; model?: Setup['model']; effort?: string; permissionMode?: string; accountId?: string; engine?: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; nap?: boolean; startedAt?: number; itemId?: string; directory?: string; isSeparate?: boolean; name?: string; archived?: boolean; hostId?: string; sessionId?: string; messageId?: string; stepId?: string; part?: string; file?: number; from?: number; n?: number; settings?: Partial<typeof noticeSettings>; muted?: boolean; title?: string; confirmed?: boolean };
 
 const port = Number(process.argv[2] ?? 3104);
 const LABEL = 'Deneme bilgisayarı';
@@ -163,6 +163,8 @@ let hasChats = true;
 let nap: Nap | null = null;
 const NAP_NOTES = ['Yarın dişçiyi arayayım', 'Süt ve ekmek bitmiş', 'Uyan', 'Hafta sonu hava nasıl acaba?', 'Bisikletin lastiğini şişir', 'Kargo geldi mi?', 'Çiçekleri de sulamak lazım', 'Akşam sekizde film var'];
 let napNoteIds: string[] = [];
+// Off until a scene asks for it, as a computer before new sessions does not know it.
+let canCreate = false;
 // Off until a scene asks for it, because the phone's question about notices would cover the other tests.
 let phoneNotices = false;
 let pushKey = '';
@@ -170,7 +172,7 @@ let noticeSettings = { asks: true, finished: true, failed: true, undelivered: tr
 let mutedSessions: Muted[] = [];
 const stateMessage = (name: string): Outgoing => {
   voiceState = name;
-  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, sessions: hasChats || undefined, sessionLive: hasChats || undefined, sessionCatalog: hasChats || undefined, phoneNotices, nap, napNotes: true };
+  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, sessions: hasChats || undefined, sessionLive: hasChats || undefined, sessionCatalog: hasChats || undefined, sessionCreate: canCreate || undefined, phoneNotices, nap, napNotes: true };
 };
 const showNotices = () => show({ type: 'notices', settings: noticeSettings, muted: mutedSessions });
 const setState = (name: string) => show(stateMessage(name));
@@ -294,6 +296,8 @@ const engines = [
 ];
 const accounts = [{ id: 'is', label: 'İş', isDefault: true, isSignedIn: true }, { id: 'ev', label: 'Ev', isDefault: false, isSignedIn: true }, { id: 'eski', label: 'Eski', isDefault: false, isSignedIn: false }];
 let hasComposer = false;
+const projects = [{ path: '/iş/magaza', label: 'magaza' }, { path: '/iş/depo-otomasyonu', label: 'depo-otomasyonu' }];
+const made = new Set<string>();
 const setups = new Map<string, Setup>();
 const setupOf = (sessionId: string) => {
   const setup = setups.get(sessionId) ?? { engine: 'claude', model: { providerID: 'claude', id: 'opus' }, effort: efforts[1], mode: modes[0], account: accounts[0], queue: [] };
@@ -312,6 +316,19 @@ const choose = (sessionId: string, { model, effort, permissionMode, accountId, m
   showSetup();
 };
 const isBusy = (sessionId: string) => hosts.some(({ sessions }) => sessions.some(({ id, status }) => id === sessionId && status === 'running'));
+/** Opens a session on the asked machine after a moment, in which a second tap would arrive. */
+const createSession = async ({ hostId = '', sessionId = '', directory, ...asked }: Incoming, send: (message: Outgoing) => void) => {
+  const done = { type: 'session.done', hostId, sessionId, action: 'create' };
+  if (asked.accountId === 'eski') return send({ ...done, ok: false, message: 'Claude · Eski hesabı oturum açmamış; önce o makinede giriş yap.' });
+  await Bun.sleep(1500);
+  const problem = choose(sessionId, asked);
+  if (problem) return send({ ...done, ok: false, message: problem });
+  made.add(sessionId);
+  sessionTalk.set(sessionId, []);
+  const row: Session = { id: sessionId, title: `Yeni oturum ${made.size}`, status: 'done', updatedAt: Date.now() };
+  showSessions(hosts.map((host) => (host.id === hostId ? { ...host, sessions: [row, ...host.sessions.filter(({ id }) => id !== sessionId)] } : host)));
+  send({ ...done, ok: true });
+};
 const endTurn = async (sessionId: string) => {
   setStatus(sessionId, 'done');
   for (let next = setupOf(sessionId).queue.shift(); next; next = setupOf(sessionId).queue.shift()) {
@@ -475,6 +492,7 @@ const scenes = {
     [hasChats, isLineCut, phoneNotices, nap, watched, activeChat, hosts] = [true, false, false, null, null, '', []];
     [chats, opened, sessionTalk, changed, goneSessions].forEach((known) => known.clear());
     hasComposer = false;
+    canCreate = false;
     setups.clear();
     olderCount = OLDER.length;
     napNoteIds = [];
@@ -495,6 +513,7 @@ const scenes = {
   newServer: () => { hasChats = true; sessionTalk.clear(); setState('asleep'); },
   // The computer goes for a while; the phone keeps knocking.
   // A machine that tells what its sessions are written with; the first one works on something.
+  newSession: () => { reset(); hasComposer = canCreate = true; made.clear(); setState(voiceState); show({ type: 'work', cards: [] }); showSessions(sessionHosts()); },
   composer: () => { reset(); hasComposer = true; show({ type: 'work', cards: [] }); showSessions(sessionHosts()); },
   turnEnds: () => { if (watched) return endTurn(watched.sessionId); },
   lineCut: () => { isLineCut = true; phones.forEach((phone) => phone.close()); },
@@ -649,7 +668,11 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
       showWatched();
       return showSetup();
     case 'session.options':
-      return send({ type: 'session.options', hostId: message.hostId ?? '', ok: true, engines });
+      return send({ type: 'session.options', hostId: message.hostId ?? '', ok: true, engines, ...(message.directory && { directory: message.directory, isRepository: message.directory === projects[0].path }) });
+    case 'session.places':
+      return send({ type: 'session.places', hostId: message.hostId ?? '', ok: true, projects, model: { providerID: 'claude', id: 'opus' } });
+    case 'session.create':
+      return createSession(message, send);
     case 'session.accounts':
       return send({ type: 'session.accounts', hostId: message.hostId ?? '', engine: message.engine ?? '', ok: true, accounts });
     case 'session.choose': {

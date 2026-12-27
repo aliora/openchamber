@@ -26,12 +26,13 @@ struct ChoiceSheet: View {
 
     private var options: SessionOptions? { offers.options[setup.hostId] }
     private var accounts: [SessionAccounts.Account]? { offers.accounts(setup.hostId, engine: setup.engine) }
+    private var problem: String? { kind == .account ? offers.accountsProblem(setup.hostId, engine: setup.engine) : offers.problems[setup.hostId] }
     private var isKnown: Bool { kind == .account ? accounts != nil : options != nil }
 
     var body: some View {
         NavigationStack {
             List {
-                if let problem = offers.problems[setup.hostId] {
+                if let problem {
                     VStack(alignment: .leading, spacing: 8) {
                         Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                         Button("Yeniden dene", action: ask)
@@ -40,7 +41,7 @@ struct ChoiceSheet: View {
                 }
                 rows
             }
-            .overlay { if !isKnown, offers.problems[setup.hostId] == nil { ProgressView() } }
+            .overlay { if !isKnown, problem == nil { ProgressView() } }
             .navigationTitle(kind.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Kapat", systemImage: "xmark", role: .close) { dismiss() } }

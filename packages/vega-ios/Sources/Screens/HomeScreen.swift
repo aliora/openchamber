@@ -11,12 +11,15 @@ struct HomeScreen: View {
 
     /// A session that only the panel can show comes before what the user opened.
     private var shownSheet: Binding<HomeSheet?> {
-        Binding { conversation.panel.map(HomeSheet.panel) ?? sheet } set: { shown in
+        Binding { conversation.panel.map(HomeSheet.panel) ?? started ?? sheet } set: { shown in
             guard shown == nil else { return }
             sheet = nil
             conversation.closeSession()
+            conversation.closeNewSession()
         }
     }
+
+    private var started: HomeSheet? { conversation.isStartingSession ? conversation.newSession.map(HomeSheet.newSession) : nil }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -41,6 +44,7 @@ struct HomeScreen: View {
         .sheet(item: shownSheet) { sheet in
             switch sheet {
             case .chats: ChatsSheet(conversation: conversation)
+            case .newSession(let start): NewSessionSheet(start: start, conversation: conversation)
             case .settings: SettingsSheet(conversation: conversation, onUnpair: onUnpair)
             case .panel(let panel): SessionPanelSheet(panel: panel, conversation: conversation)
             }
@@ -56,12 +60,13 @@ struct HomeScreen: View {
 }
 
 private enum HomeSheet: Identifiable {
-    case chats, settings, panel(SessionPanel)
+    case chats, settings, panel(SessionPanel), newSession(NewSession)
 
     var id: String {
         switch self {
         case .chats: "chats"
         case .settings: "settings"
+        case .newSession: "new"
         case .panel(let panel): "\(panel.place)"
         }
     }

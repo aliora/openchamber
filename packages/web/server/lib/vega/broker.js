@@ -37,6 +37,7 @@ import { createSessionList, describeRow } from './session-list.js';
 import { createSessionMarks } from './session-marks.js';
 import { createComposerWatch } from './composer-watch.js';
 import { createSessionComposer } from './session-composer.js';
+import { createSessionStarter } from './session-starter.js';
 import { createSessionPanel } from './session-panel.js';
 import { createSessionWatch, formatWatchNews } from './session-watch.js';
 import { createOpenQuestions } from './open-questions.js';
@@ -347,6 +348,7 @@ export function createBroker({
       sessionLive: true,
       sessionCatalog: true,
       sessionComposer: true,
+      sessionCreate: true,
       phoneNotices: Boolean(phoneNotices),
       voiceAvailable,
       voiceEngine: engine,
@@ -2854,6 +2856,7 @@ export function createBroker({
   };
 
   const composer = createSessionComposer({ hosts, media, timers });
+  const starter = createSessionStarter({ hosts, composer, timers, now });
   const readComposer = async (place) => {
     const state = await composer.read(place);
     return { ...state, queue: state.queue.map((item) => ({ ...item, text: maskSecrets(item.text) })) };
@@ -2941,16 +2944,42 @@ export function createBroker({
     if (row && openSessions.isOpen(hostId, sessionId) && clients.has(ws)) await composerWatch.open(ws, { hostId, sessionId });
   };
 
-  /** Answers what a machine offers, which only a client that asked needs: `options` or `accounts`. */
+  const offers = {
+    options: async (asked) => {
+      const [options, isRepository] = await Promise.all([composer.options(asked), asked.directory ? starter.isRepository(asked.hostId, asked.directory) : undefined]);
+      return { ...options, isRepository };
+    },
+    accounts: composer.accounts,
+    places: starter.places,
+  };
+
+  /** Answers what a machine offers, which only a client that asked needs: `options`, `accounts` or `places`. */
   const answerOffer = async (ws, offer, { hostId, sessionId, directory, engine }) => {
     const asked = { hostId, sessionId, directory, engine };
     try {
       if (!hosts.has(hostId)) throw new Error('unreachable');
-      send(ws, await composer[offer](asked));
+      send(ws, await offers[offer](asked));
     } catch (error) {
       const { line } = describeFailure(error.message, { hostLabel: hosts.has(hostId) ? hosts.labelOf(hostId) : undefined });
       send(ws, { type: `session.${offer}`, ...asked, ok: false, message: line });
     }
+  };
+
+  /** Opens a session the owner asked for on a sheet; it is in every list before the phone hears of it. */
+  const createSession = async (ws, message) => {
+    const { hostId, sessionId } = message;
+    const done = { type: 'session.done', hostId, sessionId, action: 'create' };
+    const hostLabel = hosts.has(hostId) ? hosts.labelOf(hostId) : undefined;
+    try {
+      if (!hostLabel) throw new Error('unreachable');
+      await starter.start(message);
+    } catch (error) {
+      send(ws, { ...done, ok: false, message: error.isShown ? error.message : describeFailure(error.message, { hostLabel }).line });
+      return;
+    }
+    sessionCatalog.refreshHost(hostId);
+    await sessionList.refreshHost(hostId);
+    send(ws, { ...done, ok: true });
   };
 
   const answerSession = async (ws, message) => {
@@ -3492,6 +3521,12 @@ export function createBroker({
         return;
       case 'session.accounts':
         void answerOffer(ws, 'accounts', message);
+        return;
+      case 'session.places':
+        void answerOffer(ws, 'places', message);
+        return;
+      case 'session.create':
+        void createSession(ws, message);
         return;
       case 'session.stop':
         void panelFor(ws).stop(message).then((done) => send(ws, done));

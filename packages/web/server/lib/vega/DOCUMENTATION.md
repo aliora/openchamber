@@ -328,6 +328,24 @@ Files go from this server to the session's machine in parts of 4 MB
 (`session-attachments.js`) and continue at the byte that machine has after a cut
 line. The machine makes the id and the folder; the name only labels the file.
 
+A server that opens sessions for the phone says `sessionCreate: true`
+(`session-starter.js`).
+
+- `session.places {hostId}` is answered with `projects [{path, label}]` and
+  `model? {providerID, id}`, the one to start with when the phone has no last
+  choice. `session.options` with a `directory` also says `isRepository`.
+- `session.create {hostId, sessionId, directory, isSeparate?, model, effort?,
+  permissionMode?, accountId?, method?}` opens the session and is answered with
+  `session.done` and `action: 'create'`. The phone makes the `sessionId`, a UUID,
+  and sends it again when it heard nothing. An id the machine already has is
+  answered with `ok` and opens nothing, so two taps open one session.
+- `directory` has to be one of the machine's projects. `isSeparate` opens the
+  session in a new worktree named after the id, which a second try finds again.
+- The account has to be signed in. Without an `accountId` the machine's default
+  one is checked the same way. The bridge never takes another account, and it
+  deletes a session that the machine opened on another account or mode.
+- A risky mode needs `method: 'faceid'`, also when it is the machine's default.
+
 A server that lists every session, also the old ones, says `sessionCatalog: true`.
 
 - `sessions.all {have: {hostId: revision}}` starts the list and `sessions.all
