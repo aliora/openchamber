@@ -11,6 +11,9 @@ const TERMINAL_CODES = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007
 const OPENCHAMBER_TOOL = /(?:^|__)openchamber$/;
 const CHILD_ACTIONS = new Set(['session.create', 'session.fork', 'session.send']);
 
+/** What a model filled into a call, when it is the text it should be. */
+const written = (value) => (typeof value === 'string' ? value : undefined);
+
 const linesOf = (text) => {
   const lines = String(text).split('\n');
   if (lines.at(-1) === '') lines.pop();
@@ -57,11 +60,12 @@ const rawDiffs = ({ name, state = {} }) => {
   if (!file || activityKind(name) !== 'write') return [];
   const edits = Array.isArray(input.edits) ? input.edits : [input];
   const lines = edits.flatMap((edit, index) => {
-    const [before, after] = [edit?.old_string ?? edit?.oldString, edit?.new_string ?? edit?.newString];
-    if (typeof before !== 'string' || typeof after !== 'string') return [];
+    const [before, after] = [written(edit?.old_string ?? edit?.oldString), written(edit?.new_string ?? edit?.newString)];
+    if (before === undefined || after === undefined) return [];
     return [...(index > 0 ? [''] : []), ...replaced(before, after)];
   });
-  if (lines.length === 0 && typeof input.content === 'string') lines.push(...linesOf(input.content).map((line) => `+${line}`));
+  const content = written(input.content);
+  if (lines.length === 0 && content !== undefined) lines.push(...linesOf(content).map((line) => `+${line}`));
   return lines.length > 0 ? [{ file: String(file), lines }] : [];
 };
 
@@ -97,7 +101,7 @@ const previewOf = ({ file, lines }) => ({
   count: lines.length,
 });
 
-const commandOf = ({ state }) => (typeof state?.input?.command === 'string' ? state.input.command : '');
+const commandOf = ({ state }) => written(state?.input?.command) ?? '';
 
 /**
  * One tool call as a row of the chat; null for a call the user has no use for. What it printed is never in it, only
@@ -105,7 +109,7 @@ const commandOf = ({ state }) => (typeof state?.input?.command === 'string' ? st
  */
 export function stepRow(item, messageId, describe) {
   const input = item.state?.input;
-  const text = describe.step(item.name, input && typeof input === 'object' ? input : {});
+  const text = describe.step(item.name, input instanceof Object ? input : {});
   if (!text) return null;
   const status = item.state?.status;
   const row = { id: item.id, messageId, kind: activityKind(item.name), text, status: status === 'error' ? 'error' : FINISHED.has(status) ? 'done' : 'running' };

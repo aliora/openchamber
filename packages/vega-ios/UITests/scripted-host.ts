@@ -251,7 +251,8 @@ const setStatus = (sessionId: string, status: string) => {
 /** An answer told while it is written, as a computer with `sessionLive` does. */
 const stream = async (sessionId: string, id: string) => {
   const messages = saidIn(sessionId);
-  const answer = { id, role: 'assistant' as const, at: Date.now(), parts: [] as Part[] };
+  const parts: Part[] = [];
+  const answer = { id, role: 'assistant' as const, at: Date.now(), parts };
   messages.push(answer);
   const tell = (parts: Part[], patch: Patch) => {
     answer.parts = parts;
