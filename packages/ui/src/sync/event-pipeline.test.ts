@@ -194,6 +194,19 @@ describe("createEventPipeline", () => {
     expect(events[0]).toEqual({ type: "session.patched", properties: { sessionID: "ses_1", patch: { metadata: { pinned: true } } } })
   })
 
+  test("takes over the model and permission mode another window chose", () => {
+    const model = { providerID: "anthropic", id: "sonnet", variant: "high" }
+    const data = { sessionID: "ses_1", engine: "claude", model, permissionMode: "plan" }
+    expect(classifyStreamPayload({ id: "evt_1", type: "session.settings.updated", created: 1, data }, "/repo")).toEqual({
+      kind: "events",
+      events: [
+        { directory: "/repo", event: { type: "session.patched", properties: { sessionID: "ses_1", patch: { model } } } },
+        { directory: "/repo", event: { type: "openchamber.session-permission-mode", properties: { sessionID: "ses_1", engine: "claude", permissionMode: "plan" } } },
+      ],
+    })
+    expect(classifyStreamPayload({ id: "evt_2", type: "session.settings.updated", data: { sessionID: "ses_1" } }, "/repo")).toEqual({ kind: "events", events: [] })
+  })
+
   test("passes OpenChamber notification and auto-accept frames through typed", async () => {
     const { events } = await collect(
       [

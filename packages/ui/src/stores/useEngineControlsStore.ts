@@ -150,6 +150,8 @@ interface EngineControlsState {
    * replaced it meanwhile, and rejects.
    */
   setSessionPermissionMode: (sessionId: string, permissionMode: string, transport?: EngineControlsTransport) => Promise<void>;
+  /** Takes over what the server announced. A read that started before it is dropped. */
+  applySessionPermissionMode: (sessionId: string, settings: SessionEngineSettings) => void;
   resetForRuntimeSwitch: () => void;
 }
 
@@ -214,6 +216,12 @@ export const useEngineControlsStore = defineHostStore<EngineControlsState>('engi
       if (started !== requests.generation) return;
       console.warn('[engines] session settings read failed:', error instanceof Error ? error.message : error);
     }
+  },
+
+  applySessionPermissionMode: (sessionId, settings) => {
+    const requests = host.run(controlsRequests);
+    requests.changeSequence.set(sessionId, ++requests.nextChange);
+    set((state) => ({ sessions: withSession(state.sessions, sessionId, settings) }));
   },
 
   setSessionPermissionMode: async (sessionId, permissionMode, transport = defaultTransport) => {

@@ -1431,6 +1431,23 @@ describe('engine routes', () => {
     expect(events.slice(before).some((e) => e.type === 'session.renamed')).toBe(false);
   });
 
+  it('tells every client the model, effort and permission mode chosen in another one', async () => {
+    const created = await request('/api/session', { body: { engine: 'fake', title: 'Shared' } });
+    const id = created.body.data.id;
+    await request(`/api/session/${id}`, { method: 'PATCH', body: { permissionMode: 'yolo' } });
+    const record = (await request(`/api/session/${id}`)).body.data;
+    expect(events.filter((e) => e.type === 'session.settings.updated')).toEqual([
+      expect.objectContaining({ data: { sessionID: id, engine: 'fake', model: record.model, permissionMode: 'yolo' } }),
+    ]);
+
+    expect((await request(`/api/session/${id}/model`, { body: { model: { providerID: record.model.providerID, id: record.model.id } } })).status).toBe(204);
+    expect(events.filter((e) => e.type === 'session.settings.updated')).toHaveLength(2);
+
+    const before = events.length;
+    await request(`/api/session/${id}`, { method: 'PATCH', body: { title: 'Renamed' } });
+    expect(events.slice(before).some((e) => e.type === 'session.settings.updated')).toBe(false);
+  });
+
   it('tells every client the whole metadata when a part of the app changes it', async () => {
     const created = await request('/api/session', { body: { engine: 'fake', title: 'Quiet' } });
     const id = created.body.data.id;

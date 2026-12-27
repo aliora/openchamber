@@ -6,15 +6,38 @@ import Observation
 @MainActor @Observable
 final class SessionOutbox {
     private(set) var mail: [SessionMail] = []
-    var drafts: [SessionPlace: String] = [:]
+    var drafts: [SessionPlace: String]
+    /// The files of each session's next message.
+    private var files: [SessionPlace: Outbox] = [:]
+    /// Sessions whose message waits for its files to arrive.
+    private(set) var loading: Set<SessionPlace> = []
+    @ObservationIgnored private let upload: Upload.Send
     @ObservationIgnored private let send: (ClientMessage) -> Bool
 
-    init(send: @escaping (ClientMessage) -> Bool) { self.send = send }
+    init(drafts: [SessionPlace: String] = [:], upload: @escaping Upload.Send = { _ in throw URLError(.notConnectedToInternet) }, send: @escaping (ClientMessage) -> Bool) {
+        (self.drafts, self.upload, self.send) = (drafts, upload, send)
+    }
 
-    func write(_ text: String, to place: SessionPlace) {
-        let mail = SessionMail(id: Self.newId(), place: place, text: text)
+    func prepareFiles(for place: SessionPlace) {
+        if files[place] == nil { files[place] = Outbox(send: upload) }
+    }
+
+    func files(for place: SessionPlace) -> Outbox? { files[place] }
+
+    /// Sends the draft with its files, once the server has them all. False when a file could not be sent; everything stays then.
+    func sendDraft(to place: SessionPlace) async -> Bool {
+        guard loading.insert(place).inserted else { return true }
+        defer { loading.remove(place) }
+        let box = files[place]
+        if let box, !box.isEmpty, await box.arrived() == nil { return false }
+        let text = (drafts[place] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let taken = box?.handOver() ?? []
+        guard !text.isEmpty || !taken.isEmpty else { return true }
+        drafts[place] = nil
+        let mail = SessionMail(id: Self.newId(), place: place, text: text, files: taken)
         self.mail.append(mail)
         _ = send(.sendToSession(mail))
+        return true
     }
 
     func sendAgain(_ id: String) {
@@ -22,10 +45,18 @@ final class SessionOutbox {
         if let mail = mail.first(where: { $0.id == id }) { _ = send(.sendToSession(mail)) }
     }
 
-    func discard(_ id: String) { mail.removeAll { $0.id == id } }
+    /// Its words and files go back to the field.
+    func takeBack(_ mail: SessionMail) {
+        self.mail.removeAll { $0.id == mail.id }
+        drafts[mail.place] = [drafts[mail.place] ?? "", mail.text].filter { !$0.isEmpty }.joined(separator: "\n")
+        guard !mail.files.isEmpty else { return }
+        prepareFiles(for: mail.place)
+        files[mail.place]?.takeBack(mail.files)
+    }
 
     /// What the line dropped with may or may not have arrived.
     func lineCameBack() {
+        files.values.forEach { $0.cameOnline() }
         for mail in mail where mail.stage == .waiting { _ = send(.sendToSession(mail)) }
     }
 
@@ -37,10 +68,25 @@ final class SessionOutbox {
     /// The session shows these itself now. A message it has under no id of its own goes with the end of its turn.
     func shown(_ messages: [SessionMessage], in place: SessionPlace, isRunning: Bool) {
         let ids = Set(messages.map(\.id))
-        mail.removeAll { $0.place == place && (ids.contains($0.id) || ($0.stage == .sent && !isRunning)) }
+        remove { $0.place == place && (ids.contains($0.id) || ($0.stage == .sent && !isRunning)) }
     }
 
-    func clear() { (mail, drafts) = ([], [:]) }
+    /// The machine keeps these now and shows them among those that wait.
+    func queued(_ messages: [QueuedMessage], in place: SessionPlace) {
+        let ids = Set(messages.compactMap(\.messageId))
+        remove { $0.place == place && ids.contains($0.id) }
+    }
+
+    func clear() {
+        remove { _ in true }
+        files.values.forEach { $0.clear() }
+        (drafts, files) = ([:], [:])
+    }
+
+    private func remove(_ isDone: (SessionMail) -> Bool) {
+        mail.filter(isDone).flatMap(\.files).forEach { $0.discard() }
+        mail.removeAll(where: isDone)
+    }
 
     private func setStage(_ stage: SessionMail.Stage, of id: String) {
         if let index = mail.firstIndex(where: { $0.id == id }) { mail[index].stage = stage }
@@ -109,6 +155,12 @@ final class SessionChat {
     private(set) var readAt: Date?
     private(set) var isStopping = false
     private(set) var problem: String?
+    /// Nil until the machine has told it, and with a server that does not tell.
+    private(set) var setup: SessionSetup?
+    /// What the user changed and the machine has not answered yet.
+    private var choices: [String: SessionChoice] = [:]
+    /// Waiting messages being deleted or sent ahead, by the id of the order.
+    private var queueOrders: [String: String] = [:]
     /// The step the user looks into.
     var pages: StepPages?
     private(set) var images: [SessionImage: Result<MediaItem, ImageProblem>] = [:]
@@ -125,25 +177,54 @@ final class SessionChat {
     var isRunning: Bool { panel.status?.isActive == true }
     var isGone: Bool { panel.detail?.failed == "missing" }
     var mail: [SessionMail] { outbox.mail.filter { $0.place == place } }
+    var isChoosing: Bool { !choices.isEmpty }
+    var isLoadingFiles: Bool { outbox.loading.contains(place) }
+    /// The files of the next message; nil until the machine has told its choices.
+    var files: Outbox? { outbox.files(for: place) }
     var draft: String {
         get { outbox.drafts[place] ?? "" }
         set { outbox.drafts[place] = newValue }
     }
 
-    func write() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        draft = ""
-        outbox.write(text, to: place)
+    @discardableResult
+    func write() -> Task<Void, Never> {
+        problem = nil
+        return Task {
+            if await !outbox.sendDraft(to: place) { problem = "Bir dosya gönderilemedi. Yeniden dene ya da kaldır." }
+        }
+    }
+
+    /// Nothing leaves the phone before the owner is confirmed, so a cancelled check leaves the old permission.
+    func choose(_ choice: SessionChoice) async {
+        problem = nil
+        if case .mode(let mode) = choice, mode.isRisky {
+            switch await panel.approval.confirmsOwner("\(panel.title): \(mode.label)") {
+            case .confirmed: break
+            case .refused: return problem = "Face ID onaylanmadı, izin değişmedi."
+            case .unprotected: return problem = "Bu izin için iPhone'da parola ve Face ID açık olmalı."
+            }
+        }
+        let id = UUID().uuidString
+        guard send(.choose(choice, place, messageId: id)) else { return problem = "Bağlantı yok, değişmedi." }
+        choices[id] = choice
+    }
+
+    func isBusy(_ message: QueuedMessage) -> Bool { message.isSending == true || queueOrders.values.contains(message.id) }
+
+    func delete(_ message: QueuedMessage) { order(message) { .unqueue(message, place, messageId: $0) } }
+
+    func sendNow(_ message: QueuedMessage) { order(message) { .sendQueuedNow(message, place, messageId: $0) } }
+
+    private func order(_ message: QueuedMessage, _ order: (String) -> ClientMessage) {
+        guard !isBusy(message) else { return }
+        let id = UUID().uuidString
+        problem = send(order(id)) ? nil : "Bağlantı yok."
+        if problem == nil { queueOrders[id] = message.id }
     }
 
     func sendAgain(_ mail: SessionMail) { outbox.sendAgain(mail.id) }
 
-    /// Its words go back to the field.
-    func takeBack(_ mail: SessionMail) {
-        outbox.discard(mail.id)
-        draft = [draft, mail.text].filter { !$0.isEmpty }.joined(separator: "\n")
-    }
+    func takeBack(_ mail: SessionMail) { outbox.takeBack(mail) }
 
     func stop() {
         guard !isStopping else { return }
@@ -152,7 +233,8 @@ final class SessionChat {
     }
 
     func lineCameBack() {
-        isStopping = false
+        // Whether these arrived is seen in what the machine tells next.
+        (isStopping, choices, queueOrders) = (false, [:], [:])
         panel.lineCameBack()
         pages?.lineCameBack()
         for image in askedImages { _ = send(.showImage(place, image)) }
@@ -180,6 +262,13 @@ final class SessionChat {
         outbox.shown(messages, in: place, isRunning: isRunning)
     }
 
+    func receive(_ setup: SessionSetup) {
+        guard setup.place == place else { return }
+        self.setup = setup
+        outbox.prepareFiles(for: place)
+        outbox.queued(setup.queue.items, in: place)
+    }
+
     func receive(_ patch: SessionPatch) {
         guard patch.place == place, let messages else { return }
         guard let next = messages.applying(patch) else { return panel.refresh() }
@@ -198,8 +287,19 @@ final class SessionChat {
     }
 
     func receive(_ done: SessionDone) {
-        guard done.action == "stop", done.hostId == place.hostId, done.sessionId == place.sessionId, !done.ok else { return }
-        (isStopping, problem) = (false, done.message ?? "Oturum durdurulamadı.")
+        guard done.hostId == place.hostId, done.sessionId == place.sessionId else { return }
+        if let id = done.messageId, let choice = choices.removeValue(forKey: id) {
+            if done.ok {
+                if var next = setup {
+                    choice.apply(to: &next)
+                    setup = next
+                }
+            } else { problem = done.message ?? "Seçim değiştirilemedi." }
+        } else if let id = done.messageId, let itemId = queueOrders.removeValue(forKey: id) {
+            if done.ok { setup?.queue.items.removeAll { $0.id == itemId } } else { problem = done.message ?? "Sıradaki mesaj değiştirilemedi." }
+        } else if done.action == "stop", !done.ok {
+            (isStopping, problem) = (false, done.message ?? "Oturum durdurulamadı.")
+        }
     }
 }
 

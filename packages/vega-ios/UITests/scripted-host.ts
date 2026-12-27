@@ -23,6 +23,10 @@ type Part = { type: 'text' | 'failure'; text: string } | { type: 'steps'; count:
 type Patch = { keep: number; append?: string; steps?: { count: number; seconds: number; keep: number; steps: Row[] }; parts: Part[] };
 type Said = { id: string; role: 'user'; at: number; text: string; files: string[]; images?: { n: number; name: string }[] } | { id: string; role: 'assistant'; at: number; parts: Part[] };
 type CatalogRow = Session & { project: string; model: string; engine: string; muted?: boolean; unread?: boolean };
+type Named = { id: string; label: string };
+type Mode = Named & { detail?: string; isRisky: boolean };
+type Queued = { id: string; messageId: string; text: string; files: string[]; isSending: boolean };
+type Setup = { engine: string; model: { providerID: string; id: string }; effort?: Named; mode: Mode; account: Named; queue: Queued[] };
 type SessionHost = { id: string; label: string; online: boolean; sessions: Session[] };
 type Muted = { hostId: string; sessionId: string };
 type Notice = { title: string; body: string; data: { kind: string; hostId: string; sessionId: string; itemId?: string; canReply?: boolean } };
@@ -36,10 +40,13 @@ type Outgoing =
   | { type: 'sessions.machines'; machines: { id: string; label: string }[] }
   | { type: 'sessions.page'; hostId: string; label: string; online: boolean; readAt: number; revision: string; from: number; total: number; sessions: CatalogRow[] }
   | { type: 'session'; hostId: string; sessionId: string; hostLabel?: string; title?: string; status?: string; pending: Item | null; lines: string[]; failed?: string; message?: string; answer?: { itemId: string; result: string }; project?: string; hasOlder?: boolean; messages?: Said[] }
-  | { type: 'session.done'; hostId: string; sessionId: string; action: string; messageId?: string; ok: boolean; message?: string }
+  | { type: 'session.done'; hostId: string; sessionId: string; action: string; messageId?: string; ok: boolean; message?: string; isQueued?: boolean }
   | ({ type: 'session.live'; hostId: string; sessionId: string; messageId: string; at: number } & Patch)
   | { type: 'session.step'; hostId: string; sessionId: string; messageId: string; stepId: string; part: string; file?: number; from: number; ok: true; text: string; next: number | null; command?: string; path?: string }
   | { type: 'session.image'; hostId: string; sessionId: string; messageId: string; n: number; ok: boolean; item?: Media; message?: string }
+  | ({ type: 'session.composer'; hostId: string; sessionId: string } & Setup)
+  | { type: 'session.options'; hostId: string; ok: true; engines: typeof engines }
+  | { type: 'session.accounts'; hostId: string; engine: string; ok: true; accounts: typeof accounts }
   | { type: 'history'; lines: Line[] }
   | { type: 'jobs'; jobs: typeof jobs }
   | { type: 'pending'; item: Item | null }
@@ -49,7 +56,7 @@ type Outgoing =
   | { type: 'notices'; settings: typeof noticeSettings; muted: Muted[] }
   | ({ type: 'transcript' } & Line);
 type Nap = { since: number; until?: number };
-type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; nap?: boolean; startedAt?: number; itemId?: string; name?: string; archived?: boolean; hostId?: string; sessionId?: string; messageId?: string; stepId?: string; part?: string; file?: number; from?: number; n?: number; settings?: Partial<typeof noticeSettings>; muted?: boolean; title?: string; confirmed?: boolean };
+type Incoming = { type: string; waits?: boolean; attachments?: string[]; model?: Setup['model']; effort?: string; permissionMode?: string; accountId?: string; engine?: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; nap?: boolean; startedAt?: number; itemId?: string; name?: string; archived?: boolean; hostId?: string; sessionId?: string; messageId?: string; stepId?: string; part?: string; file?: number; from?: number; n?: number; settings?: Partial<typeof noticeSettings>; muted?: boolean; title?: string; confirmed?: boolean };
 
 const port = Number(process.argv[2] ?? 3104);
 const LABEL = 'Deneme bilgisayarı';
@@ -274,6 +281,44 @@ const saidIn = (sessionId: string) => {
   sessionTalk.set(sessionId, messages);
   return messages;
 };
+// What a session is written with. The computer tells it only after the scene `composer`, as one before it does not know it.
+const modes: Mode[] = [
+  { id: 'default', label: 'Her adımda sor', detail: 'Dosya ve komut için izin ister.', isRisky: false },
+  { id: 'acceptEdits', label: 'Dosyaları sormadan düzenle', detail: 'Komutlar için izin ister.', isRisky: false },
+  { id: 'bypassPermissions', label: 'Sormadan çalış', detail: 'Hiçbir adımda izin istemez.', isRisky: true },
+];
+const efforts: Named[] = [{ id: 'low', label: 'Düşük' }, { id: 'medium', label: 'Orta' }, { id: 'high', label: 'Yüksek' }];
+const engines = [
+  { id: 'claude', label: 'Claude Code', state: 'ready', defaultMode: 'default', modes, models: [{ id: 'opus', providerID: 'claude', name: 'Opus', efforts }, { id: 'haiku', providerID: 'claude', name: 'Haiku', efforts: [] }] },
+  { id: 'codex', label: 'Codex', state: 'signed-out', defaultMode: 'default', modes: modes.slice(0, 1), models: [{ id: 'gpt', providerID: 'codex', name: 'GPT', efforts }] },
+];
+const accounts = [{ id: 'is', label: 'İş', isDefault: true, isSignedIn: true }, { id: 'ev', label: 'Ev', isDefault: false, isSignedIn: true }, { id: 'eski', label: 'Eski', isDefault: false, isSignedIn: false }];
+let hasComposer = false;
+const setups = new Map<string, Setup>();
+const setupOf = (sessionId: string) => {
+  const setup = setups.get(sessionId) ?? { engine: 'claude', model: { providerID: 'claude', id: 'opus' }, effort: efforts[1], mode: modes[0], account: accounts[0], queue: [] };
+  setups.set(sessionId, setup);
+  return setup;
+};
+const showSetup = () => {
+  if (watched && hasComposer) show({ type: 'session.composer', ...watched, ...setupOf(watched.sessionId) });
+};
+const choose = (sessionId: string, { model, effort, permissionMode, accountId, method }: Incoming) => {
+  const mode = modes.find(({ id }) => id === permissionMode);
+  if (mode?.isRisky && method !== 'faceid') return 'Bu izin Face ID ister.';
+  const setup = setupOf(sessionId);
+  Object.assign(setup, model && { model }, effort && { effort: efforts.find(({ id }) => id === effort) }, mode && { mode }, accountId && { account: accounts.find(({ id }) => id === accountId) });
+  if (model?.id === 'haiku') setup.effort = undefined;
+  showSetup();
+};
+const isBusy = (sessionId: string) => hosts.some(({ sessions }) => sessions.some(({ id, status }) => id === sessionId && status === 'running'));
+const endTurn = async (sessionId: string) => {
+  setStatus(sessionId, 'done');
+  for (let next = setupOf(sessionId).queue.shift(); next; next = setupOf(sessionId).queue.shift()) {
+    showSetup();
+    await writeTo(sessionId, next.messageId, next.text, next.files);
+  }
+};
 const showWatched = () => {
   if (watched) show(sessionMessage(watched.hostId, watched.sessionId, undefined, { project: 'magaza', hasOlder: true, messages: saidIn(watched.sessionId) }));
 };
@@ -307,10 +352,10 @@ const stream = async (sessionId: string, id: string) => {
     tell([done, { type: 'text', text }], { keep: 2, append: ` kelime${word}`, parts: [] });
   }
 };
-const writeTo = async (sessionId: string, id: string, text: string) => {
+const writeTo = async (sessionId: string, id: string, text: string, files: string[] = []) => {
   const messages = saidIn(sessionId);
   if (messages.some((message) => message.id === id)) return;
-  messages.push({ id, role: 'user', at: Date.now(), text, files: [] });
+  messages.push({ id, role: 'user', at: Date.now(), text, files });
   setStatus(sessionId, 'running');
   if (text === 'uzun') return;
   if (text === 'akan') {
@@ -429,6 +474,8 @@ const scenes = {
   fresh: () => {
     [hasChats, isLineCut, phoneNotices, nap, watched, activeChat, hosts] = [true, false, false, null, null, '', []];
     [chats, opened, sessionTalk, changed, goneSessions].forEach((known) => known.clear());
+    hasComposer = false;
+    setups.clear();
     olderCount = OLDER.length;
     napNoteIds = [];
     mutedSessions = [];
@@ -447,6 +494,9 @@ const scenes = {
   oldServer: () => { hasChats = false; setState('asleep'); },
   newServer: () => { hasChats = true; sessionTalk.clear(); setState('asleep'); },
   // The computer goes for a while; the phone keeps knocking.
+  // A machine that tells what its sessions are written with; the first one works on something.
+  composer: () => { reset(); hasComposer = true; show({ type: 'work', cards: [] }); showSessions(sessionHosts()); },
+  turnEnds: () => { if (watched) return endTurn(watched.sessionId); },
   lineCut: () => { isLineCut = true; phones.forEach((phone) => phone.close()); },
   lineBack: () => { isLineCut = false; },
   sessionSettled: () => settle('wait_0'),
@@ -596,7 +646,26 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
       return send(sessionMessage(message.hostId ?? '', message.sessionId ?? ''));
     case 'session.watch':
       watched = { hostId: message.hostId ?? '', sessionId: message.sessionId ?? '' };
-      return showWatched();
+      showWatched();
+      return showSetup();
+    case 'session.options':
+      return send({ type: 'session.options', hostId: message.hostId ?? '', ok: true, engines });
+    case 'session.accounts':
+      return send({ type: 'session.accounts', hostId: message.hostId ?? '', engine: message.engine ?? '', ok: true, accounts });
+    case 'session.choose': {
+      const { hostId = '', sessionId = '', messageId } = message;
+      const problem = choose(sessionId, message);
+      return send({ type: 'session.done', hostId, sessionId, action: 'choose', messageId, ok: !problem, message: problem });
+    }
+    case 'session.unqueue':
+    case 'session.sendNow': {
+      const { type, hostId = '', sessionId = '', messageId, itemId } = message;
+      const { queue } = setupOf(sessionId);
+      const [item] = queue.splice(queue.findIndex(({ id }) => id === itemId), 1);
+      if (type === 'session.sendNow') void writeTo(sessionId, item.messageId, item.text, item.files);
+      showSetup();
+      return send({ type: 'session.done', hostId, sessionId, action: type.slice('session.'.length), messageId, ok: true });
+    }
     case 'session.unwatch':
       watched = null;
       return;
@@ -626,8 +695,14 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
     case 'session.send': {
       const { hostId = '', sessionId = '', messageId = '', text } = message;
       if (text === 'olmaz') return send({ type: 'session.done', hostId, sessionId, action: 'send', messageId, ok: false, message: 'Oturum bu mesajı almadı.' });
+      const names = (message.attachments ?? []).flatMap((id) => uploads.get(id)?.item.name ?? []);
+      if (hasComposer && message.waits && isBusy(sessionId)) {
+        setupOf(sessionId).queue.push({ id: `q${messageId}`, messageId, text, files: names, isSending: false });
+        showSetup();
+        return send({ type: 'session.done', hostId, sessionId, action: 'send', messageId, ok: true, isQueued: true });
+      }
       const isNew = !saidIn(sessionId).some(({ id }) => id === messageId);
-      void writeTo(sessionId, messageId, text);
+      void writeTo(sessionId, messageId, text, names);
       if (text === 'kop' && isNew) return ws.close();
       return send({ type: 'session.done', hostId, sessionId, action: 'send', messageId, ok: true });
     }

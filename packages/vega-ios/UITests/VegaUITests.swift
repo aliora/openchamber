@@ -768,6 +768,106 @@ final class VegaUITests: XCTestCase {
         try show("talk")
     }
 
+    /// What a session is written with and what waits for it. The shots carry `VEGA_SHOT_PREFIX`.
+    func testSessionComposer() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "acik"
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        continueAfterFailure = false
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        try show("face-enrolled")
+        try show("newServer")
+        try show("composer")
+        tab("Oturumlar").tap()
+        row("Ödeme ekranı düzeni").tap()
+
+        // Two wait, one of them is deleted, and what stays goes when the turn ends.
+        let model = app.buttons["choice-model"], effort = app.buttons["choice-effort"], mode = app.buttons["choice-mode"]
+        XCTAssert(model.waitForExistence(timeout: 10))
+        for text in ["Önce bunu yap", "Bunu yapma", "Sonra bunu yap"] { tell(text) }
+        XCTAssert(app.staticTexts["Sırada 3 mesaj"].waitForExistence(timeout: 10))
+        sleep(1)
+        shoot("\(name)-yazma-sira")
+        let second = app.buttons.matching(identifier: "Sıradan sil").element(boundBy: 1)
+        for _ in 0..<4 where !second.isHittable { app.staticTexts["Sırada 3 mesaj"].firstMatch.swipeUp(velocity: .slow) }
+        second.tap()
+        XCTAssert(app.staticTexts["Sırada 2 mesaj"].waitForExistence(timeout: 10))
+        try show("turnEnds")
+        XCTAssert(line("Tamam: Sonra bunu yap").waitForExistence(timeout: 20))
+        XCTAssertEqual([said("Önce bunu yap"), said("Bunu yapma"), said("Sonra bunu yap")], [1, 0, 1])
+
+        XCTAssertEqual(model.label, "Model: Opus")
+        effort.tap()
+        app.buttons["Yüksek"].tap()
+        XCTAssert(labelled("Düşünme: Yüksek").waitForExistence(timeout: 5))
+        model.tap()
+        XCTAssert(app.buttons["Haiku"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["GPT"].isEnabled)
+        sleep(1)
+        shoot("\(name)-yazma-model")
+        app.buttons["Haiku"].tap()
+        XCTAssert(labelled("Model: Haiku").waitForExistence(timeout: 5))
+        XCTAssertFalse(effort.exists)
+
+        let risky = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sormadan çalış'")).firstMatch
+        if ProcessInfo.processInfo.environment["VEGA_FACE_ID"] != nil {
+            open(mode)
+            XCTAssert(risky.waitForExistence(timeout: 5))
+            sleep(1)
+            shoot("\(name)-yazma-izin")
+            risky.tap()
+            faceID("nomatch")
+            let cancel = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons.matching(NSPredicate(format: "label IN {'Vazgeç', 'Cancel', 'İptal'}")).firstMatch
+            if cancel.waitForExistence(timeout: 5) { cancel.tap() }
+            XCTAssert(app.staticTexts["Face ID onaylanmadı, izin değişmedi."].waitForExistence(timeout: 10))
+            XCTAssertEqual(mode.label, "İzin: Her adımda sor")
+            shoot("\(name)-yazma-izin-iptal")
+            open(mode)
+            risky.tap()
+            faceID("match")
+            XCTAssert(labelled("İzin: Sormadan çalış").waitForExistence(timeout: 15))
+        }
+
+        app.buttons["Seçenekler"].tap()
+        app.buttons["Hesap: İş"].tap()
+        XCTAssert(app.buttons["Ev"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Eski'")).firstMatch.isEnabled)
+        sleep(1)
+        shoot("\(name)-yazma-hesap")
+        app.buttons["Ev"].tap()
+        app.buttons["Seçenekler"].tap()
+        XCTAssert(app.buttons["Hesap: Ev"].waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+
+        // What is written to one session waits there, also over a restart of the app.
+        app.textFields["session-composer"].tap()
+        app.textFields["session-composer"].typeText("Yarım kalan")
+        shoot("\(name)-yazma-secimler")
+        leaveSession()
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        app.terminate()
+        app.launch()
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        tab("Oturumlar").tap()
+        row("Ödeme ekranı düzeni").tap()
+        XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.textFields["session-composer"].value as? String, "Yarım kalan")
+        try show("fresh")
+    }
+
+    private func labelled(_ label: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch }
+
+    /// Large text puts a choice beside the screen.
+    private func open(_ choice: XCUIElement) {
+        for _ in 0..<4 where !choice.isHittable { app.buttons["choice-model"].swipeLeft(velocity: .slow) }
+        choice.tap()
+    }
+
     /// Every session of every machine from the menu and the second tab, and what is done to one from its line.
     /// The shots carry `VEGA_SHOT_PREFIX`.
     func testSessionList() throws {

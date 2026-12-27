@@ -122,6 +122,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     if (!response.ok) {
       const error = new Error(`${host.label}: ${data?.error ?? data?.message ?? `HTTP ${response.status}`}`);
       error.tag = data?._tag;
+      error.status = response.status;
       throw error;
     }
     return data;
@@ -349,8 +350,57 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     },
 
     /** A prompt under the id its writer gave it: the session refuses the same id a second time with a `ConflictError`. `device` is where the user wrote it. */
-    promptSession(hostId, sessionId, { id, text, device }) {
-      return request(hostOf(hostId), 'POST', `/api/session/${encodeURIComponent(sessionId)}/prompt`, { id, text, metadata: { openchamber: { origin: { device } } } });
+    promptSession(hostId, sessionId, { id, text, files, device }) {
+      return request(hostOf(hostId), 'POST', `/api/session/${encodeURIComponent(sessionId)}/prompt`, { id, text, files, metadata: { openchamber: { origin: { device } } } });
+    },
+
+    readSession: (hostId, sessionId) => readSession(hostOf(hostId), sessionId),
+
+    /** Model, effort and permission mode of a session; the machine refuses a value it does not know before it stores any. */
+    patchSession(hostId, sessionId, patch) {
+      return request(hostOf(hostId), 'PATCH', `/api/session/${encodeURIComponent(sessionId)}`, patch);
+    },
+
+    /** Unlike a patch, this may move the session to another engine. */
+    setSessionModel(hostId, sessionId, model) {
+      return request(hostOf(hostId), 'POST', `/api/session/${encodeURIComponent(sessionId)}/model`, { model });
+    },
+
+    /** The messages of a session that wait for its turn to end, kept by its own machine. */
+    async readQueue(hostId, sessionId) {
+      const { sessions = [] } = (await request(hostOf(hostId), 'GET', '/api/message-queue')) ?? {};
+      const queue = sessions.find((entry) => entry.sessionId === sessionId);
+      return { items: queue?.items ?? [], sendingId: queue?.sendingId ?? null };
+    },
+    queueMessage(hostId, sessionId, directory, item) {
+      return request(hostOf(hostId), 'POST', `/api/message-queue/sessions/${encodeURIComponent(sessionId)}/items`, { directory, item });
+    },
+    unqueueMessage(hostId, sessionId, itemId) {
+      return request(hostOf(hostId), 'DELETE', `/api/message-queue/sessions/${encodeURIComponent(sessionId)}/items/${encodeURIComponent(itemId)}`);
+    },
+    /** Ends the running turn and sends this message first. */
+    sendQueuedNow(hostId, sessionId, itemId) {
+      return request(hostOf(hostId), 'POST', `/api/message-queue/sessions/${encodeURIComponent(sessionId)}/items/${encodeURIComponent(itemId)}/force-send`, {});
+    },
+
+    beginAttachment(hostId, { name, mime, size }) {
+      return request(hostOf(hostId), 'POST', '/api/attachments', { name, mime, size });
+    },
+    async putAttachment(hostId, id, offset, bytes) {
+      const host = hostOf(hostId);
+      let response;
+      try {
+        response = await fetchImpl(`${host.url}/api/attachments/${encodeURIComponent(id)}?offset=${offset}`, {
+          method: 'PUT',
+          headers: headersFor(host, { 'Content-Type': 'application/octet-stream' }),
+          body: bytes,
+        });
+      } catch (error) {
+        throw new Error(`${host.label} is unreachable: ${error.message}`);
+      }
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw Object.assign(new Error(`${host.label}: ${data?.error ?? `HTTP ${response.status}`}`), { status: response.status });
+      return data;
     },
 
     renameSession(hostId, sessionId, title) {

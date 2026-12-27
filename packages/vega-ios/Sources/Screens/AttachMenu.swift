@@ -3,9 +3,10 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The ways to give Vega a file: the photo library, the camera, the files app and the pasteboard.
+/// The ways to add a file to a message: the photo library, the camera, the files app and the pasteboard.
 struct AttachMenu<Label: View>: View {
     let conversation: Conversation
+    let outbox: Outbox
     /// Takes pasted words; without it only files are pasted.
     var onText: ((String) -> Void)?
     @ViewBuilder let label: Label
@@ -16,8 +17,6 @@ struct AttachMenu<Label: View>: View {
     @State private var isCameraDenied = false
     @State private var photos: [PhotosPickerItem] = []
     @Environment(\.openURL) private var openURL
-
-    private var outbox: Outbox { conversation.outbox }
 
     var body: some View {
         Menu {

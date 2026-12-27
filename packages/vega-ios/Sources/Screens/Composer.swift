@@ -10,7 +10,7 @@ struct Composer: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: conversation.canSendFiles ? 4 : 8) {
             if conversation.canSendFiles {
-                AttachMenu(conversation: conversation, onText: { text += $0 }) {
+                AttachMenu(conversation: conversation, outbox: conversation.outbox, onText: { text += $0 }) {
                     Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Color.primary)
                         .frame(width: 44, height: 44).contentShape(.circle)
                 }

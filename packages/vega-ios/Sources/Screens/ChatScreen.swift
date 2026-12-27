@@ -184,7 +184,7 @@ private struct CallFiles: View {
     var body: some View {
         HStack(spacing: 8) {
             Spacer()
-            AttachMenu(conversation: conversation) {
+            AttachMenu(conversation: conversation, outbox: conversation.outbox) {
                 Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Color.primary)
                     .frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
             }

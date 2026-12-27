@@ -35,6 +35,8 @@ import { createPhoneNotices } from './phone-notices.js';
 import { createSessionCatalog } from './session-catalog.js';
 import { createSessionList, describeRow } from './session-list.js';
 import { createSessionMarks } from './session-marks.js';
+import { createComposerWatch } from './composer-watch.js';
+import { createSessionComposer } from './session-composer.js';
 import { createSessionPanel } from './session-panel.js';
 import { createSessionWatch, formatWatchNews } from './session-watch.js';
 import { createOpenQuestions } from './open-questions.js';
@@ -344,6 +346,7 @@ export function createBroker({
       sessions: true,
       sessionLive: true,
       sessionCatalog: true,
+      sessionComposer: true,
       phoneNotices: Boolean(phoneNotices),
       voiceAvailable,
       voiceEngine: engine,
@@ -2850,8 +2853,16 @@ export function createBroker({
     return Promise.race([panelRow(hostId, sessionId), tooLate]).finally(() => timers.clearTimeout(timer));
   };
 
+  const composer = createSessionComposer({ hosts, media, timers });
+  const readComposer = async (place) => {
+    const state = await composer.read(place);
+    return { ...state, queue: state.queue.map((item) => ({ ...item, text: maskSecrets(item.text) })) };
+  };
+  const composerWatch = createComposerWatch({ read: readComposer, send, timers, logger });
+
   const panelFor = (ws, findRow = panelRow) =>
     createSessionPanel({
+      composer,
       hosts,
       rowOf: findRow,
       describe: describePanel,
@@ -2916,6 +2927,30 @@ export function createBroker({
     if (!hosts.has(hostId) || change === 'markUnread') return;
     sessionCatalog.refreshHost(hostId);
     await sessionList.refreshHost(hostId);
+  };
+
+  /** What the phone sets or sends in an open session: `send`, `choose`, `unqueue` or `sendNow`. */
+  const orderFromComposer = async (ws, order, message) => {
+    send(ws, await panelFor(ws)[order](message));
+    composerWatch.changed(message.hostId, message.sessionId);
+  };
+
+  /** Only a session the owner may open tells its choices. */
+  const watchComposer = async (ws, { hostId, sessionId }) => {
+    const row = hosts.has(hostId) ? await panelRow(hostId, sessionId).catch(() => null) : null;
+    if (row && openSessions.isOpen(hostId, sessionId) && clients.has(ws)) await composerWatch.open(ws, { hostId, sessionId });
+  };
+
+  /** Answers what a machine offers, which only a client that asked needs: `options` or `accounts`. */
+  const answerOffer = async (ws, offer, { hostId, sessionId, directory, engine }) => {
+    const asked = { hostId, sessionId, directory, engine };
+    try {
+      if (!hosts.has(hostId)) throw new Error('unreachable');
+      send(ws, await composer[offer](asked));
+    } catch (error) {
+      const { line } = describeFailure(error.message, { hostLabel: hosts.has(hostId) ? hosts.labelOf(hostId) : undefined });
+      send(ws, { type: `session.${offer}`, ...asked, ok: false, message: line });
+    }
   };
 
   const answerSession = async (ws, message) => {
@@ -3161,6 +3196,7 @@ export function createBroker({
       followMute(hostId, event);
       phoneNotices?.onEvent(hostId, event);
       openSessions.onEvent(hostId, sessionId, event);
+      composerWatch.onEvent(hostId, sessionId, event);
     }
     if (event?.type && sessionId) followWork(hostId, sessionId, { type: event.type, data });
     const parentId = event?.type === 'session.created' ? (data.info?.parentID ?? data.parentID) : undefined;
@@ -3427,9 +3463,11 @@ export function createBroker({
         return;
       case 'session.watch':
         void openSessions.open(ws, { ...message, live: message.live === true });
+        if (message.composer === true) void watchComposer(ws, message);
         return;
       case 'session.unwatch':
         openSessions.close(ws);
+        composerWatch.close(ws);
         return;
       case 'session.step':
         void panelFor(ws).readStep(message).then((detail) => send(ws, detail));
@@ -3438,7 +3476,22 @@ export function createBroker({
         void panelFor(ws).readImage(message).then((image) => send(ws, image));
         return;
       case 'session.send':
-        void panelFor(ws).send(message).then((done) => send(ws, done));
+        void orderFromComposer(ws, 'send', message);
+        return;
+      case 'session.choose':
+        void orderFromComposer(ws, 'choose', message);
+        return;
+      case 'session.unqueue':
+        void orderFromComposer(ws, 'unqueue', message);
+        return;
+      case 'session.sendNow':
+        void orderFromComposer(ws, 'sendNow', message);
+        return;
+      case 'session.options':
+        void answerOffer(ws, 'options', message);
+        return;
+      case 'session.accounts':
+        void answerOffer(ws, 'accounts', message);
         return;
       case 'session.stop':
         void panelFor(ws).stop(message).then((done) => send(ws, done));
@@ -3990,6 +4043,7 @@ export function createBroker({
         clients.get(ws)?.hearing?.drop();
         phoneNotices?.clientLeft(ws);
         openSessions.close(ws);
+        composerWatch.close(ws);
         sessionCatalog.unwatch(ws);
         clients.delete(ws);
         if (owner !== ws) return;
@@ -4031,6 +4085,7 @@ export function createBroker({
       sessionList.dispose();
       sessionCatalog.dispose();
       openSessions.dispose();
+      composerWatch.dispose();
       sessionWatch.sleep();
       nap.dispose();
       phoneBridge.dispose();

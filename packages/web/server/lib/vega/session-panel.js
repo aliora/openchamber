@@ -16,7 +16,7 @@ const MAX_TITLE_CHARS = 200;
 const clipStart = (text) => (text.length > MAX_LINE_CHARS ? `…${text.slice(1 - MAX_LINE_CHARS)}` : text);
 
 // Reads the session's own machine every time, so an answer given elsewhere is never hidden.
-export function createSessionPanel({ hosts, rowOf, describe, reply, device, showImage, now = Date.now }) {
+export function createSessionPanel({ hosts, rowOf, describe, reply, device, showImage, composer, now = Date.now }) {
   const readPending = async (hostId, row) => {
     const directory = encodeURIComponent(row.directory);
     const [forms, permissions] = await Promise.all([
@@ -108,14 +108,17 @@ export function createSessionPanel({ hosts, rowOf, describe, reply, device, show
     try {
       row = await findRow(message);
       if (!row) return { ...base, ok: false, message: MISSING_LINE };
-      await work(message);
-      return { ...base, ok: true };
+      const result = await work(message);
+      return { ...base, ok: true, isQueued: result?.isQueued };
     } catch (error) {
-      return { ...base, ok: false, message: describeFailure(error.message, { hostLabel: labelOf(hostId), engine: row?.engine }).line };
+      return { ...base, ok: false, message: error.isShown ? error.message : describeFailure(error.message, { hostLabel: labelOf(hostId), engine: row?.engine }).line };
     }
   };
 
-  const send = async ({ hostId, sessionId, messageId, text }) => {
+  const send = async (message) => {
+    const { hostId, sessionId, messageId, text } = message;
+    // A client that can show and delete waiting messages has them wait on the machine; an older one writes into the turn.
+    if (message.waits === true) return composer.send(message, device);
     const prompt = String(text ?? '');
     if (!MESSAGE_ID.test(messageId ?? '') || !prompt.trim()) throw new Error('mesaj boş ya da kimliksiz');
     try {
@@ -124,6 +127,7 @@ export function createSessionPanel({ hosts, rowOf, describe, reply, device, show
       // The phone sends again what it never heard about; the session having it already is what it wants to hear.
       if (error.tag !== 'ConflictError') throw error;
     }
+    return undefined;
   };
 
   const stop = ({ hostId, sessionId }) => hosts.interruptSession(hostId, sessionId);
@@ -170,6 +174,9 @@ export function createSessionPanel({ hosts, rowOf, describe, reply, device, show
     mute: (message) => act('mute', message, mute),
     archive: (message) => act('archive', message, archive),
     remove: (message) => act('delete', message, remove),
+    choose: (message) => act('choose', message, composer.choose),
+    unqueue: (message) => act('unqueue', message, composer.unqueue),
+    sendNow: (message) => act('sendNow', message, composer.sendNow),
     markUnread: (message) => act('unread', message, async () => {}),
     async answer(message) {
       let answer;

@@ -52,6 +52,7 @@ send never re-resolves mutable UI state:
   ],
   sendConfig: { providerID, modelID, agent?, variant? },  // required
   goal?: { objective?, tokenBudget }, // queued with "run as goal" armed
+  messageId?,     // `msg_…`, given by the client; also the id of the delivered prompt
   origin?: { device },  // where the message was written (engine DOCUMENTATION.md, Prompt origin)
 }
 ```
@@ -66,6 +67,10 @@ delivered `text` is the objective. A goal needs message text. Snapshots keep
 sent hours later still names the device it was written on. An unreadable one is
 dropped and never refuses the item; snapshots leave it out. A scheduled task's
 item takes none from its sender and goes out as `{ via: { app: 'schedule' } }`.
+
+`messageId` makes queueing safe to repeat: a second item with the id of a
+waiting one returns the waiting one. Delivery uses it as the prompt's id, and a
+session that already has that message counts as delivered.
 
 The server is a courier for `context`: it validates the shape (a kind it
 knows, a `metadata` object on `context` entries) and delivers each entry as a

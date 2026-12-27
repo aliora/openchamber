@@ -1463,6 +1463,52 @@ describe('a question Vega asks', () => {
     expect(env.brain.sent).toEqual([]);
   });
 
+  it('has its choices and waiting messages told to a client that asks for them, and changed by it', async () => {
+    const env = await setup({ capabilities: APP });
+    inPanel(env, {});
+    const summary = env.hosts.getJson.getMockImplementation();
+    const session = { id: 'ses_x', engine: 'claude', model: { providerID: 'claude', id: 'haiku' }, permissionMode: 'manual', directory: '/tmp' };
+    const items = [];
+    const permissionModes = [{ id: 'manual', tier: 'ask' }, { id: 'auto', tier: 'auto' }, { id: 'bypassPermissions', tier: 'full', dangerous: true }];
+    env.hosts.getJson.mockImplementation(async (host, route) => {
+      if (route === '/api/engines/controls') return { data: [{ engine: 'claude', providerID: 'claude', permissionModes }] };
+      if (route === '/api/session/active') return { data: { ses_x: { type: 'running' } } };
+      if (route.includes('/message/')) throw new Error('none');
+      return route.includes('/message?') ? { data: [], cursor: { next: null } } : summary(host, route);
+    });
+    Object.assign(env.hosts, {
+      readSession: vi.fn(async () => ({ ...session })),
+      patchSession: vi.fn(async (_host, _id, { permissionMode }) => void Object.assign(session, { permissionMode })),
+      readQueue: vi.fn(async () => ({ items: [...items], sendingId: null })),
+      queueMessage: vi.fn(async (_host, _id, _directory, item) => void items.push({ id: 'q-1', ...item })),
+      unqueueMessage: vi.fn(async () => void items.splice(0)),
+    });
+    const place = { hostId: 'local', sessionId: 'ses_x' };
+    const composer = () => env.client.of('session.composer').at(-1);
+    const done = () => env.client.of('session.done').at(-1);
+    expect(env.client.of('state').at(-1).sessionComposer).toBe(true);
+    env.client.say({ type: 'session.watch', ...place, composer: true });
+    await vi.waitFor(() => expect(composer()).toMatchObject({ mode: { id: 'manual' }, queue: [] }));
+
+    env.client.say({ type: 'session.choose', ...place, messageId: 'm1', permissionMode: 'bypassPermissions' });
+    await vi.waitFor(() => expect(done()).toMatchObject({ action: 'choose', messageId: 'm1', ok: false, message: expect.stringContaining('Face ID') }));
+    expect(session.permissionMode).toBe('manual');
+    env.client.say({ type: 'session.choose', ...place, messageId: 'm2', permissionMode: 'auto' });
+    await vi.waitFor(() => expect(composer().mode.id).toBe('auto'));
+
+    const key = `sk-${'a1B2'.repeat(8)}`;
+    env.client.say({ type: 'session.send', ...place, messageId: 'msg_a', text: `Sonra ${key}`, waits: true });
+    await vi.waitFor(() => expect(done()).toMatchObject({ messageId: 'msg_a', ok: true, isQueued: true }));
+    await vi.waitFor(() => expect(composer().queue).toHaveLength(1));
+    expect(composer().queue[0].text).not.toContain(key);
+    expect(items[0].content).toContain(key);
+    env.client.say({ type: 'session.unqueue', ...place, messageId: 'm3', itemId: 'q-1' });
+    await vi.waitFor(() => expect(composer().queue).toEqual([]));
+
+    env.client.say({ type: 'session.options', hostId: 'yok' });
+    await vi.waitFor(() => expect(env.client.of('session.options').at(-1)).toMatchObject({ hostId: 'yok', ok: false, message: expect.any(String) }));
+  });
+
   it('is listed with every other one and changed from there, a mute made elsewhere included', async () => {
     const env = await setup({ capabilities: APP });
     inPanel(env, {});

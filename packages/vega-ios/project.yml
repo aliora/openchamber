@@ -111,6 +111,7 @@ targets:
       - Sources/Conversation/Protocol.swift
       - Sources/Conversation/Question.swift
       - Sources/Conversation/SessionDirectory.swift
+      - Sources/Conversation/SessionSetup.swift
       - Sources/Conversation/Work.swift
       - Sources/Media
       - Sources/Phone/PhoneMessages.swift

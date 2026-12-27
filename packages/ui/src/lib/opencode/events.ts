@@ -184,6 +184,8 @@ export type SyncEvent =
   /** The server started or stopped waiting to write a session's recap and suggestion. */
   | { type: "openchamber.session-assist"; properties: { sessionID: string; directory: string | null; pending: boolean } }
   /** A workflow run changed: proposed, approved, an agent moved on, or it ended. */
+  // The session's engine or permission mode changed, possibly in another window.
+  | { type: "openchamber.session-permission-mode"; properties: { sessionID: string; engine: string; permissionMode: string } }
   | { type: "openchamber.workflow-run"; properties: { run: WorkflowRun } }
   | { type: "openchamber.workflow-run-removed"; properties: { runId: string; parentSessionId: string } }
 

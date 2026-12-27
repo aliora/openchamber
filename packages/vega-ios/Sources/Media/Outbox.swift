@@ -37,6 +37,14 @@ final class Outbox {
         attachments = []
     }
 
+    /// Hands the files over with their message; whoever takes them discards them.
+    func handOver() -> [Attachment] {
+        defer { attachments = [] }
+        return attachments
+    }
+
+    func takeBack(_ files: [Attachment]) { attachments += files }
+
     /// What the lost line stopped goes on by itself.
     func cameOnline() {
         for attachment in attachments where attachment.problem == .offline { attachment.start() }
@@ -53,7 +61,7 @@ final class Outbox {
 
 /// One picked file on its way to the host.
 @MainActor @Observable
-final class Attachment: Identifiable {
+final class Attachment: Identifiable, Equatable {
     typealias Source = @Sendable () async throws -> URL
 
     let id = UUID()
@@ -100,6 +108,8 @@ final class Attachment: Identifiable {
         work?.cancel()
         if let file { PickedFile.discard(file) }
     }
+
+    nonisolated static func == (lhs: Attachment, rhs: Attachment) -> Bool { lhs === rhs }
 
     private func prepared() async throws -> URL {
         if let file { return file }

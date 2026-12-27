@@ -34,6 +34,9 @@ final class Approval {
         self.isOnScreen = isOnScreen
     }
 
+    /// Whether the owner of the phone stands behind a choice that no longer asks anybody. A phone without a passcode cannot tell.
+    func confirmsOwner(_ reason: String) async -> Identity { await identify(reason) }
+
     /// For a request shown elsewhere, with the same check of who approves.
     func another() -> Approval { Approval(identify: identify, isOnScreen: isOnScreen) }
 

@@ -2098,6 +2098,13 @@ export function handleEvent(
     return
   }
 
+  if (payload.type === "openchamber.session-permission-mode") {
+    if (!isHostRuntimeCurrent(host, expectedRuntimeKey)) return
+    const { sessionID, engine, permissionMode } = payload.properties
+    useEngineControlsStore.getState().applySessionPermissionMode(sessionID, { engine, permissionMode })
+    return
+  }
+
   if (payload.type === "openchamber.permission-auto-accept") {
     usePermissionStore.getState().applySnapshot(policySnapshotFromWire(payload.properties), expectedRuntimeKey, payload.properties.spaceId ?? "")
     return

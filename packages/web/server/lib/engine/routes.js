@@ -346,6 +346,19 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
     streamHub.broadcast(sessionId, { type: 'session.metadata.updated', created: Date.now(), data: { sessionID: sessionId, metadata } });
     summary.publish(sessionId);
   };
+  // The composer's choices. An open window follows a change made in another one.
+  const announceSettings = (session, adapter) => {
+    streamHub.broadcast(session.id, {
+      type: 'session.settings.updated',
+      created: Date.now(),
+      data: {
+        sessionID: session.id,
+        engine: adapter.id,
+        model: wireModelRef(session, adapter),
+        permissionMode: session.permissionMode,
+      },
+    });
+  };
   const titler = generateText ? createSessionTitler({
     store,
     generateText,
@@ -1055,6 +1068,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
     if (typeof read.patch.title === 'string') announceTitle(session.id, session.title);
     if (read.patch.archived !== undefined) announceArchive(session);
     if (read.patch.metadata) announceMetadata(session.id, session.metadata);
+    if (read.patch.model || read.patch.effort || read.patch.permissionMode) announceSettings(session, loaded.adapter);
     if (read.patch.permissionMode) await runtime.applyPermissionMode(loaded.session.id, read.patch.permissionMode);
     summary.publish(loaded.session.id);
     return { session };
@@ -1289,7 +1303,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
           // model does not offer it: Codex models differ in the efforts they take.
           if (effort) patch.effort = effort;
           else if (efforts.length > 0 && !efforts.includes(loaded.session.effort)) patch.effort = target.defaultEffort;
-          await store.updateSession(req.params.id, patch);
+          announceSettings(await store.updateSession(req.params.id, patch), target);
           return res.status(204).end();
         }
 
@@ -1303,7 +1317,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
         const history = await store.getMessages(req.params.id);
         const account = accounts.resolve(target.id, target.accountId ?? 'default');
         await runtime.retireIdleSession(req.params.id);
-        await store.updateSession(req.params.id, {
+        const moved = await store.updateSession(req.params.id, {
           engine: target.id,
           accountId: account.id,
           accountLabel: account.label,
@@ -1316,6 +1330,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
           engineState: null,
           handoff: history.length > 0 || undefined,
         });
+        announceSettings(moved, target);
         summary.publish(req.params.id);
         res.status(204).end();
       });

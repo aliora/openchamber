@@ -185,6 +185,19 @@ describe('engine controls', () => {
     expect(useEngineControlsStore.getState().sessions.get('ses_1')?.permissionMode).toBe('manual');
   });
 
+  test('takes over a mode chosen in another window, over a read that started before it', async () => {
+    const store = useEngineControlsStore.getState();
+    await store.load(transport({}));
+    let answerRead!: () => void;
+    const read = store.loadSession('ses_1', transport({
+      fetchSession: () => new Promise((resolve) => { answerRead = () => resolve({ engine: 'claude', permissionMode: 'auto' }); }),
+    }));
+    store.applySessionPermissionMode('ses_1', { engine: 'claude', permissionMode: 'manual' });
+    answerRead();
+    await read;
+    expect(useEngineControlsStore.getState().sessions.get('ses_1')?.permissionMode).toBe('manual');
+  });
+
   test('reads the session again after a pick made before its first read answered', async () => {
     const store = useEngineControlsStore.getState();
     await store.load(transport({}));

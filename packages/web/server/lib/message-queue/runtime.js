@@ -165,6 +165,10 @@ export const parseQueuedItemInput = (value) => {
   const goal = parseGoal(raw.goal);
   if (goal && !text.trim()) throw new TypeError('a goal needs message text');
   const item = { content, text };
+  if (!provenance && raw.messageId !== undefined) {
+    if (!MESSAGE_ID.test(raw.messageId)) throw new TypeError('messageId is not a message id');
+    item.messageId = raw.messageId;
+  }
   const agentMention = asNonEmptyString(raw.agentMention);
   if (agentMention) item.agentMention = agentMention;
   item.attachments = attachments;
@@ -195,6 +199,10 @@ const parseStoredItem = (value) => {
   }
 };
 
+/** The id a client gave a message that is still waiting, so sending it again after a lost answer adds nothing. */
+const MESSAGE_ID = /^msg_[0-9A-Za-z]{1,64}$/;
+const isAlreadyDelivered = (error) => error?.status === 409 && String(error.message).includes('already has a message');
+
 const toPublicAttachment = ({ dataUrl: _dataUrl, ...attachment }) => attachment;
 
 // What clients see: everything except the payloads — attachment data URLs
@@ -202,6 +210,7 @@ const toPublicAttachment = ({ dataUrl: _dataUrl, ...attachment }) => attachment;
 // otherwise ride every broadcast. A take hands the full item back.
 const toPublicItem = (item) => {
   const publicItem = { id: item.id, createdAt: item.createdAt, content: item.content, text: item.text };
+  if (item.messageId) publicItem.messageId = item.messageId;
   if (item.agentMention) publicItem.agentMention = item.agentMention;
   publicItem.attachments = item.attachments.map(toPublicAttachment);
   // Older persisted items have no UI summary. Prefer their attached comment
@@ -652,11 +661,15 @@ export function createMessageQueueRuntime({
         directory,
         method: 'POST',
         body: {
+          id: item.messageId,
           text: item.text,
           ...(promptFiles.length > 0 ? { files: promptFiles } : {}),
           ...(item.agentMention ? { agents: [{ name: item.agentMention }] } : {}),
           metadata: origin && { openchamber: { origin } },
         },
+      }).catch((error) => {
+        // An earlier attempt whose answer was lost got through.
+        if (!item.messageId || !isAlreadyDelivered(error)) throw error;
       });
     }
   };
@@ -816,6 +829,8 @@ export function createMessageQueueRuntime({
         throw httpError('message queue is full', 409);
       }
     }
+    const waiting = parsed.messageId && queues.get(sessionId)?.items.find((entry) => entry.messageId === parsed.messageId);
+    if (waiting) return { revision, session: sessionSnapshot(sessionId), itemId: waiting.id };
     const item = {
       id: `queued-${now()}-${Math.random().toString(36).slice(2, 9)}`,
       createdAt: now(),

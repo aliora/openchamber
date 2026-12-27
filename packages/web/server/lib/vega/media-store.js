@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { once } from 'node:events';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -280,8 +281,15 @@ export function createMediaStore({ dir, hosts, locate, maxKeptBytes = MAX_KEPT_B
     async append(id, offset, body) {
       const entry = await load(id);
       if (entry.received === undefined) throw gone();
-      if (uploading.has(id)) throw new MediaError(409, 'busy', 'Bu dosya zaten yükleniyor.');
-      uploading.set(id, true);
+      // A phone whose line dropped comes back before the old connection is known to be dead, so the newest part wins.
+      while (uploading.has(id)) {
+        const { stop, ended } = uploading.get(id);
+        stop.abort();
+        await ended;
+      }
+      const stop = new AbortController();
+      const { promise: ended, resolve: end } = Promise.withResolvers();
+      uploading.set(id, { stop, ended });
       try {
         const { size: received } = await localStats(entry);
         if (offset !== received) throw new MediaError(409, 'offset', 'Yükleme kaldığı yerden sürmeli.', { offset: received });
@@ -293,7 +301,14 @@ export function createMediaStore({ dir, hosts, locate, maxKeptBytes = MAX_KEPT_B
             yield chunk;
           }
         };
-        await pipeline(body, capped, fsSync.createWriteStream(entry.path, { flags: 'a' }));
+        const file = fsSync.createWriteStream(entry.path, { flags: 'a' });
+        const closed = once(file, 'close').catch(() => {});
+        try {
+          await pipeline(body, capped, file, { signal: stop.signal });
+        } finally {
+          // What was being written still lands, and the next part starts where it ends.
+          await closed;
+        }
         const { size } = await localStats(entry);
         entry.received = size;
         if (size < entry.size) return { id, offset: size };
@@ -302,6 +317,7 @@ export function createMediaStore({ dir, hosts, locate, maxKeptBytes = MAX_KEPT_B
         return { id, offset: size, item: itemOf(entry) };
       } finally {
         uploading.delete(id);
+        end();
       }
     },
 

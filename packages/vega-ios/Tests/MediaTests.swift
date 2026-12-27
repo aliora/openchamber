@@ -284,6 +284,29 @@ struct MarkdownTests {
         #expect(box.attachments[0].item?.id == "u1")
     }
 
+    @Test func aSessionsMessageWaitsForAll20MBThroughACutLine() async throws {
+        let place = SessionPlace(hostId: "h", sessionId: "s"), bytes = Data((0..<20_000_000).map { UInt8(truncatingIfNeeded: $0 / 251) })
+        var sent: [[String: Any]] = []
+        let outbox = SessionOutbox(upload: { [host] in try host.answer($0) }) {
+            sent.append((try? JSONSerialization.jsonObject(with: Data($0.json.utf8))) as? [String: Any] ?? [:])
+            return true
+        }
+        outbox.prepareFiles(for: place)
+        let box = try #require(outbox.files(for: place))
+        host.losesAnswer = true
+        box.add(.file) { try PickedFile.write(bytes, name: "a.bin") }
+        outbox.drafts[place] = "Bak"
+        #expect(await outbox.sendDraft(to: place) == false)
+        #expect(sent.isEmpty && outbox.drafts[place] == "Bak" && box.attachments.count == 1)
+        outbox.lineCameBack()
+        #expect(await outbox.sendDraft(to: place))
+        #expect(sent.count == 1 && sent[0]["attachments"] as? [String] == ["u1"] && outbox.drafts[place] == nil && box.isEmpty)
+        #expect(host.data == bytes && host.asked.filter { $0.hasPrefix("POST") }.count == 1)
+        let mail = try #require(outbox.mail.first)
+        outbox.takeBack(mail)
+        #expect(outbox.mail.isEmpty && outbox.drafts[place] == "Bak" && box.attachments.count == 1)
+    }
+
     @Test func takesNoMoreThanTheHostDoes() {
         let box = outbox()
         for _ in 0..<(Outbox.limit + 3) { box.add(.file) { throw URLError(.cannotOpenFile) } }

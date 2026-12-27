@@ -186,7 +186,9 @@ Files travel over HTTP, by id (`media-routes.js`, behind the sign-in of `/api`):
 - `POST /api/vega/media {name, size}` answers `{id, offset: 0}`; then
   `PUT /api/vega/media/:id?offset=` with the bytes from there, in as many parts as
   the client likes, answers `{id, offset}` and after the last one `item` too. A part
-  that starts elsewhere gets 409 `{code: 'offset', offset}`: go on from there. The
+  that starts elsewhere gets 409 `{code: 'offset', offset}`: go on from there. A new
+  part ends an older one of the same file that is still open, because a phone whose
+  line dropped is back before the server knows the old connection is dead. The
   finished ids go in `text.files`. At most 200 MB a file. `text.share: true` marks what
   came from a phone's share menu: it does not take the call from the client that has it.
 - An error is `{error, code}`: 410 `gone`, 403 `refused` (a key in the text),
@@ -292,6 +294,39 @@ gets the following; one that does not gets what is above, unchanged.
   `message`. An answer is at most 64 KB.
 - `session.image {hostId, sessionId, messageId, n}` is answered with `item`, a
   file as in `media`, or `ok: false` and `message`.
+
+A server whose clients can set a session's model, effort, permission mode and
+account, attach files and have messages wait says `sessionComposer: true`
+(`session-composer.js`). All of it is kept by the session's own machine, so
+OpenChamber shows the same.
+
+- `session.watch` with `composer: true` also brings `session.composer {hostId,
+  sessionId, engine, model {providerID, id}, effort? {id, label}, mode? {id,
+  label, detail, isRisky}, account? {id, label}, queue [{id, messageId?, text,
+  files, isSending}]}` at once and whenever it differs. A choice made in an
+  OpenChamber window raises no event that reaches the bridge, so
+  `composer-watch.js` reads it again every 4 seconds while the session is open.
+- `session.options {hostId, sessionId?, directory?}` is answered with the same
+  keys, `ok` and `engines [{id, label, state, defaultMode, defaultEffort?, modes,
+  models [{id, providerID, name, efforts}]}]`. The machine's own list decides what
+  can be chosen; `composer-words.js` only holds the Turkish words for it.
+- `session.accounts {hostId, engine}` is answered with `accounts [{id, label,
+  isDefault, isSignedIn?}]`.
+- `session.choose {hostId, sessionId, messageId, model?, effort?,
+  permissionMode?, accountId?, method?}` changes what it names. A mode with
+  `isRisky` needs `method: 'faceid'`, and the bridge refuses it otherwise. A mode
+  the machine does not describe counts as risky.
+- `session.send` with `waits: true` may have `attachments`, ids of files sent
+  through `/api/vega/media`. While a turn runs, or other messages wait, the
+  message goes to the machine's queue and `session.done` says `isQueued: true`.
+  The queue keeps the `messageId` and sends the message under it, so the same id
+  again changes nothing.
+- `session.unqueue` and `session.sendNow {hostId, sessionId, messageId, itemId}`
+  delete a waiting message, or end the running turn and send it first.
+
+Files go from this server to the session's machine in parts of 4 MB
+(`session-attachments.js`) and continue at the byte that machine has after a cut
+line. The machine makes the id and the folder; the name only labels the file.
 
 A server that lists every session, also the old ones, says `sessionCatalog: true`.
 

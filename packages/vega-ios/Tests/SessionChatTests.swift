@@ -10,6 +10,9 @@ struct SessionChatTests {
         func types() -> [String] { sent.compactMap { $0["type"] as? String } }
     }
 
+    private final class Owner { var identity = Identity.confirmed }
+
+    private let owner = Owner()
     private let place = SessionPlace(hostId: "h", sessionId: "s")
     private let line = Line()
     private let outbox: SessionOutbox
@@ -25,7 +28,7 @@ struct SessionChatTests {
     }
 
     private func chat(_ place: SessionPlace? = nil) -> SessionChat {
-        SessionChat(place: place ?? self.place, row: nil, approval: Approval(identify: { _ in .confirmed }, isOnScreen: { true }), outbox: outbox, send: Self.sender(line))
+        SessionChat(place: place ?? self.place, row: nil, approval: Approval(identify: { [owner] _ in owner.identity }, isOnScreen: { true }), outbox: outbox, send: Self.sender(line))
     }
 
     private func detail(_ messages: String?, status: String = "done", _ rest: String = "") throws -> SessionDetail {
@@ -51,10 +54,10 @@ struct SessionChatTests {
         #expect(line.types().last == "session.unwatch")
     }
 
-    @Test func aWrittenMessageGoesAgainUnderTheSameIdUntilItsMachineHasIt() throws {
+    @Test func aWrittenMessageGoesAgainUnderTheSameIdUntilItsMachineHasIt() async throws {
         let chat = chat()
         chat.draft = "  Devam et \n"
-        chat.write()
+        await chat.write().value
         let id = try #require(line.sent.last?["messageId"] as? String)
         #expect(line.sent.last?["type"] as? String == "session.send" && line.sent.last?["text"] as? String == "Devam et" && chat.draft.isEmpty)
         outbox.lineCameBack()
@@ -66,11 +69,11 @@ struct SessionChatTests {
         #expect(chat.mail.isEmpty && chat.messages?.count == 1)
     }
 
-    @Test func aMessageWrittenOfflineOutlivesItsScreen() throws {
+    @Test func aMessageWrittenOfflineOutlivesItsScreen() async throws {
         line.isUp = false
         let first = chat()
         first.draft = "Sonra"
-        first.write()
+        await first.write().value
         first.close()
         #expect(line.sent.isEmpty)
         line.isUp = true
@@ -80,10 +83,10 @@ struct SessionChatTests {
         #expect(chat(SessionPlace(hostId: "h", sessionId: "other")).mail.isEmpty)
     }
 
-    @Test func aRefusedMessageWaitsForTheUser() throws {
+    @Test func aRefusedMessageWaitsForTheUser() async throws {
         let chat = chat()
         chat.draft = "Dene"
-        chat.write()
+        await chat.write().value
         let mail = try #require(chat.mail.first)
         outbox.receive(try done(#""action":"send","messageId":"\#(mail.id)","ok":false,"message":"Olmadı""#))
         #expect(chat.mail.first?.stage == .failed("Olmadı"))
@@ -120,6 +123,103 @@ struct SessionChatTests {
         guard case .state(let old)? = ServerMessage(#"{"type":"state","state":"asleep","voiceAvailable":true,"reason":null,"sessionPanel":true}"#),
               case .state(let new)? = ServerMessage(#"{"type":"state","state":"asleep","voiceAvailable":true,"reason":null,"sessionPanel":true,"sessions":true}"#) else { throw CancellationError() }
         #expect(old.sessions == nil && new.sessions == true)
+    }
+
+    // MARK: - Choices and the queue
+
+    private func setup(_ queue: String = "[]", sessionId: String = "s") throws -> SessionSetup {
+        guard case .sessionSetup(let setup)? = ServerMessage(#"{"type":"session.composer","hostId":"h","sessionId":"\#(sessionId)","engine":"claude","model":{"providerID":"claude","id":"haiku"},"mode":{"id":"default","label":"Sor","isRisky":false},"account":{"id":"a","label":"Bir"},"queue":\#(queue)}"#) else { throw CancellationError() }
+        return setup
+    }
+
+    private static let risky = SessionMode(id: "bypassPermissions", label: "Sormadan çalış", isRisky: true)
+
+    @Test func aChoiceShowsOnceTheMachineTookIt() async throws {
+        let chat = chat()
+        #expect(chat.setup == nil && chat.files == nil && line.sent[0]["composer"] as? Bool == true)
+        chat.receive(try setup())
+        await chat.choose(.effort(Named(id: "high", label: "Yüksek")))
+        let id = try #require(line.sent.last?["messageId"] as? String)
+        #expect(line.sent.last?["effort"] as? String == "high" && line.sent.last?["method"] == nil && chat.isChoosing && chat.setup?.effort == nil)
+        chat.receive(try done(#""action":"choose","messageId":"\#(id)","ok":true"#))
+        #expect(!chat.isChoosing && chat.setup?.effort?.label == "Yüksek")
+        await chat.choose(.account(Named(id: "b", label: "İki")))
+        let next = try #require(line.sent.last?["messageId"] as? String)
+        chat.receive(try done(#""action":"choose","messageId":"\#(next)","ok":false,"message":"Hesap oturum açmamış""#))
+        #expect(chat.setup?.account?.id == "a" && chat.problem == "Hesap oturum açmamış" && !chat.isChoosing)
+    }
+
+    @Test(arguments: [Identity.refused, .unprotected])
+    func aRiskyPermissionStaysUnchosenWithoutItsOwner(_ identity: Identity) async throws {
+        let chat = chat()
+        chat.receive(try setup())
+        owner.identity = identity
+        await chat.choose(.mode(Self.risky))
+        #expect(line.types() == ["session.watch"] && chat.setup?.mode?.id == "default" && chat.problem != nil && !chat.isChoosing)
+    }
+
+    @Test func aRiskyPermissionTellsHowItsOwnerWasConfirmed() async throws {
+        let chat = chat()
+        chat.receive(try setup())
+        await chat.choose(.mode(Self.risky))
+        #expect(line.sent.last?["permissionMode"] as? String == "bypassPermissions" && line.sent.last?["method"] as? String == "faceid")
+    }
+
+    @Test func aQueuedMessageIsShownOnceAndCanBeDeletedOrSentAhead() async throws {
+        let chat = chat()
+        chat.receive(try detail("[]", status: "running"))
+        chat.draft = "Bir"
+        await chat.write().value
+        let mail = try #require(chat.mail.first)
+        #expect(line.sent.last?["waits"] as? Bool == true)
+        chat.receive(try setup(#"[{"id":"q1","messageId":"\#(mail.id)","text":"Bir"},{"id":"q2","text":"İki"},{"id":"q3","text":"Üç","isSending":true}]"#))
+        #expect(chat.mail.isEmpty)
+        let queue = try #require(chat.setup?.queue.items)
+        chat.delete(queue[0])
+        chat.delete(queue[0])
+        chat.sendNow(queue[2])
+        #expect(line.types().suffix(2) == ["session.send", "session.unqueue"] && line.sent.last?["itemId"] as? String == "q1" && chat.isBusy(queue[0]))
+        var id = try #require(line.sent.last?["messageId"] as? String)
+        chat.receive(try done(#""action":"unqueue","messageId":"\#(id)","ok":true"#))
+        #expect(chat.setup?.queue.items.map(\.id) == ["q2", "q3"])
+        chat.sendNow(queue[1])
+        id = try #require(line.sent.last?["messageId"] as? String)
+        #expect(line.types().last == "session.sendNow")
+        chat.receive(try done(#""action":"sendNow","messageId":"\#(id)","ok":false,"message":"Olmadı""#))
+        #expect(chat.setup?.queue.items.count == 2 && chat.problem == "Olmadı" && !chat.isBusy(queue[1]))
+    }
+
+    @Test func anotherSessionsSetupIsNotShown() throws {
+        let chat = chat()
+        chat.receive(try setup(sessionId: "other"))
+        #expect(chat.setup == nil && chat.files == nil)
+    }
+
+    @Test func draftsOutliveTheApp() {
+        let other = SessionPlace(hostId: "h", sessionId: "other")
+        DraftStore.save([place: "Yarım", other: ""])
+        #expect(DraftStore.load() == [place: "Yarım"])
+        DraftStore.save([:])
+        #expect(DraftStore.load().isEmpty)
+    }
+
+    @Test func offersStayWhenTheNextQuestionFails() throws {
+        let offers = SessionOffers(send: Self.sender(line))
+        func answer(_ json: String) throws -> ServerMessage { try #require(ServerMessage(json)) }
+        offers.ask("h")
+        guard case .sessionOptions(let options) = try answer(#"{"type":"session.options","hostId":"h","ok":true,"engines":[{"id":"claude","label":"Claude","state":"ready","defaultMode":"default","modes":[{"id":"default","label":"Sor","isRisky":false},{"id":"broken"}],"models":[{"id":"haiku","providerID":"claude","name":"Haiku","efforts":[{"id":"low","label":"Düşük"}]}]}]}"#),
+              case .sessionOptions(let failure) = try answer(#"{"type":"session.options","hostId":"h","ok":false,"message":"Ulaşılamadı"}"#),
+              case .sessionAccounts(let accounts) = try answer(#"{"type":"session.accounts","hostId":"h","engine":"claude","ok":true,"accounts":[{"id":"a","label":"Bir","isDefault":true,"isSignedIn":false}]}"#) else { throw CancellationError() }
+        offers.receive(options)
+        #expect(offers.options["h"]?.engine("claude")?.modes.items.map(\.id) == ["default"])
+        #expect(offers.options["h"]?.model(SessionModel(providerID: "claude", id: "haiku"))?.efforts?.items.first?.label == "Düşük")
+        offers.receive(failure)
+        #expect(offers.problems["h"] == "Ulaşılamadı" && offers.options["h"] != nil)
+        offers.receive(accounts)
+        #expect(offers.accounts("h", engine: "claude")?.first?.isSignedIn == false && offers.accounts("h", engine: "codex") == nil)
+        line.isUp = false
+        offers.ask("h")
+        #expect(offers.problems["h"] == "Bağlantı yok.")
     }
 
     // MARK: - Live

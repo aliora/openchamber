@@ -8,6 +8,7 @@ struct SessionChatScreen: View {
     let onMenu: (() -> Void)?
     @State private var elsewhere: String?
     @State private var question: SessionQuestion?
+    @State private var choosing: ChoiceKind?
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isFollowing = true
     @State private var isNearEnd = true
@@ -64,7 +65,7 @@ struct SessionChatScreen: View {
         // The title is text on the messages, which a soft edge leaves readable under it.
         .scrollEdgeEffectStyle(.hard, for: .top)
         .safeAreaBar(edge: .bottom, spacing: 0) {
-            SessionComposer(chat: chat, isOnline: isOnline).padding(.horizontal, 12).padding(.bottom, 8)
+            SessionComposer(chat: chat, conversation: conversation).padding(.horizontal, 12).padding(.bottom, 8)
         }
         .safeAreaInset(edge: .top, spacing: 0) { CallMark(conversation: conversation) }
         .navigationBarTitleDisplayMode(.inline)
@@ -79,6 +80,7 @@ struct SessionChatScreen: View {
         .onDisappear(perform: conversation.directory.disappeared)
         .opensInOpenChamber($elsewhere)
         .asksAboutSession($question, conversation: conversation)
+        .choosesForSession($choosing, chat: chat, conversation: conversation)
         .sheet(item: $chat.pages) { StepSheet(pages: $0) }
         .onChange(of: chat.panel.notice ?? chat.problem) { _, notice in
             if let notice { AccessibilityNotification.Announcement(notice).post() }
@@ -113,6 +115,7 @@ struct SessionChatScreen: View {
                     conversation.mute(chat.place, !isMuted)
                 }
             }
+            if chat.setup != nil { Button(chat.setup?.account.map { "Hesap: \($0.label)" } ?? "Hesap", systemImage: "person.crop.circle") { choosing = .account }.disabled(!isOnline) }
             let children = conversation.children(of: chat.place)
             if !children.isEmpty {
                 Menu("Alt oturumlar", systemImage: "arrow.turn.down.right") {
@@ -229,7 +232,13 @@ private struct MailRow: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            UserBubble(text: mail.text).opacity(mail.stage == .sent ? 1 : 0.6)
+            Group {
+                if !mail.text.isEmpty { UserBubble(text: mail.text) }
+                ForEach(mail.files) { file in
+                    Label(file.name, systemImage: "paperclip").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .opacity(mail.stage == .sent ? 1 : 0.6)
             switch mail.stage {
             case .waiting: Text(isOnline ? "Gönderiliyor" : "Bağlantı gelince gidecek").font(.caption).foregroundStyle(.secondary)
             case .sent: EmptyView()
@@ -245,37 +254,5 @@ private struct MailRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 44)
-    }
-}
-
-/// A view of its own, so typing does not draw the messages again.
-private struct SessionComposer: View {
-    @Bindable var chat: SessionChat
-    let isOnline: Bool
-
-    private var hasText: Bool { !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    /// A long title would not fit in the field.
-    private var placeholder: String {
-        chat.isGone ? "Bu oturum artık yok" : chat.panel.title.count <= 18 ? "\(chat.panel.title) oturumuna yaz" : "Bu oturuma yaz"
-    }
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(placeholder, text: $chat.draft, axis: .vertical)
-                .lineLimit(1...6)
-                .accessibilityIdentifier("session-composer")
-                .padding(.leading, 12)
-                .padding(.vertical, 11)
-            if chat.isRunning, !hasText {
-                RoundButton(title: "Oturumu durdur", symbol: "stop.fill", fill: .red, ink: .white, action: chat.stop)
-                    .disabled(!isOnline || chat.isStopping)
-                    .opacity(!isOnline || chat.isStopping ? 0.4 : 1)
-            } else {
-                SendButton(isSending: false, action: chat.write).disabled(!hasText).opacity(hasText ? 1 : 0.4)
-            }
-        }
-        .padding(8)
-        .glassEffect(.regular, in: .rect(cornerRadius: 32))
-        .disabled(chat.isGone)
     }
 }

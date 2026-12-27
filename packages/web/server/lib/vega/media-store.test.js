@@ -160,6 +160,18 @@ describe('shown files', () => {
 });
 
 describe('sent files', () => {
+  it('goes on from what arrived while the dropped connection still looks alive', async () => {
+    const store = createStore();
+    const { id } = await store.begin({ name: 'ekran.png', size: PIXEL.length });
+    const dead = new Readable({ read() {} });
+    dead.push(PIXEL.subarray(0, 20));
+    const first = store.append(id, 0, dead).catch((error) => error.name);
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    await expect(store.append(id, 0, Readable.from([PIXEL]))).rejects.toMatchObject({ code: 'offset', extra: { offset: 20 } });
+    expect(await first).toBe('AbortError');
+    expect(await store.append(id, 20, Readable.from([PIXEL.subarray(20)]))).toMatchObject({ offset: PIXEL.length, item: { size: PIXEL.length } });
+  });
+
   it('takes a file in parts and goes on where the connection broke', async () => {
     const { id } = await store.begin({ name: '../../fiş "1".png', size: PIXEL.length });
     expect(await store.append(id, 0, Readable.from([PIXEL.subarray(0, 20)]))).toEqual({ id, offset: 20 });

@@ -317,6 +317,8 @@ struct SessionMail: Equatable, Identifiable {
     let id: String
     let place: SessionPlace
     let text: String
+    /// They stay on the phone until the session shows the message, so it can be taken back.
+    var files: [Attachment] = []
     var stage = Stage.waiting
 }
 

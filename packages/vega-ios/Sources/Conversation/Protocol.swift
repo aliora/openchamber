@@ -294,6 +294,10 @@ enum ServerMessage {
     case sessionLive(SessionPatch)
     case sessionStep(StepAnswer)
     case sessionImage(ImageAnswer)
+    /// The choices and the waiting messages of the watched session.
+    case sessionSetup(SessionSetup)
+    case sessionOptions(SessionOptions)
+    case sessionAccounts(SessionAccounts)
     /// Every chat, the most recently used first; before the history of the active one.
     case chats(activeId: String, [ChatRow])
     case chatNotice(ChatNotice)
@@ -359,6 +363,9 @@ enum ServerMessage {
         case "session.live": body(SessionPatch.self).map(Self.sessionLive)
         case "session.step": body(StepAnswer.self).map(Self.sessionStep)
         case "session.image": body(ImageAnswer.self).map(Self.sessionImage)
+        case "session.composer": body(SessionSetup.self).map(Self.sessionSetup)
+        case "session.options": body(SessionOptions.self).map(Self.sessionOptions)
+        case "session.accounts": body(SessionAccounts.self).map(Self.sessionAccounts)
         case "chats": body(Chats.self).map { .chats(activeId: $0.activeId, $0.chats.items) }
         case "chat.notice": body(ChatNotice.self).map(Self.chatNotice)
         case "pending": body(Pending.self).map { .pending($0.item) }
@@ -442,6 +449,12 @@ indirect enum ClientMessage {
     case showImage(SessionPlace, SessionImage)
     case sendToSession(SessionMail)
     case stopSession(SessionPlace)
+    case choose(SessionChoice, SessionPlace, messageId: String)
+    case unqueue(QueuedMessage, SessionPlace, messageId: String)
+    case sendQueuedNow(QueuedMessage, SessionPlace, messageId: String)
+    /// What a machine offers, and the accounts it has for one engine.
+    case sessionOptions(hostId: String)
+    case sessionAccounts(hostId: String, engine: String)
     /// Every session of every machine, until `endSessionList`; `have` names the lists this phone already keeps.
     case listSessions(have: [String: String])
     case endSessionList
@@ -517,8 +530,8 @@ indirect enum ClientMessage {
             answer.body.filter { $0.key != "jobId" }
                 .merging(["type": "session.reply", "hostId": place.hostId, "sessionId": place.sessionId]) { $1 }
         case .watchSession(let place):
-            // An older server does not know `live` and sends whole answers.
-            ["type": "session.watch", "hostId": place.hostId, "sessionId": place.sessionId, "live": true]
+            // An older server knows neither `live` nor `composer`; it sends whole answers and no choices.
+            ["type": "session.watch", "hostId": place.hostId, "sessionId": place.sessionId, "live": true, "composer": true]
         case .unwatchSession:
             ["type": "session.unwatch"]
         case .readStep(let place, let step, let file, let from):
@@ -527,9 +540,21 @@ indirect enum ClientMessage {
         case .showImage(let place, let image):
             ["type": "session.image", "hostId": place.hostId, "sessionId": place.sessionId, "messageId": image.messageId, "n": image.n]
         case .sendToSession(let mail):
-            ["type": "session.send", "hostId": mail.place.hostId, "sessionId": mail.place.sessionId, "messageId": mail.id, "text": mail.text]
+            // An older server does not know `waits` and hands the message into the running turn.
+            ["type": "session.send", "hostId": mail.place.hostId, "sessionId": mail.place.sessionId, "messageId": mail.id, "text": mail.text, "waits": true]
+                .merging(mail.files.isEmpty ? [:] : ["attachments": mail.files.compactMap(\.item?.id)]) { $1 }
         case .stopSession(let place):
             ["type": "session.stop", "hostId": place.hostId, "sessionId": place.sessionId]
+        case .choose(let choice, let place, let messageId):
+            choice.body.merging(["type": "session.choose", "hostId": place.hostId, "sessionId": place.sessionId, "messageId": messageId]) { $1 }
+        case .unqueue(let message, let place, let messageId):
+            ["type": "session.unqueue", "hostId": place.hostId, "sessionId": place.sessionId, "messageId": messageId, "itemId": message.id]
+        case .sendQueuedNow(let message, let place, let messageId):
+            ["type": "session.sendNow", "hostId": place.hostId, "sessionId": place.sessionId, "messageId": messageId, "itemId": message.id]
+        case .sessionOptions(let hostId):
+            ["type": "session.options", "hostId": hostId]
+        case .sessionAccounts(let hostId, let engine):
+            ["type": "session.accounts", "hostId": hostId, "engine": engine]
         case .listSessions(let have):
             ["type": "sessions.all", "have": have]
         case .endSessionList:

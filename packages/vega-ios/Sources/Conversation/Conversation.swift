@@ -51,7 +51,11 @@ final class Conversation {
     /// That one with the sessions it was opened from under it. Only the last one is watched.
     private(set) var sessions: [SessionChat] = [] { didSet { reportScreen() } }
     /// Silent about a drop: the message itself shows that it waits.
-    @ObservationIgnored private(set) lazy var sessionOutbox = SessionOutbox { [weak self] in self?.connection.send($0) ?? false }
+    @ObservationIgnored private(set) lazy var sessionOutbox = SessionOutbox(drafts: DraftStore.load()) { [media] in
+        try await media.patiently($0)
+    } send: { [weak self] in self?.connection.send($0) ?? false }
+    /// What the machines offer for a session; empty with a host that does not tell.
+    @ObservationIgnored private(set) lazy var offers = SessionOffers { [weak self] in self?.connection.send($0) ?? false }
     /// Nil with a host that cannot send notices to the phone.
     private(set) var notices: NoticeChoices?
     /// Which of the two main pages is under everything.
@@ -223,6 +227,7 @@ final class Conversation {
         tapped = nil
         ChatStore.save(chat.lines)
         SessionStore.save(directory.machines)
+        DraftStore.save(sessionOutbox.drafts)
         directory.enteredBackground()
         session?.close()
         if !isInCall { leaveLine() }
@@ -246,10 +251,12 @@ final class Conversation {
         }
         ChatStore.forget()
         SessionStore.forget()
+        DraftStore.forget()
         napNotes.forget()
         ownQuestion = nil
         (panel, sessions) = (nil, [])
         sessionOutbox.clear()
+        offers.clear()
         phone.forget()
         player.stop()
         outbox.clear()
@@ -679,6 +686,13 @@ final class Conversation {
             for session in sessions { session.receive(answer) }
         case .sessionImage(let answer):
             for session in sessions { session.receive(answer) }
+        case .sessionSetup(let setup):
+            if offers.options[setup.hostId] == nil { offers.ask(setup.hostId) }
+            for session in sessions { session.receive(setup) }
+        case .sessionOptions(let options):
+            offers.receive(options)
+        case .sessionAccounts(let accounts):
+            offers.receive(accounts)
         case .chats(let activeId, let chats):
             chatsChanged(chats, activeId: activeId)
         case .chatNotice(let notice):

@@ -44,6 +44,7 @@ const createOpenCode = () => {
     sent: [],
     switched: [],
     failNext: null,
+    conflictNext: false,
     failStatus: 500,
     htmlNext: null,
   };
@@ -81,6 +82,10 @@ const createOpenCode = () => {
     }
     if (method === 'POST' && (pathname.endsWith('/prompt') || pathname.endsWith('/command') || pathname.endsWith('/synthetic'))) {
       state.sent.push({ path: pathname, body: JSON.parse(init.body) });
+      if (state.conflictNext) {
+        state.conflictNext = false;
+        return Response.json({ _tag: 'ConflictError', message: `The session already has a message ${JSON.parse(init.body).id}` }, { status: 409 });
+      }
       return wrapped({ id: `msg_${state.sent.length}` });
     }
     return new Response('not found', { status: 404 });
@@ -172,6 +177,26 @@ describe('scheduled task items', () => {
     await runtime.enqueue(SESSION, DIRECTORY, item({ origin: 'office-pc' }));
     await settle();
     expect(openCode.state.sent.map((sent) => sent.body.metadata)).toEqual([{ openchamber: { origin } }, undefined]);
+    runtime.stop();
+    await runtime.flush();
+  });
+
+  it('holds a message once per id, delivers it under that id and takes a repeated delivery as done', async () => {
+    const { runtime, openCode, emit } = createRuntime();
+    runtime.start();
+    openCode.state.active = { [SESSION]: { type: 'running' } };
+    const first = await runtime.enqueue(SESSION, DIRECTORY, item({ messageId: 'msg_a1' }));
+    const again = await runtime.enqueue(SESSION, DIRECTORY, item({ messageId: 'msg_a1' }));
+    expect(again.itemId).toBe(first.itemId);
+    expect(again.session.items).toMatchObject([{ messageId: 'msg_a1' }]);
+
+    openCode.state.active = {};
+    openCode.state.conflictNext = true;
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await settle();
+    expect(openCode.state.sent.map(({ body }) => body.id)).toEqual(['msg_a1']);
+    expect(runtime.sessionSnapshot(SESSION).items).toEqual([]);
+    expect(() => parseQueuedItemInput(item({ messageId: '../x' }))).toThrow('messageId');
     runtime.stop();
     await runtime.flush();
   });

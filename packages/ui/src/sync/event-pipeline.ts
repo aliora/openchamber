@@ -256,6 +256,17 @@ const openchamberLeftForUserSchema = z.object({
   }),
 })
 
+// The server's engines send this one, so OpenCode's generated contract does not know it.
+const engineSessionSettingsSchema = z.object({
+  type: z.literal("session.settings.updated"),
+  data: z.object({
+    sessionID: z.string().min(1),
+    engine: z.string().min(1),
+    model: z.object({ providerID: z.string().min(1), id: z.string().min(1), variant: z.string().min(1).optional() }),
+    permissionMode: z.string().min(1).optional(),
+  }),
+})
+
 // The wire event contract is generated from the server; the stream is trusted
 // once its shape matches. Only the discriminator and location are checked here
 // because the translator narrows on `type` for everything else.
@@ -362,6 +373,14 @@ function translateWirePayload(payload: unknown, frameDirectory: string | undefin
   return routed.map((entry) => (entry.directory === GLOBAL_EVENT_DIRECTORY ? { ...entry, directory: frameDirectory } : entry))
 }
 
+/** The composer's choices as another window or the phone left them: the record's model, and the engine's permission mode. */
+function translateEngineSessionSettings({ sessionID, engine, model, permissionMode }: z.infer<typeof engineSessionSettingsSchema>["data"]): SyncEvent[] {
+  const patched: SyncEvent = { type: "session.patched", properties: { sessionID, patch: { model } } }
+  return permissionMode
+    ? [patched, { type: "openchamber.session-permission-mode", properties: { sessionID, engine, permissionMode } }]
+    : [patched]
+}
+
 type ClassifiedStreamPayload =
   | { kind: "space-stream"; properties: z.infer<typeof openchamberSpaceStreamSchema>["properties"] }
   | { kind: "space-progress"; properties: SpaceProgress }
@@ -380,6 +399,12 @@ export function classifyStreamPayload(payload: unknown, frameDirectory: string |
   const typed = payloadTypeSchema.safeParse(payload)
   if (!typed.success) return NO_EVENTS
   const { type } = typed.data
+  if (type === "session.settings.updated") {
+    const parsed = engineSessionSettingsSchema.safeParse(payload)
+    if (!parsed.success) return NO_EVENTS
+    const directory = frameDirectory ?? GLOBAL_EVENT_DIRECTORY
+    return { kind: "events", events: translateEngineSessionSettings(parsed.data.data).map((event) => ({ directory, event })) }
+  }
   if (!type.startsWith(OPENCHAMBER_TYPE_PREFIX)) return { kind: "events", events: translateWirePayload(payload, frameDirectory) }
 
   switch (type) {
