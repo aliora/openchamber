@@ -1489,9 +1489,9 @@ describe('a question Vega asks', () => {
     const tell = (type, data) => env.emit({ type: `session.text.${type}`, created: 5, data: { sessionID: 'ses_x', assistantMessageID: 'msg_2', ordinal: 0, ...data } });
     tell('started');
     tell('delta', { delta: `Anahtar ${key.slice(0, 12)}` });
-    await vi.waitFor(() => expect(env.client.of('session.live').at(-1)).toMatchObject({ ...place, messageId: 'msg_2', keep: 1, parts: [{ type: 'text', text: 'Anahtar' }] }));
+    await vi.waitFor(() => expect(env.client.of('session.live').at(-1)).toMatchObject({ ...place, messageId: 'msg_2', keep: 1, parts: [{ type: 'text', text: 'Anahtar sk' }] }));
     tell('delta', { delta: `${key.slice(12)} bu ` });
-    await vi.waitFor(() => expect(env.client.of('session.live').at(-1)).toMatchObject({ keep: 2, append: ' *** bu' }));
+    await vi.waitFor(() => expect(env.client.of('session.live').at(-1)).toMatchObject({ keep: 1, parts: [{ type: 'text', text: 'Anahtar *** bu' }] }));
     env.client.say({ type: 'session.step', ...place, messageId: 'msg_2', stepId: 't1', part: 'output' });
     await vi.waitFor(() => expect(env.client.of('session.step').at(-1)).toMatchObject({ ok: true, command: 'ls', text: '***', next: null }));
     env.client.say({ type: 'session.unwatch' });

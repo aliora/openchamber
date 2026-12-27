@@ -289,8 +289,10 @@ gets the following; one that does not gets what is above, unchanged.
 - `session.image {hostId, sessionId, messageId, n}` is answered with `item`, a
   file as in `media`, or `ok: false` and `message`.
 
-The last word of a text that is still open is held back in every form, so half of
-a key never leaves the server.
+In a text that is still open, the last word goes out only as far as it is plain
+letters or digits; from the first sign a key or password may go on with
+(`sk-`, `gho_`, `://`, `eyJ`) it is held back in every form, so half of a key never
+leaves the server.
 
 A client that draws questions sends `capabilities: ['questions']`. After `hello`,
 on a change of chat and whenever it changes it gets `question {item}`, what Vega

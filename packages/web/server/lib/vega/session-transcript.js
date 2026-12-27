@@ -12,14 +12,22 @@ const STEP_RANK = { streaming: 0, running: 1, completed: 2, error: 2 };
 const secondsOf = ({ time }) => (time?.completed > time?.created ? (time.completed - time.created) / 1000 : 0);
 const isImage = ({ mime }) => /^image\//.test(mime ?? '');
 
+// A word, a number or a sign, with the marks around it. No password or key can be told by this much of a word: after
+// a name such as `password:` the mask hides any beginning, and the other forms all go on past one of the marks left out.
+const PLAIN_START = /^["'“‘«([*_`]*(?:[\p{L}\p{M}]+|\d+|\p{Extended_Pictographic}+)?[.,;:!?…"'”’»)\]*_`]*/u;
+// The keys that go on in letters from their first one.
+const KEY_START = /AIza|eyJ|AKIA/;
+
 /**
- * Text still being written, without its last word: half of a key is not known for one yet, so it is held back
- * until the word is whole and the mask can judge it.
+ * Text still being written, up to where the mask can judge it: half of a key is not known for one yet, so what may
+ * be one is held back until its word is whole. A plain last word is not, as an engine may tell seconds later that the text is over.
  */
 export const settledText = (text) => {
-  let end = text.length;
-  while (end > 0 && !/\s/.test(text[end - 1])) end -= 1;
-  return text.slice(0, end);
+  let start = text.length;
+  while (start > 0 && !/\s/.test(text[start - 1])) start -= 1;
+  const plain = PLAIN_START.exec(text.slice(start))[0];
+  const key = plain.search(KEY_START);
+  return text.slice(0, start) + (key < 0 ? plain : plain.slice(0, key));
 };
 
 /** A tool call as the chat needs it; what it printed is left behind. */

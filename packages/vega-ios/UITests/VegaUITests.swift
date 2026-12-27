@@ -807,8 +807,9 @@ final class VegaUITests: XCTestCase {
         app.buttons["Seçenekler"].tap()
         app.buttons["Oturumlar"].tap()
         let session = row("Test yardımcısı")
-        XCTAssert(session.waitForExistence(timeout: 10))
-        if !session.isHittable { app.collectionViews.firstMatch.swipeUp() }
+        // Large text puts it below the screen, where the list has not made it yet.
+        XCTAssert(app.collectionViews.firstMatch.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !session.waitForExistence(timeout: 2) || !session.isHittable { app.collectionViews.firstMatch.swipeUp(velocity: .slow) }
         session.tap()
         XCTAssert(line("Üç dosya değişti, testlerin hepsi geçti.").waitForExistence(timeout: 10))
         let picture = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resim: '")).firstMatch

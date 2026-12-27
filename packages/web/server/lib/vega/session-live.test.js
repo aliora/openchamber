@@ -108,7 +108,7 @@ describe('an answer while it is written', () => {
   });
 
   it('never shows any part of a key, however its pieces are cut', async () => {
-    const secrets = [`sk-${'a1B2'.repeat(8)}`, `ghp_${'c3D4'.repeat(8)}`, 'postgres://ali:gizliparola@host/db', 'password=gizliparola', 'Authorization: Bearer gizliparola', '--token gizliparola', '"api_key": "gizliparola"'];
+    const secrets = [`sk-${'a1B2'.repeat(8)}`, `ghp_${'c3D4'.repeat(8)}`, 'postgres://ali:gizliparola@host/db', 'password=gizliparola', 'Authorization: Bearer gizliparola', '--token gizliparola', '"api_key": "gizliparola"', `AIza${'SyGizliParola'.repeat(3)}`, `eyJ${'gizli'.repeat(3)}.${'parola'.repeat(3)}.${'gizli'.repeat(3)}`, `AKIA${'GIZLIPAROLAGIZLI'}`];
     for (const secret of secrets) {
       const text = `Anahtar ${secret} budur. `;
       for (let first = 1; first < text.length; first += 1) {
@@ -124,7 +124,7 @@ describe('an answer while it is written', () => {
           seen.push(live.answer(), (await session.read()).messages.at(-1), (await session.read(false)).messages.at(-1));
         }
         const all = JSON.stringify(seen);
-        const inner = secret.match(/a1B2.*|c3D4.*|gizliparola/)[0].replace(/@.*|"$/, '');
+        const inner = secret.match(/a1B2.*|c3D4.*|SyGizli.*|GIZLI.*|gizligizli.*|gizliparola/)[0].replace(/@.*|"$/, '');
         for (let size = 3; size <= inner.length; size += 1) expect(all, `${secret} at ${first}`).not.toContain(inner.slice(0, size));
         expect(all).toContain('***');
         expect(live.answer().parts[0].text).toMatch(/\*\*\*.* budur\.\s*$/);

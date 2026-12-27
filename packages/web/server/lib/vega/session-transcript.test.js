@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { readTranscript, toTranscript } from './session-transcript.js';
+import { readTranscript, settledText, toTranscript } from './session-transcript.js';
 
 const plain = { text: (text) => text, prompt: (text) => text };
 const user = (id, text, more) => ({ id, type: 'user', time: { created: 1 }, text, ...more });
@@ -94,10 +94,25 @@ describe('a session as a chat', () => {
     });
   });
 
-  it('holds back the last word of a text that is still written', () => {
+  it('holds back only what may be half of a key in a text that is still written', () => {
     const open = { time: { created: 2 } };
-    expect(toTranscript([said('msg_1', [text('Önce'), step(1), text('sonra bu')], open)], plain)[0].parts).toEqual([text('Önce'), { type: 'steps', count: 1, seconds: 1 }, text('sonra ')]);
-    expect(toTranscript([said('msg_1', [text('yarım')], open)], plain)).toEqual([]);
+    expect(toTranscript([said('msg_1', [text('Önce'), step(1), text('sonra gho_ab')], open)], plain).at(-1).parts).toEqual([{ type: 'text', text: 'Önce' }, { type: 'steps', count: 1, seconds: 1 }, { type: 'text', text: 'sonra gho_' }]);
+    expect(toTranscript([said('msg_1', [text('eyJ')], open)], plain)).toEqual([]);
+  });
+
+  it.each([
+    ['Işık **söndü.**', 'Işık **söndü.**'],
+    ['toplam 80', 'toplam 80'],
+    ['bitti 🎉', 'bitti 🎉'],
+    ['`npm test`', '`npm test`'],
+    ['adres https://ali:giz', 'adres https:'],
+    ['mysql -pgiz', 'mysql '],
+    ['önce sk-ant', 'önce sk'],
+    ['AIzaSy', ''],
+    ['foo(AKIAGIZ', 'foo'],
+    ['parola2x', 'parola'],
+  ])('lets %j go as %j', (written, shown) => {
+    expect(settledText(written)).toBe(shown);
   });
 
   it('says that a turn was stopped before its first word', () => {
