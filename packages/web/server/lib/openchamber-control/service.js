@@ -631,7 +631,7 @@ export const createOpenChamberControlService = (dependencies) => {
     return result;
   };
 
-  const executeSessionAction = async (action, input, contextDirectory, signal, contextSessionId) => {
+  const executeSessionAction = async (action, input, contextDirectory, signal, contextSessionId, origin) => {
     // The tool path forwards raw JSON, so a boolean parameter can arrive as the
     // string "true". Both of these are compared with `=== true` below, which
     // would read a string as false and silently drop the behavior: a dispatch
@@ -697,6 +697,9 @@ export const createOpenChamberControlService = (dependencies) => {
     if (parentSessionID && !(action === 'session.send' && sessionID === parentSessionID)) {
       payload.promptedBySessionId = parentSessionID;
     }
+    // A caller on another machine, or without a session here, says itself
+    // where the prompt comes from (engine/prompt-origin.js reads it).
+    if (origin !== undefined) payload.origin = origin;
     const startedAt = now();
     let result;
     if (action === 'session.create') {
@@ -1014,7 +1017,7 @@ export const createOpenChamberControlService = (dependencies) => {
         }
       }
       if (action === 'session.create' || action === 'session.send' || action === 'session.fork') {
-        return executeSessionAction(action, input, contextDirectory, options.signal, options.contextSessionId);
+        return executeSessionAction(action, input, contextDirectory, options.signal, options.contextSessionId, options.origin);
       }
       if (action === 'session.setPermissionMode') {
         return setSubSessionPermissionMode(input, asNonEmptyString(options.contextSessionId));

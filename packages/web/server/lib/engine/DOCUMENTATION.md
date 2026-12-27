@@ -14,6 +14,7 @@ OpenChamber drives coding CLIs as child processes. Each CLI is an engine adapter
 | `agent-permission.js` | What an agent may do to permission modes through OpenChamber's tool. See *Sub-session permission modes*. |
 | `guard.js` | Which calls the owner answers every time in a guarded session. Pure. See *Guarded sessions*. |
 | `session-runtime.js` | One live CLI process per session and its queue of prompts. |
+| `prompt-origin.js` | Where a prompt comes from: reading `metadata.openchamber.origin` and the note the agent gets. See *Prompt origin*. |
 | `turn-translator.js` | Engine events of one prompt to OpenCode 2.x wire events, plus the assistant message to store and, while the turn runs, its current state. |
 | `wire-messages.js` | Stored messages to the OpenCode 2.x messages the history routes serve, and paging. See *History*. |
 | `data-dir.js` | The engine folder that holds `sessions.json`, `attachments/` and `engine-models.json`. The default instance uses `~/.openchamber/data`, and so does an `OPENCHAMBER_DATA_DIR` that names the default root `~/.config/openchamber`. Any other `OPENCHAMBER_DATA_DIR` gets its own `engine/` folder under it, so a second instance never writes the default instance's sessions. Nothing is copied into a new `engine/` folder: the sessions in `~/.openchamber/data` stay with the default instance, which still reads them. |
@@ -167,6 +168,37 @@ Claude Code's `Task` and `Agent` calls are reported as `subagent` with `{ descri
 
 Claude Code ends a turn with `result` while its background Bash calls and subagents still run, then opens a turn of its own when one finishes. Ending the execution at the first `result` told every consumer the session was done: a dispatched session's final answer went to its parent before the work it started had finished, and the follow-up turn arrived as a second, unrelated run. The background list is what Claude itself reports, so the hold follows it; the 30 second timer only covers a list that empties without a turn after it.
 
+## Prompt origin
+
+The agent is told, on every prompt, which device the user wrote on, which machine the session runs on, and who passed the prompt on when it was not the user. So "open it on my screen" from another computer is answered with the OpenChamber browser panel and not with a window on the host nobody is looking at.
+
+The sender states it in the request body, `metadata.openchamber.origin` of `POST /api/session/:id/prompt`:
+
+```
+{
+  device?: { name?, app?: 'desktop'|'mobile'|'browser'|'vscode', os?: 'macos'|'windows'|'linux'|'ios'|'ipados'|'android' },
+  via?: { app?: 'session'|'vega'|'cli'|'schedule'|'goal'|'workflow', host?, sessionID?, title? }
+}
+```
+
+- `device` is where the user typed or spoke. `via` is what sent the prompt when the user did not send it directly: its machine and session.
+- The UI adds its device to a direct send and to a queued message (`packages/ui/src/lib/clientDevice.ts`). Only the desktop app knows the machine's name; the preload gives it to the page of the app's own server, so a page from a remote address gives its system without a name.
+- The control route (`/api/openchamber/control`) takes `origin` beside `input`. The CLI names its machine there, and Vega its machine, its brain session and the device the call is on (`../vega/hosts.js`).
+- A prompt with `promptedBy` (a session's agent sent it through the OpenChamber tools) reads as `via: { app: 'session' }` on this machine, with the device the sending session's own latest prompt came from. That device is kept in memory (`lastOriginOf`), so it is unknown after a server restart.
+- Scheduled tasks, goal continuations and workflow agents name themselves in `via` and no device; the note then says that no user device is involved, because a small model otherwise took the session's machine for the place it was written.
+- Reading never refuses a prompt: a part that is missing or malformed is dropped, and an older client's prompt reads as "The user's device is unknown.". A server without this ignores the field.
+- Names come from outside. `prompt-origin.js` makes each one a single short line without quotes, brackets or control characters, and the note calls itself information and not an instruction. It is only information: no permission or approval may depend on it, because any client can state any device.
+- The runtime puts the note between the prompt's context and its text, for the CLI only. The stored message, the title, the events and the history do not have it. A slash command goes to the CLI without the note, because the CLI only reads a command at the start of the text; the command route takes no `metadata`. A turn the server starts by itself (a background result) has no note either.
+- An answer to an agent's question may be written on another device than the prompt. `POST /api/session/:id/form/:formID/reply` takes the same `origin` beside `answer`, and Vega sends it. Without one there is no note, because the web UI does not send it. An engine takes only the answers, so the note follows the last one (`withOriginNote` in `question-form.js`); the CLI repeats it in the tool result and the runtime takes it out there, so the chat, `form.replied` and the history do not have it. A form of the OpenCode engine goes to its service as it is, without the note.
+
+### Why the sender states its origin and the server does not read it from the connection
+
+Requests reach a host through reverse proxies and other OpenChamber servers, so an address names the last hop and not the user's device. A paired client's stored device name covers only paired clients, and a prompt another host passes on carries that host's token.
+
+### Why the note is on every prompt and not in the standing instructions
+
+Standing instructions are fixed when the CLI starts, and one session gets prompts from several devices. Sending the note only on a change would lose it when the CLI compacts its conversation. It is about 60 tokens after the cached part of the conversation, so it does not break the prompt cache.
+
 ## Agent processes outlive a restart
 
 A server run as a systemd unit (`INVOCATION_ID` set, which systemd puts in a unit's environment) shares the unit's cgroup with every CLI it spawns. Stopping or restarting the unit killed every running CLI mid-turn, along with the commands it had started. `spawnCli` and `spawnAgyProcess` therefore start each CLI through `systemd-run --user --scope`, in a transient scope of its own, when that works. They check once per server with `systemd-run ... true`, and fall back to a plain spawn when it fails, off Linux, or outside a unit.
@@ -196,7 +228,7 @@ The runtime broadcasts `form.created` with `{ form }`, which the UI shows as the
 | Route | Answer |
 |---|---|
 | `GET /api/form` | `{ location, data }` with the pending forms of the directory's sessions |
-| `POST /api/session/:id/form/:formID/reply` with `{ answer }` | 204. `answer` maps each field key to a string, a number, a boolean or a list of strings, else 400 `InvalidRequestError`. The runtime broadcasts `form.replied` and calls `respondQuestion(requestId, { [id]: [answers] })`. |
+| `POST /api/session/:id/form/:formID/reply` with `{ answer, origin? }` | 204. `origin` is where it was answered (*Prompt origin*). `answer` maps each field key to a string, a number, a boolean or a list of strings, else 400 `InvalidRequestError`. The runtime broadcasts `form.replied` and calls `respondQuestion(requestId, { [id]: [answers] })`. |
 | `DELETE /api/session/:id/form/:formID` | 204. The user dismissed the question, or sent a chat message while it was open (the UI dismisses open forms then). The runtime broadcasts `form.cancelled` and calls `respondQuestion(requestId, null)`. |
 
 A form the session does not hold answers 404 `FormNotFoundError`, which the UI reads to drop a stale form. A process that exits or is stopped while a question waits ends it as dismissed: `form.cancelled` goes out, and nothing is sent to the stopped CLI.

@@ -10,7 +10,7 @@ const MESSAGE_ID = /^msg_[0-9A-Za-z]{1,64}$/;
 const clipStart = (text) => (text.length > MAX_LINE_CHARS ? `…${text.slice(1 - MAX_LINE_CHARS)}` : text);
 
 // Reads the session's own machine every time, so an answer given elsewhere is never hidden.
-export function createSessionPanel({ hosts, rowOf, describe, reply }) {
+export function createSessionPanel({ hosts, rowOf, describe, reply, device }) {
   const readPending = async (hostId, row) => {
     const directory = encodeURIComponent(row.directory);
     const [forms, permissions] = await Promise.all([
@@ -76,7 +76,7 @@ export function createSessionPanel({ hosts, rowOf, describe, reply }) {
     const prompt = String(text ?? '');
     if (!MESSAGE_ID.test(messageId ?? '') || !prompt.trim()) throw new Error('mesaj boş ya da kimliksiz');
     try {
-      await hosts.promptSession(hostId, sessionId, { id: messageId, text: prompt });
+      await hosts.promptSession(hostId, sessionId, { id: messageId, text: prompt, device });
     } catch (error) {
       // The phone sends again what it never heard about; the session having it already is what it wants to hear.
       if (error.tag !== 'ConflictError') throw error;

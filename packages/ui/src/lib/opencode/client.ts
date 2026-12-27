@@ -41,6 +41,7 @@ import { normalizePath } from "@/lib/pathNormalization"
 import { hostDirectoryStorageKey } from "@/lib/hostDirectoryStorage"
 import { PART_SHELLS_HEADER, PART_SHELLS_VERSION } from "./toolContentShells"
 import { isAutoModel } from "@/lib/routing/autoModel"
+import { withDeviceOrigin } from "@/lib/clientDevice"
 import { activeSessionSnapshotSchema, hostSessionStatusSnapshotSchema, type HostSessionStatusSnapshot } from "./session-status"
 import {
   compact,
@@ -1475,7 +1476,7 @@ export class OpencodeService {
           files: files.length > 0 ? files : undefined,
           agents: agents.length > 0 ? agents : undefined,
           skills: skills.length > 0 ? skills.map((skill) => ({ id: skill.id })) : undefined,
-          metadata: params.metadata,
+          metadata: withDeviceOrigin(params.metadata),
           delivery: params.delivery,
         }),
       )

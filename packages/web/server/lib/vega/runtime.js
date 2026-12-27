@@ -125,6 +125,7 @@ export function createVegaRuntime({
       onConnect: (hostId) => broker?.hostConnected(hostId),
       onReconnect: (hostId) => void broker?.refreshHostJobs(hostId),
       onDisconnect: (hostId) => broker?.hostLost(hostId),
+      speakerOf: () => broker?.speaker() ?? {},
     });
     const accountChoice = createAccountChoice(path.join(vegaDir, 'accounts.json'));
     const vegaHome = createVegaHome({ hosts, file: path.join(vegaDir, 'homes.json') });
@@ -237,6 +238,7 @@ export function createVegaRuntime({
       injectMode: env.VEGA_INJECT_MODE === 'realtimeText' ? 'realtime' : 'clientContent',
       honestyLogPath: path.join(vegaDir, 'honesty.log'),
       napPath: path.join(vegaDir, 'nap.json'),
+      napNotesPath: path.join(vegaDir, 'nap-notes.json'),
       auditLogPath,
       alwaysApprovals,
       todayApprovals,

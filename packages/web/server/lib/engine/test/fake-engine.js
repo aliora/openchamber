@@ -1,6 +1,10 @@
 import { EventEmitter } from 'node:events';
 
+const ORIGIN_NOTE = /\[Message origin [^\]]*\]\n\n/;
+
 // A scripted engine for tests: each prompt is answered by `reply(text, process)`.
+// The origin note of a prompt (prompt-origin.js) is kept in `origins`, apart from
+// the text a test compares.
 // `livePermissionModes` are the modes a running process takes through
 // `setPermissionMode`, which records each call and rejects while
 // `adapter.permissionModeError` is set.
@@ -34,6 +38,7 @@ export const createFakeEngine = ({ id = 'fake', reply, livePermissionModes } = {
         pid: 4000 + processes.length,
         isAlive: false,
         sent: [],
+        origins: [],
         sentAttachments: [],
         permissionReplies: [],
         start: async () => {
@@ -41,7 +46,9 @@ export const createFakeEngine = ({ id = 'fake', reply, livePermissionModes } = {
           if (adapter.startError) throw adapter.startError;
           proc.isAlive = true;
         },
-        sendUserMessage: (text, attachments = []) => {
+        sendUserMessage: (prompt, attachments = []) => {
+          const text = prompt.replace(ORIGIN_NOTE, '');
+          proc.origins.push(prompt.match(ORIGIN_NOTE)?.[0].trim() ?? null);
           proc.sent.push(text);
           proc.sentAttachments.push(attachments);
           queueMicrotask(() => reply?.(text, proc));

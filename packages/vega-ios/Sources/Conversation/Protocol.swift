@@ -130,10 +130,12 @@ struct StateMessage: Decodable {
     let nap: Nap?
     /// False with a server that does not know the nap and leaves the field out.
     let canNap: Bool
+    /// Whether the server writes down what is said during a nap; an older one must not get it.
+    let takesNapNotes: Bool
     /// Absent from a server that cannot have speech heard for the phone.
     let voiceStages: VoiceStages?
 
-    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, sessionPanel, sessions, phoneNotices, nap, voiceStages }
+    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, sessionPanel, sessions, phoneNotices, nap, napNotes, voiceStages }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -146,6 +148,7 @@ struct StateMessage: Decodable {
         phoneNotices = try fields.decodeIfPresent(Bool.self, forKey: .phoneNotices)
         nap = try fields.decodeIfPresent(Nap.self, forKey: .nap)
         canNap = fields.contains(.nap)
+        takesNapNotes = try fields.decodeIfPresent(Bool.self, forKey: .napNotes) == true
         voiceStages = try? fields.decodeIfPresent(VoiceStages.self, forKey: .voiceStages)
     }
 }
@@ -204,7 +207,7 @@ struct Line: Codable, Equatable, Identifiable {
     /// Markdown to read, next to the words that are spoken.
     var screen: String?
     var media: Lossy<MediaItem>?
-    /// Written while Vega napped, so Vega never read it.
+    /// Said or written while Vega napped; Vega reads it on waking.
     var napping: Bool?
     /// `reset`: from here on Vega knows nothing of what is above.
     var mark: String?
@@ -224,6 +227,8 @@ struct Line: Codable, Equatable, Identifiable {
     }
 
     var isUser: Bool { role == "user" }
+    /// Shown together with the others said during that nap.
+    var isNapNote: Bool { isUser && napping == true && files.isEmpty }
     var files: [MediaItem] { media?.items ?? [] }
     var isEmpty: Bool { text.isEmpty && screen == nil && files.isEmpty && page == nil }
 
@@ -359,10 +364,13 @@ enum ServerMessage {
 }
 
 /// A sentence the phone heard. It keeps its id when it is sent again, so the host answers it once.
-struct Utterance: Equatable {
+struct Utterance: Codable, Equatable {
     let id: String
     var text: String
     var startedAt: Date
+
+    /// The host's line for it.
+    var lineId: String { "said-\(id)" }
 }
 
 /// How far one approval reaches. The server decides what `today` and `always` cover.
@@ -378,7 +386,10 @@ indirect enum ClientMessage {
     /// `rejoin` marks a phone coming back after a drop; it never takes the call from another device.
     case wake(rejoin: Bool)
     case sleep
-    case nap(on: Bool)
+    /// `said` is the sentence that woke Vega.
+    case nap(on: Bool, said: Utterance? = nil)
+    case napNote(Utterance)
+    case clearNapNotes
     case mic(on: Bool)
     case interrupt
     case text(String, files: [String] = [])
@@ -428,8 +439,12 @@ indirect enum ClientMessage {
             ["type": "wake", "rejoin": rejoin]
         case .sleep:
             ["type": "sleep"]
-        case .nap(let on):
-            ["type": "nap", "on": on]
+        case .nap(let on, let said):
+            ["type": "nap", "on": on].merging(said.map { ["said": $0.text, "id": $0.id] } ?? [:]) { $1 }
+        case .napNote(let note):
+            ClientMessage.utterance(note, final: true).body.merging(["nap": true]) { $1 }
+        case .clearNapNotes:
+            ["type": "nap.notes.clear"]
         case .mic(let on):
             ["type": "mic", "on": on]
         case .interrupt:

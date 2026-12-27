@@ -388,7 +388,7 @@ describe('Vega end to end', () => {
     client.speak();
 
     await waitFor(() => env.pi5.replies.length === 1);
-    expect(env.pi5.replies[0]).toEqual({ sessionId, kind: 'form', itemId: 'form-1', body: { answer: { q0: 'lane 2' } } });
+    expect(env.pi5.replies[0]).toEqual({ sessionId, kind: 'form', itemId: 'form-1', body: { answer: { q0: 'lane 2' }, origin: { via: { app: 'vega', host: expect.any(String) } } } });
     await waitFor(() => client.of('pending').at(-1).item === null);
   });
 
@@ -479,7 +479,7 @@ describe('Vega end to end', () => {
       sessionId: 'ash-0680019f',
       kind: 'form',
       itemId: 'form-1',
-      body: { answer: { q0: 'Dalda bekletelim', q1: ['Cadı dövüşü incelemesi', 'L2 görsel 2. tur'], q2: 'Kaldır' } },
+      body: { answer: { q0: 'Dalda bekletelim', q1: ['Cadı dövüşü incelemesi', 'L2 görsel 2. tur'], q2: 'Kaldır' }, origin: { via: { app: 'vega', host: expect.any(String) } } },
     });
     await waitFor(() => env.narration().includes("Ashbound Görev Listesi oturumuna 'Dalda bekletelim; Cadı dövüşü incelemesi, L2 görsel 2. tur; Kaldır' diyorum."));
     expect(client.lastState().autoApprove).toBe(false);

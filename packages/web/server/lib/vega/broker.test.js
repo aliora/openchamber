@@ -314,7 +314,7 @@ describe('createBroker', () => {
 
     client.say({ type: 'answer', jobId: job.id, itemId: 'f-1', answer: 'prod' });
     await waitFor(() => env.hosts.replyForm.mock.calls.length === 1);
-    expect(env.hosts.replyForm).toHaveBeenCalledWith('pi5', 's-1', 'f-1', { env: 'prod' });
+    expect(env.hosts.replyForm).toHaveBeenCalledWith('pi5', 's-1', 'f-1', { env: 'prod' }, { app: 'browser' });
     await waitFor(() => client.of('pending').at(-1).item === null);
   });
 
@@ -388,6 +388,22 @@ describe('createBroker', () => {
     first.speak();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(env.fake.received.filter((message) => message.realtimeInput?.audio).length).toBe(audioBefore);
+  });
+
+  it('knows the device the call is on, and none while there is no call', async () => {
+    const env = await setup();
+    expect(env.broker.speaker().device).toBeUndefined();
+    const phone = env.connect();
+    phone.say({ type: 'hello', clientId: 'phone', platform: 'ios', device: 'My phone' });
+    await wakeWith(env, phone);
+    expect(env.broker.speaker().device).toEqual({ name: 'My phone', app: 'mobile', os: 'ios' });
+
+    const desktop = env.connect();
+    const origin = { name: 'office-pc', app: 'desktop', os: 'windows' };
+    desktop.say({ type: 'hello', clientId: 'desktop', platform: 'desktop', origin });
+    desktop.say({ type: 'wake' });
+    await waitFor(() => phone.lastState()?.reason === 'başka cihazda');
+    expect(env.broker.speaker().device).toEqual(origin);
   });
 
   it('gives a client coming back after a drop its own call, never the call of another device', async () => {

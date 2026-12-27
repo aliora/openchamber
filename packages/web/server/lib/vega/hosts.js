@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { hostName } from '../engine/prompt-origin.js';
+
 export const LOCAL_HOST_ID = 'local';
 const ALLOWED_ACTIONS = new Set([
   'projects.list',
@@ -87,7 +89,7 @@ const parseSseBlock = (block) => {
  * API: the local host through loopback with the server's internal credential, remote hosts with their
  * bearer token. One code path means the local host is tested the same way a remote one is used.
  */
-export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalThis, onConnect = () => {}, onReconnect = () => {}, onDisconnect = () => {} }) {
+export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalThis, onConnect = () => {}, onReconnect = () => {}, onDisconnect = () => {}, speakerOf = () => ({}) }) {
   const entries = new Map(hosts.map((host) => [host.id, { ...host, online: false, listeners: new Set(), stream: null }]));
 
   const hostOf = (hostId) => {
@@ -150,9 +152,20 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     throw new Error(`${host.label}: ${message ?? `HTTP ${response.status}`}`);
   };
 
+  /** Told to the receiving agent: Vega on this machine passes on what the user said on `device`. */
+  const originFor = (targetSessionId) => {
+    const { device, sessionId } = speakerOf();
+    const via = { app: 'vega', host: hostName() };
+    // The brain of the chat; what goes to the brain itself has no other session behind it.
+    if (sessionId && sessionId !== targetSessionId) via.sessionID = sessionId;
+    return { device, via };
+  };
+
   const execute = (hostId, action, input = {}) => {
     if (!ALLOWED_ACTIONS.has(action)) return Promise.reject(new Error(`action not allowed: ${action}`));
-    return request(hostOf(hostId), 'POST', '/api/openchamber/control', { action, input });
+    const body = { action, input };
+    if (action === 'session.send' || action === 'session.create') body.origin = originFor(input.sessionId);
+    return request(hostOf(hostId), 'POST', '/api/openchamber/control', body);
   };
 
   const readSession = async (host, sessionId) =>
@@ -335,9 +348,9 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
       return request(hostOf(hostId), 'POST', `/api/session/${encodeURIComponent(sessionId)}/account`, { accountId });
     },
 
-    /** A prompt under the id its writer gave it: the session refuses the same id a second time with a `ConflictError`. */
-    promptSession(hostId, sessionId, { id, text }) {
-      return request(hostOf(hostId), 'POST', `/api/session/${encodeURIComponent(sessionId)}/prompt`, { id, text });
+    /** A prompt under the id its writer gave it: the session refuses the same id a second time with a `ConflictError`. `device` is where the user wrote it. */
+    promptSession(hostId, sessionId, { id, text, device }) {
+      return request(hostOf(hostId), 'POST', `/api/session/${encodeURIComponent(sessionId)}/prompt`, { id, text, metadata: { openchamber: { origin: { device } } } });
     },
 
     /** Stops the turn a session is running; the session stays usable. */
@@ -354,9 +367,10 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     createRestrictedSession,
     createBrainSession,
 
-    replyForm(hostId, sessionId, formId, answer) {
+    /** `device` is where the user answered on a card; without it Vega passes on what was said to it. */
+    replyForm(hostId, sessionId, formId, answer, device) {
       const route = `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}/reply`;
-      return request(hostOf(hostId), 'POST', route, { answer });
+      return request(hostOf(hostId), 'POST', route, { answer, origin: device ? { device } : originFor(sessionId) });
     },
 
     cancelForm(hostId, sessionId, formId) {

@@ -427,6 +427,7 @@ describe("sendMessage", () => {
       id: "msg_1",
       text: "hello",
       agents: [{ name: "explore", mention: { start: 0, end: 8, text: "@explore" } }],
+      metadata: { openchamber: { origin: { device: { app: "browser" } } } },
     })
     expect(requests.every((r) => r.headers.get("x-opencode-directory") === encodeURIComponent("/repo/app"))).toBe(true)
   })
@@ -460,6 +461,7 @@ describe("sendMessage", () => {
       id: "msg_2",
       text: "look",
       files: [{ uri: "data:text/plain;base64,QQ==", name: "notes.md" }],
+      metadata: { openchamber: { origin: { device: { app: "browser" } } } },
     })
   })
 
@@ -578,6 +580,7 @@ describe("sendMessage with inline skills", () => {
       text: "/audit then /deploy",
       skills: [{ id: "code-audit" }, { id: "deploy" }],
       delivery: "steer",
+      metadata: { openchamber: { origin: { device: { app: "browser" } } } },
     })
   })
 
@@ -633,7 +636,7 @@ describe("sendMessage with inline skills", () => {
     ])
     expect(requests[1].body).toMatchObject({ id: "msg_1", skills: [{ id: "deploy" }] })
     expect(requests[2].body).toMatchObject({ text: "use: deploy" })
-    expect(requests[3].body).toEqual({ id: "msg_1", text: "x" })
+    expect(requests[3].body).toEqual({ id: "msg_1", text: "x", metadata: { openchamber: { origin: { device: { app: "browser" } } } } })
   })
 
   test("other prompt rejections are not retried", async () => {

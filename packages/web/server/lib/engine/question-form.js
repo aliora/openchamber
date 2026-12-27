@@ -21,3 +21,15 @@ export const toQuestionForm = (sessionId, { requestId, title, questions }) => ({
 export const toQuestionAnswers = (answer) => Object.fromEntries(
   Object.entries(answer).map(([key, value]) => [key, (Array.isArray(value) ? value : [value]).map(String)]),
 );
+
+/** `answers` with the origin note after the last given one: an engine takes nothing else with an answer. */
+export const withOriginNote = (answers, note) => {
+  const last = Object.keys(answers).findLast((key) => answers[key].length > 0);
+  return last ? { ...answers, [last]: [...answers[last], note] } : answers;
+};
+
+/** A CLI repeats the answers in the tool result, as plain text or as JSON. The chat shows that result without the note. */
+export const withoutOriginNote = (output, note) => {
+  const quoted = JSON.stringify(note);
+  return [`, ${note}`, `, ${quoted.slice(1, -1)}`, `,${quoted}`].reduce((text, form) => text.replaceAll(form, ''), output);
+};

@@ -179,6 +179,17 @@ describe('chats', () => {
     expect(chats.open('yok')).toBeNull();
   });
 
+  it('erases a line in every chat, also from the name it gave', () => {
+    const place = setup();
+    const chats = place.open();
+    say(chats, 'said-1', 'Sütlaç tarifi', { napping: true });
+    say(chats, 'u1', 'Diske bak');
+    chats.log.erase(['said-1']);
+    expect(texts(chats, chats.activeId)).toEqual(['Diske bak']);
+    const files = fs.readdirSync(place.dir).filter((name) => fs.statSync(path.join(place.dir, name)).isFile());
+    expect(files.map((name) => fs.readFileSync(path.join(place.dir, name), 'utf8')).join()).not.toContain('Sütlaç');
+  });
+
   it('masks secrets in the file and in the index, and keeps both to the owner', () => {
     const env = setup();
     const chats = env.open();

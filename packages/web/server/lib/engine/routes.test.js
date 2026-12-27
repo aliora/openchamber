@@ -318,6 +318,46 @@ describe('engine routes', () => {
     expect(answers).toEqual(['echo: context one\n\ncontext two\n\nquestion', 'echo: follow-up']);
   });
 
+  it('tells the engine where each prompt was written, and nobody else', async () => {
+    const id = (await request('/api/session', { body: { engine: 'fake' } })).body.data.id;
+    const send = async (text, origin) => {
+      const metadata = origin && { openchamber: { origin } };
+      expect((await request(`/api/session/${id}/prompt`, { body: { text, metadata } })).status).toBe(200);
+      await settle();
+    };
+
+    await send('from the pc', { device: { name: 'office-pc', app: 'desktop', os: 'windows' } });
+    await send('from the phone', { device: { name: 'phone', app: 'mobile', os: 'ios' } });
+    await send('from an older client');
+    await send('broken', { device: 'office-pc' });
+    await send('/compact', { device: { name: 'phone' } });
+
+    const { origins, sent } = fake.processes.at(-1);
+    expect(sent).toEqual(['from the pc', 'from the phone', 'from an older client', 'broken', '/compact']);
+    expect(origins[0]).toContain('Written on "office-pc" (Windows, OpenChamber desktop app).');
+    expect(origins[1]).toContain('Written on "phone" (iPhone, OpenChamber mobile app).');
+    expect(origins[2]).toContain("The user's device is unknown.");
+    expect(origins[3]).toBe(origins[2]);
+    expect(origins[4]).toBeNull();
+    const messages = await request(`/api/session/${id}/message?order=asc`);
+    expect(JSON.stringify([messages.body, (await request(`/api/session/${id}`)).body, events])).not.toContain('Message origin');
+  });
+
+  it('names the sending session and the device it was written to from', async () => {
+    const create = async () => (await request('/api/session', { body: { engine: 'fake' } })).body.data.id;
+    const [manager, worker] = [await create(), await create()];
+    const prompt = async (id, openchamber) => {
+      await request(`/api/session/${id}/prompt`, { body: { text: 'go', metadata: { openchamber } } });
+      await settle();
+    };
+    await prompt(manager, { origin: { device: { name: 'phone', app: 'mobile', os: 'ios' } } });
+    await prompt(worker, { promptedBy: { sessionID: manager, title: 'Manager' } });
+
+    const note = fake.processes.at(-1).origins[0];
+    expect(note).toContain(`Sent by the agent of session "Manager" (${manager})`);
+    expect(note).toContain('not typed here by the user. The user wrote on "phone" (iPhone, OpenChamber mobile app).');
+  });
+
   it('keeps synthetic context out of the user message and serves it as synthetic messages', async () => {
     const created = await request('/api/session', { body: { engine: 'fake' } });
     const id = created.body.data.id;
@@ -1094,6 +1134,29 @@ describe('engine routes', () => {
     const again = await request(`/api/session/${id}/form/qst-1/reply`, { body: { answer: { q0: 'Red' } } });
     expect(again.status).toBe(404);
     expect(again.body).toMatchObject({ _tag: 'FormNotFoundError', formID: 'qst-1' });
+  });
+
+  it('tells the engine where a question was answered, and not the chat', async () => {
+    const id = (await request('/api/session', { body: { engine: 'fake' } })).body.data.id;
+    await request(`/api/session/${id}/prompt`, { body: { text: 'needs input' } });
+    await settle();
+
+    const origin = { device: { name: 'phone', app: 'mobile', os: 'ios' } };
+    expect((await request(`/api/session/${id}/form/qst-1/reply`, { body: { answer: { q0: 'Blue' }, origin } })).status).toBe(204);
+    await settle();
+    const [engine] = fake.processes;
+    const [picked, note] = engine.questionReplies[0].answers.q0;
+    expect(picked).toBe('Blue');
+    expect(note).toContain('Written on "phone" (iPhone, OpenChamber mobile app).');
+
+    engine.emit('tool.called', { id: 'call-1', name: 'AskUserQuestion', input: {} });
+    engine.emit('tool.completed', { id: 'call-1', output: `"Which color?"="Blue, ${note}". You can now continue.` });
+    engine.emit('tool.called', { id: 'call-2', name: 'request_user_input', input: {} });
+    engine.emit('tool.completed', { id: 'call-2', output: JSON.stringify({ answers: { q0: { answers: ['Blue', note] } } }) });
+    await settle();
+    const results = events.filter((e) => e.type === 'session.tool.success').map((e) => e.data.content[0].text);
+    expect(results).toEqual(['"Which color?"="Blue". You can now continue.', '{"answers":{"q0":{"answers":["Blue"]}}}']);
+    expect(JSON.stringify(events)).not.toContain('Message origin');
   });
 
   it('tells the engine a dismissed question has no answer and drops the question of a stopped turn', async () => {

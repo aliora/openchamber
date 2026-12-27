@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { LOG_FILE, PAGE_FILE, foldHistory, maskField, parseLine } from './conversation-log.js';
+import { eraseFrom, LOG_FILE, PAGE_FILE, foldHistory, maskField, parseLine } from './conversation-log.js';
 import { buildHistoryContext } from './history-context.js';
 import { cardTitle } from './work-cards.js';
 
@@ -219,6 +219,14 @@ export function createChats({ dir, log: dayLog, legacyDir, now = Date.now, logge
         if (error.code !== 'ENOENT') logger.warn('[vega] page read failed:', error.message);
         return dayLog.readPage(id);
       }
+    },
+    erase(ids) {
+      dayLog.erase(ids);
+      const gone = new Set(ids);
+      for (const chat of index.chats) {
+        if (fs.existsSync(fileOf(chat.id)) && eraseFrom(fileOf(chat.id), gone)) Object.assign(chat, describe(chat).next);
+      }
+      saveIndex();
     },
     clear() {
       dayLog.clear();

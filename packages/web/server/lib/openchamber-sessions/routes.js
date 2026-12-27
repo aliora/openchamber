@@ -29,6 +29,7 @@ import { createSessionMetadataStore, createOpenCodeSessionMetadata } from './ses
 import { buildLinkedIssuesPatch, parseLinkOperation } from './session-linked-issues.js';
 import { createSessionWorktreeMover } from './worktree-move.js';
 import { createStartDirectoryResolver } from './worktree-start-directory.js';
+import { parsePromptOrigin } from '../engine/prompt-origin.js';
 
 const asList = (value) => (Array.isArray(value) ? value : []);
 
@@ -322,7 +323,7 @@ const forkSession = async ({ client, sessionID, messageID }) => {
  * (`metadata.openchamber.promptedBy`). The title is a fallback for a reader
  * that cannot see that session; a failed read records the id alone.
  */
-const readPromptOrigin = async (client, sessionID) => {
+const readSenderSession = async (client, sessionID) => {
   try {
     const title = asNonEmptyString((await client.session.get({ sessionID }))?.title);
     return title ? { sessionID, title } : { sessionID };
@@ -732,6 +733,7 @@ export const createOpenChamberSessionService = (dependencies) => {
     reuseSessionSelection = false,
     afterSelection,
     promptedBySessionId = null,
+    origin: requestedOrigin,
   }) => {
     let model = requestedModel;
     let agent = requestedAgent;
@@ -870,8 +872,12 @@ export const createOpenChamberSessionService = (dependencies) => {
       let landedMessageID = null;
       try {
         const promptInput = { sessionID, text: expandedPrompt };
-        if (promptedBySessionId) {
-          promptInput.metadata = { openchamber: { promptedBy: await readPromptOrigin(client, promptedBySessionId) } };
+        const origin = parsePromptOrigin(requestedOrigin);
+        if (promptedBySessionId || origin) {
+          const openchamber = {};
+          if (promptedBySessionId) openchamber.promptedBy = await readSenderSession(client, promptedBySessionId);
+          if (origin) openchamber.origin = origin;
+          promptInput.metadata = { openchamber };
         }
         const sent = await client.session.prompt(promptInput);
         landedMessageID = asNonEmptyString(sent?.id);
@@ -1138,6 +1144,7 @@ export const createOpenChamberSessionService = (dependencies) => {
         requestedVariant: variant,
         afterSelection,
         promptedBySessionId: asNonEmptyString(payload.promptedBySessionId),
+        origin: payload.origin,
       });
     }
 
@@ -1254,6 +1261,7 @@ export const createOpenChamberSessionService = (dependencies) => {
         requestedVariant: asNonEmptyString(payload.variant),
         reuseSessionSelection: true,
         promptedBySessionId: asNonEmptyString(payload.promptedBySessionId),
+        origin: payload.origin,
       });
       const result = {
         action,

@@ -72,7 +72,7 @@ const startHost = async ({ patchFails = false, ignorePatch = false, dropsGuard =
       res.end('boot');
       return;
     }
-    if (req.url.includes('/reply')) {
+    if (req.url.includes('/reply') || req.url.endsWith('/prompt')) {
       res.writeHead(204).end();
       return;
     }
@@ -138,6 +138,17 @@ describe('createHostRegistry', () => {
     expect(host.calls[0]).toMatchObject({ method: 'POST', url: '/api/openchamber/control', auth: 'Bearer tok' });
     await expect(registry.execute('pi5', 'session.moveToWorktree', {})).rejects.toThrow('action not allowed: session.moveToWorktree');
     expect(host.calls).toHaveLength(1);
+  });
+
+  it('tells the receiving agent that Vega passed the message on, and from which device it came', async () => {
+    const host = await startHost();
+    const speaker = { device: { name: 'phone', app: 'mobile', os: 'ios' }, sessionId: 'ses_brain' };
+    const registry = makeRegistry({ hosts: [{ id: 'pi5', label: 'Pi5', url: host.url, token: 'tok' }], speakerOf: () => speaker });
+    const via = { app: 'vega', host: os.hostname().replace(/\.local$/, '') };
+
+    const { echoed } = await registry.execute('pi5', 'session.send', { sessionId: 's-1', prompt: 'go' });
+    expect(echoed.origin).toEqual({ device: speaker.device, via: { ...via, sessionID: 'ses_brain' } });
+    expect((await registry.execute('pi5', 'session.send', { sessionId: 'ses_brain', prompt: 'go' })).echoed.origin.via).toEqual(via);
   });
 
   it('sends the local host internal headers instead of a token', async () => {
@@ -223,16 +234,20 @@ describe('createHostRegistry', () => {
     expect(host.calls.some((call) => call.method === 'PATCH')).toBe(false);
   });
 
-  it('replies to forms and permissions on the engine routes', async () => {
+  it('replies to forms and permissions and prompts on the engine routes', async () => {
     const host = await startHost();
     const registry = makeRegistry({ hosts: [{ id: 'pi5', label: 'Pi5', url: host.url }] });
 
     await registry.replyForm('pi5', 's-1', 'f-1', { env: 'prod' });
+    await registry.replyForm('pi5', 's-1', 'f-2', { env: 'test' }, { name: 'phone', os: 'ios' });
     await registry.replyPermission('pi5', 's-1', 'p-1', 'once');
+    await registry.promptSession('pi5', 's-1', { id: 'msg_a1', text: 'Devam et', device: { name: 'phone', os: 'ios' } });
 
     expect(host.calls).toEqual([
-      expect.objectContaining({ method: 'POST', url: '/api/session/s-1/form/f-1/reply', body: { answer: { env: 'prod' } } }),
+      expect.objectContaining({ method: 'POST', url: '/api/session/s-1/form/f-1/reply', body: { answer: { env: 'prod' }, origin: { via: { app: 'vega', host: expect.any(String) } } } }),
+      expect.objectContaining({ url: '/api/session/s-1/form/f-2/reply', body: { answer: { env: 'test' }, origin: { device: { name: 'phone', os: 'ios' } } } }),
       expect.objectContaining({ method: 'POST', url: '/api/session/s-1/permission/p-1/reply', body: { decision: 'once' } }),
+      expect.objectContaining({ method: 'POST', url: '/api/session/s-1/prompt', body: { id: 'msg_a1', text: 'Devam et', metadata: { openchamber: { origin: { device: { name: 'phone', os: 'ios' } } } } } }),
     ]);
   });
 

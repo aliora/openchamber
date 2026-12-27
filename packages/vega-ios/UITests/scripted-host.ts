@@ -36,11 +36,11 @@ type Outgoing =
   | { type: 'pending'; item: Item | null }
   | { type: 'question'; item: Item | null }
   | { type: 'approve.request'; itemId: string }
-  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; sessionPanel: true; sessions?: boolean; phoneNotices: boolean; nap: Nap | null }
+  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; sessionPanel: true; sessions?: boolean; phoneNotices: boolean; nap: Nap | null; napNotes: true }
   | { type: 'notices'; settings: typeof noticeSettings; muted: Muted[] }
   | ({ type: 'transcript' } & Line);
 type Nap = { since: number; until?: number };
-type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; itemId?: string; name?: string; archived?: boolean; hostId?: string; sessionId?: string; messageId?: string; settings?: Partial<typeof noticeSettings>; muted?: boolean };
+type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; nap?: boolean; startedAt?: number; itemId?: string; name?: string; archived?: boolean; hostId?: string; sessionId?: string; messageId?: string; settings?: Partial<typeof noticeSettings>; muted?: boolean };
 
 const port = Number(process.argv[2] ?? 3104);
 const LABEL = 'Deneme bilgisayarı';
@@ -145,6 +145,8 @@ let voiceState = 'asleep';
 // An older computer shows a session only in the panel.
 let hasChats = true;
 let nap: Nap | null = null;
+const NAP_NOTES = ['Yarın dişçiyi arayayım', 'Süt ve ekmek bitmiş', 'Uyan', 'Hafta sonu hava nasıl acaba?', 'Bisikletin lastiğini şişir', 'Kargo geldi mi?', 'Çiçekleri de sulamak lazım', 'Akşam sekizde film var'];
+let napNoteIds: string[] = [];
 // Off until a scene asks for it, because the phone's question about notices would cover the other tests.
 let phoneNotices = false;
 let pushKey = '';
@@ -152,7 +154,7 @@ let noticeSettings = { asks: true, finished: true, failed: true, undelivered: tr
 let mutedSessions: Muted[] = [];
 const stateMessage = (name: string): Outgoing => {
   voiceState = name;
-  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, sessions: hasChats || undefined, phoneNotices, nap };
+  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, sessions: hasChats || undefined, phoneNotices, nap, napNotes: true };
 };
 const showNotices = () => show({ type: 'notices', settings: noticeSettings, muted: mutedSessions });
 const setState = (name: string) => show(stateMessage(name));
@@ -392,6 +394,11 @@ const scenes = {
     await speakLong();
   },
   nap: () => setNap({ since: Date.now() }),
+  // What the owner says during the rest of a nap, a minute apart.
+  napNotes: () => NAP_NOTES.forEach((text, index) => {
+    napNoteIds.push(`said-n${index}`);
+    show({ type: 'transcript', id: `said-n${index}`, role: 'user', text, final: true, at: Date.now() + (index + 1) * 60_000, napping: true });
+  }),
   timedNap: () => setNap({ since: Date.now(), until: new Date().setHours(23, 30, 0, 0) }),
   awake: () => setNap(null),
   hangup: () => setState('asleep'),
@@ -473,6 +480,14 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
     case 'nap':
       setNap(message.on === false ? null : { since: Date.now() });
       return say('vega', nap ? 'Tamam, uyuyorum.' : 'Pi5 yedeğini kontrol et işi bitti.', { source: 'system' });
+    case 'utterance':
+      if (!message.nap) return;
+      napNoteIds.push(`said-${message.id}`);
+      return send({ type: 'transcript', id: `said-${message.id}`, role: 'user', text: message.text, final: true, at: message.startedAt ?? Date.now(), napping: true });
+    case 'nap.notes.clear':
+      napNoteIds.forEach((id) => show({ type: 'transcript', id, role: 'user', text: '', final: true, at: Date.now() }));
+      napNoteIds = [];
+      return;
     case 'wake':
       return state('listening');
     case 'sleep':
@@ -522,7 +537,10 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
     case 'chat.archive':
       return changeChat(message);
     case 'text': {
-      if (nap) return say('user', message.text, { napping: true });
+      if (nap) {
+        napNoteIds.push(`l${count + 1}`);
+        return say('user', message.text, { napping: true });
+      }
       const media = (message.files ?? []).flatMap((id) => uploads.get(id)?.item ?? []);
       say('user', message.text || media.map(({ name }) => name).join(', '), media.length ? { media } : {});
       if (message.text === 'kop') return ws.close();

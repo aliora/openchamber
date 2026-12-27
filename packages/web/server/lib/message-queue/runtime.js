@@ -18,6 +18,7 @@ import { assertPromptResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { attachmentHint } from '../routing/runtime.js';
+import { parsePromptOrigin } from '../engine/prompt-origin.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
 
 const QUEUE_FILE_NAME = 'message-queue.json';
@@ -172,6 +173,9 @@ export const parseQueuedItemInput = (value) => {
   if (contextPreview) item.contextPreview = contextPreview;
   item.sendConfig = sendConfig ?? {};
   if (goal) item.goal = goal;
+  // The device the message was written on; delivery passes it on with the text.
+  const origin = provenance ? null : parsePromptOrigin(raw.origin);
+  if (origin) item.origin = origin;
   if (provenance) {
     item.scheduledTask = { projectId, taskId };
     const agent = asNonEmptyString(raw.sendConfig?.agent);
@@ -631,6 +635,7 @@ export function createMessageQueueRuntime({
       });
     }
 
+    const origin = item.scheduledTask ? { via: { app: 'schedule' } } : item.origin;
     if (command) {
       await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/command`, {
         directory,
@@ -650,6 +655,7 @@ export function createMessageQueueRuntime({
           text: item.text,
           ...(promptFiles.length > 0 ? { files: promptFiles } : {}),
           ...(item.agentMention ? { agents: [{ name: item.agentMention }] } : {}),
+          metadata: origin && { openchamber: { origin } },
         },
       });
     }

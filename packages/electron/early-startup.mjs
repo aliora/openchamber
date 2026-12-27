@@ -364,6 +364,7 @@ export const buildRendererAdditionalArguments = ({
   `--openchamber-client-token=${clientToken}`,
   `--openchamber-runtime-headers=${JSON.stringify(requestHeaders)}`,
   `--openchamber-home=${os.homedir() || ''}`,
+  `--openchamber-device-name=${os.hostname()}`,
   `--openchamber-macos-major=${String(macosMajorVersion())}`,
   `--openchamber-tray-enabled=${trayEnabled ? '1' : '0'}`,
   `--openchamber-boot-outcome=${JSON.stringify(bootOutcome)}`,

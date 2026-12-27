@@ -16,6 +16,7 @@ const apiBaseUrl = readArgValue('--openchamber-api-base-url');
 const clientToken = readArgValue('--openchamber-client-token');
 const runtimeHeadersRaw = readArgValue('--openchamber-runtime-headers');
 const homeDirectory = readArgValue('--openchamber-home');
+const deviceName = readArgValue('--openchamber-device-name');
 const macosMajorRaw = readArgValue('--openchamber-macos-major');
 const macosMajor = Number.parseInt(macosMajorRaw, 10);
 const trayEnabled = process.platform !== 'darwin' || readArgValue('--openchamber-tray-enabled') !== '0';
@@ -92,6 +93,11 @@ if (runtimeHeadersRaw && isLocalPage) {
 // (and would be misleading if consumed as a workspace hint).
 if (isLocalPage && homeDirectory) {
   contextBridge.exposeInMainWorld('__OPENCHAMBER_HOME__', homeDirectory);
+}
+
+// The name of this machine, told to the agent with each prompt written here.
+if (isLocalPage && deviceName) {
+  contextBridge.exposeInMainWorld('__OPENCHAMBER_DEVICE_NAME__', deviceName);
 }
 
 // macOS major version drives window chrome offsets (traffic lights) — UI

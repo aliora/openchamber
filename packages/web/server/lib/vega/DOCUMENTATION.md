@@ -67,8 +67,9 @@ shows the conversation, the jobs and anything waiting for an answer.
   `job-steps.js` holds the step each job is on, `work-cards.js` keeps the work
   the brain was given as cards with their steps and sub-sessions,
   `nap.js` holds the nap with the lines kept during it and writes the sentence
-  said on waking, `nap-words.js` tells an order to sleep or wake from a sentence
-  that only has the word in it,
+  said on waking, `nap-notes.js` keeps what the user said during it and writes
+  the task with which the brain reads that, `nap-words.js` tells an order to sleep
+  or wake from a sentence that only has the word in it,
   `session-list.js` reads the sessions of every host for a client that lists
   them, `session-panel.js` opens one of them, answers what it waits for, writes
   to it and stops it, `session-transcript.js` turns its records into the
@@ -115,15 +116,24 @@ shows the conversation, the jobs and anything waiting for an answer.
 Text frames are JSON, binary frames are audio: client to server PCM16 LE
 16 kHz mono, server to client PCM16 LE 24 kHz.
 
-Client to server: `hello {clientId, platform, capabilities?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
-`text {text, files?: [id]}`, `utterance {id, text, final, startedAgoMs}`, `interrupt`,
+Client to server: `hello {clientId, platform, capabilities?, device?, origin?}`, `wake {rejoin?}`, `sleep`, `mic {on}`,
+`text {text, files?: [id]}`, `utterance {id, text, final, startedAgoMs, nap?}`, `interrupt`,
 `approve {jobId, itemId, decision, scope?: 'conversation' | 'today' | 'always', conversationId?, method?}`,
-`answer {jobId, itemId, answer, answers?}`, `nap {on}`, `grant {conversationId, method}`, `revoke`,
+`answer {jobId, itemId, answer, answers?}`, `nap {on, said?, id?}`, `nap.notes.clear`, `grant {conversationId, method}`, `revoke`,
 `phone.result`, `phone.undo {id}`,
 `chat.new`, `chat.open {id}`, `chat.reset`, `chat.rename {id, name}`,
 `chat.archive {id, archived}`.
 
-Server to client: `state {state, voiceAvailable, voiceEngine, files, nap: {since, until?} | null, reason?,
+`hello.origin` is the client's device as the web and desktop clients send it
+with a prompt (`../engine/DOCUMENTATION.md`, *Prompt origin*). The iPhone app
+sends only `platform` and its name in `device`, which say the same. What Vega
+passes on to a session names the device that holds the call (`speaker()` in
+`broker.js`); without a call the device stays unknown.
+An answer given on a card, in the session panel or from a notification
+(`session.reply`) names the device of the client that sent it instead, because
+the user wrote it there and Vega only delivered it.
+
+Server to client: `state {state, voiceAvailable, voiceEngine, files, nap: {since, until?} | null, napNotes: true, reason?,
 grantAvailable, autoApprove, conversationId?, autoApproveBy?,
 autoApproveExpiresInMs?}`, `transcript {role, text, final, id, at, source?, flags?, screen?, page?: {html, images?: [item]}, media?: [item]}`,
 `history {lines}` (each line `{id, role, text, final, source?, flags, spoken, at?, screen?, page?, media?}`),
@@ -252,7 +262,8 @@ A server where a session can also be read as a chat and written to says
   `session.stop {hostId, sessionId}` ends its turn. Each is answered by
   `session.done {hostId, sessionId, action, messageId?, ok, message?}`. The client
   makes `messageId` in the ascending `msg_` format of OpenChamber's own prompts,
-  and after a dropped line sends the same id again until it is `ok`.
+  and after a dropped line sends the same id again until it is `ok`. The agent is
+  told the device it was written on.
 
 A client that draws questions sends `capabilities: ['questions']`. After `hello`,
 on a change of chat and whenever it changes it gets `question {item}`, what Vega
@@ -340,8 +351,16 @@ A client that knows the nap sends `capabilities: ['nap']`. While Vega naps,
 is awake and absent on a server without the nap. `state.state` keeps its own
 meaning, so a client that ignores `nap` still works. `nap {on}` starts or ends
 it from any client. A line written during it carries `napping: true`, live and
-in the history. Such a client looks for the order to wake itself and sends no
-speech meanwhile. A `wake` without `rejoin` from a client that lacks the
+in the history. Such a client looks for the order to wake itself. It turns speech
+into text on the device and sends no audio meanwhile.
+
+`state.napNotes` says that the server writes down what is said during a nap. Only
+then does a client send it: `utterance` with `final: true` and `nap: true`, resent
+until the line `said-<id>` comes back. Such an utterance is always a note, also
+when it arrives after waking, and `startedAgoMs` puts it at the time it was said.
+The line comes back with an empty text when the note was deleted or did not fit.
+`nap {on: false, said, id}` carries the waking sentence, and `nap.notes.clear`
+deletes the notes. A server without `napNotes` never gets nap speech. A `wake` without `rejoin` from a client that lacks the
 capability ends the nap, because its call button is the only one it has.
 
 ## Invariants
@@ -802,10 +821,28 @@ capability ends the nap, because its call button is the only one it has.
   `atComputer` off; there a finished turn under 20 s counts as the owner's own chat.
 - Apple sees a fixed sentence per kind and hashed ids. Titles, machine names,
   text and session ids are inside the seal only.
-- During a nap no text or speech of the user reaches a model. Speech is dropped
-  without a log entry, and a written line is shown with `napping` and left out
-  of every context given to a model, also after waking. The order to sleep or
-  wake is found by rules and has to be the whole sentence.
+- During a nap no text, file or speech of the user reaches a model, starts work,
+  gets a reply or answers a question or permission. It becomes a note with the
+  time it was said, in `nap-notes.json` (mode 0600), and a line with `napping`.
+  A note is confirmed only once it is on disk, and an id is written once.
+- Notes are never dropped to make room. At a million unread characters Vega says
+  that nothing more is written, and shows it. Read notes go after 14 days.
+- Notes reach the brain once, on waking, as quoted data. It says what it
+  understood, starts nothing and asks which of it to do. Only a waking sentence
+  such as "Vega uyan, dediklerimi yap" lets it begin, and guarded calls still ask
+  the owner. A note counts as read when that turn ends without an error; until
+  then it goes along with the next task. Notes over 60,000 characters go as a
+  file when the brain is on this machine. Without a brain (the Gemini engine) the
+  notes are only shown.
+- `nap.notes.clear` removes the notes, their lines on every client and their
+  entries in the conversation logs. What the brain has read stays in its session.
+- The order to sleep is found by rules in any sentence of an utterance: what
+  stands before it is still answered, what follows becomes a note. When the rules
+  miss it, the fast model or the brain starts the nap with `<uyu/>`, and a reply
+  that promises to be quiet starts it too. The brain can do so only as the answer
+  to the latest words.
+- Only an order with the name wakes ("Vega uyan"); "uyan" alone is a note. The
+  same rules are in the app (`WakeWord`), with the same test sentences.
 - A nap does not stop the brain, its sub-sessions or a queued handoff. Their
   lines, files and pages are kept and shown on waking, without a voice. A
   permission or question shows its card and is not read aloud; a spoken yes
@@ -813,7 +850,7 @@ capability ends the nap, because its call button is the only one it has.
   closes. The summary of a finished job is a model's and is skipped.
 - On waking `wakeSummary` says at most two sentences from the work cards and
   the session watch: what waits, what failed or was cut off, then what is done.
-  No model writes it.
+  No model writes it. With notes to read it is said first and the brain goes on.
 - A nap lives in `nap.json` (mode 0600) and outlasts a closed app, a lost
   connection and a restart of the server. `sleep` or a lost connection during
   one closes the voice and leaves the brain running. A restart loses files and

@@ -122,7 +122,7 @@ describe("server-owned message queue", () => {
       method: "POST",
       path: "/api/message-queue/sessions/session-1/items",
       directory: "/repo",
-      body: { directory: "/repo", item: { content: "from before", text: "from before", attachments: [], context: [], sendConfig: { providerID: "p", modelID: "m" } } },
+      body: { directory: "/repo", item: { content: "from before", text: "from before", attachments: [], context: [], origin: { device: { app: "browser" } }, sendConfig: { providerID: "p", modelID: "m" } } },
     })
     expect(calls[1]?.path).toBe("/api/message-queue")
     expect(useMessageQueueStore.getState().queuedMessages[key]?.map((m) => m.id)).toEqual(["q1"])
@@ -305,6 +305,7 @@ describe("server-owned message queue", () => {
           agentMention: "reviewer",
           attachments: [{ id: "att-1", filename: "note.txt", mimeType: "text/plain", size: 2, source: "local", dataUrl: attachment.dataUrl }],
           context: [],
+          origin: { device: { app: "browser" } },
           sendConfig: { providerID: "p", modelID: "m", agent: "build" },
         },
       },

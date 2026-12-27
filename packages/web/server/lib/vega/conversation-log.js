@@ -46,6 +46,17 @@ export const parseLine = (line) => {
   }
 };
 
+/** Rewrites an event file without what it has under these ids; true when it had any. */
+export const eraseFrom = (file, ids) => {
+  const events = fs.readFileSync(file, 'utf8').split('\n');
+  const kept = events.filter((raw) => !ids.has(parseLine(raw)?.id));
+  if (kept.length === events.length) return false;
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, kept.join('\n'), { mode: 0o600 });
+  fs.renameSync(temp, file);
+  return true;
+};
+
 /** What event files hold to show, the newest file first. `resetAt` is when the brain last started over in it. */
 export const foldHistory = (files, { maxLines = HISTORY_LINES, tailBytes = HISTORY_TAIL_BYTES } = {}) => {
   const lines = [];
@@ -55,6 +66,8 @@ export const foldHistory = (files, { maxLines = HISTORY_LINES, tailBytes = HISTO
   let summary = null;
   let resetAt;
   let question;
+  // A long nap may bring more notes than there are lines to show; they push nothing out and are not cut either.
+  let counted = 0;
   for (const file of files) {
     const events = readTail(file, tailBytes).split('\n').map(parseLine).filter(Boolean).reverse();
     for (const event of events) {
@@ -65,9 +78,12 @@ export const foldHistory = (files, { maxLines = HISTORY_LINES, tailBytes = HISTO
       if (event.type === 'line' && event.mark === 'reset') resetAt ??= event.at;
       // What was asked before a reset belongs to a talk that is over.
       if (event.type === 'question') question ??= event.question.open && !resetAt ? event.question : null;
-      if (event.type === 'line' && !withdrawn.has(event.id) && lines.length < maxLines) lines.push(event);
+      if (event.type !== 'line' || withdrawn.has(event.id)) continue;
+      if (!event.napping && counted >= maxLines) continue;
+      if (!event.napping) counted += 1;
+      lines.push(event);
     }
-    if (lines.length >= maxLines && summary) break;
+    if (counted >= maxLines && summary) break;
   }
   const cards = [...work.values()].filter((card) => card.status !== 'withdrawn').slice(0, HISTORY_WORK).reverse();
   return { lines: lines.reverse(), summary, resetAt, question: question ?? undefined, work: cards, phone: [...phone.values()].slice(0, HISTORY_WORK).reverse() };
@@ -203,6 +219,10 @@ export function createConversationLog({ dir, now = Date.now, logger = console, m
         if (error.code !== 'ENOENT') logger.warn('[vega] page read failed:', error.message);
         return null;
       }
+    },
+    /** Deletes the lines of these ids from the disk. */
+    erase(ids) {
+      for (const { name } of logFiles()) eraseFrom(path.join(dir, name), new Set(ids));
     },
     /** Deletes every day file and page: the shown history, the summary and the G8 events with them. */
     clear() {

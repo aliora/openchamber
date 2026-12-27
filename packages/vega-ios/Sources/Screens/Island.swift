@@ -24,9 +24,6 @@ struct Island: View {
             if conversation.isInCall, isNapping {
                 EmptyView()
             } else if conversation.isInCall {
-                if conversation.isDeaf {
-                    SilenceButton(conversation: conversation).padding(.bottom, 8).transition(.blurReplace)
-                }
                 CallRow(conversation: conversation, phase: phase, shapes: shapes).transition(.blurReplace)
             } else {
                 Composer(conversation: conversation, shapes: shapes).transition(.blurReplace)
@@ -36,7 +33,6 @@ struct Island: View {
         .clipShape(.rect(cornerRadius: 32))
         .glassEffect(.regular, in: .rect(cornerRadius: 32))
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.18), value: conversation.isInCall)
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.35), value: conversation.isDeaf)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.18), value: conversation.chat.currentWork?.id)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.4), value: conversation.outbox.isEmpty)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.18), value: isNapping)
@@ -72,8 +68,8 @@ private struct NapRow: View {
     private var detail: (text: String, isProblem: Bool) {
         if !conversation.isOnline { return ("Bilgisayara bağlanıyor", true) }
         if let end = conversation.nap?.end { return ("\(end.formatted(date: .omitted, time: .shortened)) uyanır", false) }
-        if !conversation.isInCall { return ("Yazdıkların okunmaz", false) }
-        return conversation.isMuted ? ("Mikrofon kapalı, düğmeyle uyandır", true) : ("“Uyan” deyince uyanır", false)
+        if !conversation.isInCall { return ("Yazdıklarını uyanınca okur", false) }
+        return conversation.isMuted ? ("Mikrofon kapalı, düğmeyle uyandır", true) : ("“Vega uyan” deyince uyanır", false)
     }
 }
 
@@ -101,45 +97,14 @@ private struct WorkStrip: View {
     }
 }
 
-/// The only way to cut Vega off where the microphone would hear her instead of the user. It stands above the row, so that
-/// the other buttons keep their places when it comes and goes.
-private struct SilenceButton: View {
-    let conversation: Conversation
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        Button(action: conversation.interrupt) {
-            HStack(spacing: 14) {
-                Image(systemName: "stop.fill").font(.title2)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Sustur").font(.title3.weight(.semibold))
-                    Text(conversation.isMuted ? "Mikrofon kapalı" : "Dokun, seni dinlesin").font(.subheadline).opacity(0.85)
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                Spacer(minLength: 0)
-                if !typeSize.isAccessibilitySize { Wave(level: conversation.voiceLevel, tint: .white) }
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 20)
-            .frame(maxWidth: .infinity, minHeight: 76)
-            .background(Color(red: 0.04, green: 0.42, blue: 0.86), in: .rect(cornerRadius: 24))
-            .contentShape(.rect(cornerRadius: 24))
-        }
-        .buttonStyle(.plain)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("Vega'yı sustur")
-        .accessibilityHint(conversation.isMuted ? "Mikrofon kapalı" : "Susunca seni dinler")
-    }
-}
-
-/// What Vega is doing and the three things to do about it. Touching the cube stops Vega's sentence.
+/// What Vega is doing and the three things to do about it. Touching the cube stops Vega's sentence; on the phone's speaker,
+/// where the microphone would hear her instead of the user, nothing else does. The height is the same in every state.
 private struct CallRow: View {
     let conversation: Conversation
     let phase: CallPhase
     let shapes: Namespace.ID
+
+    private static let cubeSize: CGFloat = 96
 
     private var level: Float { phase == .speaking ? conversation.voiceLevel : conversation.micLevel }
     private var isOnline: Bool { conversation.connection.status == .online }
@@ -147,28 +112,36 @@ private struct CallRow: View {
     private var label: String { !isOnline ? "Yeniden bağlanıyor" : isSilenced ? "Mikrofon kapalı" : phase.label }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button(action: conversation.interrupt) {
-                HStack(spacing: 8) {
-                    AvatarView(state: conversation.avatar, level: level)
-                        .frame(width: 48, height: 48)
-                        .matchedGeometryEffect(id: "voice", in: shapes)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(label)
-                            .font(.subheadline.weight(.semibold))
-                            // The wave below comes and goes, which moves this line: a crossfade would show both words at once.
-                            .contentTransition(.identity)
-                            .animation(nil, value: phase)
-                        detail
-                    }
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+        Button(action: conversation.interrupt) {
+            VStack(spacing: 2) {
+                AvatarView(state: conversation.avatar, level: level)
+                    .matchedGeometryEffect(id: "voice", in: shapes)
+                    .frame(width: Self.cubeSize, height: Self.cubeSize)
+                Text(label)
+                    .font(.subheadline.weight(.semibold))
+                    // The words differ in width: a crossfade would show both at once.
+                    .contentTransition(.identity)
+                    .animation(nil, value: phase)
+                ZStack {
+                    Text(verbatim: " ").font(.caption).accessibilityHidden(true)
+                    detail
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
+                .frame(minHeight: Wave.height)
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Vega konuşuyorsa susturur")
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Vega konuşuyorsa susturur")
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 6)
+        .overlay(alignment: .top) { controls.frame(height: Self.cubeSize) }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 8) {
             RoundButton(title: conversation.isMuted ? "Mikrofonu aç" : "Mikrofonu kapat",
                         symbol: conversation.isMuted ? "mic.slash.fill" : "mic.fill",
                         fill: conversation.isMuted ? .orange : Color.primary.opacity(0.1),
@@ -177,9 +150,10 @@ private struct CallRow: View {
                         symbol: conversation.isSpeakerOff ? "speaker.slash.fill" : "speaker.wave.2.fill",
                         fill: conversation.isSpeakerOff ? .orange : Color.primary.opacity(0.1),
                         ink: conversation.isSpeakerOff ? .black : .primary, action: conversation.toggleSpeaker)
+            Spacer()
             RoundButton(title: "Görüşmeyi bitir", symbol: "xmark", fill: .red, ink: .white, action: conversation.endCall)
         }
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .padding(.horizontal, 6)
     }
 
     @ViewBuilder private var detail: some View {
@@ -188,7 +162,7 @@ private struct CallRow: View {
         } else if conversation.isMuted, phase != .speaking {
             Text("Mikrofon kapalı").font(.caption).foregroundStyle(.orange)
         } else if conversation.isDeaf {
-            Text("Şu an seni dinlemiyor").font(.caption).foregroundStyle(.secondary)
+            Text("Susturmak için küpe dokun").font(.caption).foregroundStyle(.secondary)
         } else if phase == .listening || phase == .speaking {
             Wave(level: level, tint: phase.tint)
         }
@@ -202,7 +176,7 @@ private struct Wave: View {
     @State private var levels = [CGFloat](repeating: 0, count: 14)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let height: CGFloat = 16
+    static let height: CGFloat = 16
 
     var body: some View {
         HStack(spacing: 3) {

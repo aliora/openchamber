@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { TunnelCliError, EXIT_CODE } from './cli-errors.js';
 import { requestJson } from './cli-http.js';
 
@@ -40,7 +41,7 @@ export const requestControlAction = async (port, action, input, options = {}) =>
     ...options,
     ...(timeoutMs ? { timeoutMs } : {}),
     method: 'POST',
-    body: JSON.stringify({ action, input }),
+    body: JSON.stringify({ action, input, origin: { via: { app: 'cli', host: os.hostname() } } }),
   });
   if (response?.ok) return body;
   const isPartial = body?.partial === true;

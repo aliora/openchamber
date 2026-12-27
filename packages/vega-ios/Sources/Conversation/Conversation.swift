@@ -103,6 +103,8 @@ final class Conversation {
     @ObservationIgnored private let audio = CallAudio()
     @ObservationIgnored private let notification = CallNotification()
     @ObservationIgnored private var spoken = SpokenTurns()
+    @ObservationIgnored private var napNotes = NapNotes()
+    @ObservationIgnored private var takesNapNotes = false
     @ObservationIgnored private var napEar = NapEar()
     @ObservationIgnored private var lastAskedToRepeat = Date.distantPast
     @ObservationIgnored private var noticeTimer: Task<Void, Never>?
@@ -231,6 +233,7 @@ final class Conversation {
             connection.stop()
         }
         ChatStore.forget()
+        napNotes.forget()
         ownQuestion = nil
         (panel, session) = (nil, nil)
         sessionOutbox.clear()
@@ -450,12 +453,26 @@ final class Conversation {
     }
 
     /// Awake at once here, so that what is said right after the order is already heard.
-    func setNap(_ on: Bool) {
-        guard send(.nap(on: on)) else { return }
+    func setNap(_ on: Bool, said: Utterance? = nil) {
+        guard send(.nap(on: on, said: said)) else { return }
         napEar.isOrdered = on
         if on { return keepSoundHere() }
         nap = nil
         if isInCall, mayUseServices { hearingAddress.renew() }
+    }
+
+    /// Written on the phone first; the host's line for it takes its place.
+    private func writeDown(_ note: Utterance) {
+        guard takesNapNotes else { return }
+        if !napNotes.add(note) { tell("Söylediğin telefona yazılamadı.") }
+        chat.receive(Line(note: note))
+        connection.send(.napNote(note))
+    }
+
+    func clearNapNotes() {
+        guard send(.clearNapNotes) else { return }
+        napNotes.forget()
+        chat.clearNapNotes()
     }
 
     func interrupt() {
@@ -494,10 +511,18 @@ final class Conversation {
 
     private func heard(_ event: Listener.Event) {
         let verdict = napEar.hear(event)
-        if verdict == .wakes { setNap(false) }
+        switch verdict {
+        case .forVega: break
+        case .wakes(let order): setNap(false, said: order)
+        case .note(let note): writeDown(note)
+        case .keptHere: break
+        }
         guard verdict == .forVega else {
-            // The host may have been told of a sentence that began before the nap.
-            if case .ended(let id, _) = event, let message = spoken.ended("", id: id) { connection.send(message) }
+            // The host may have been told of a sentence that began before the nap; a note ends it there too.
+            if case .ended(let id, _) = event, let message = spoken.ended("", id: id) {
+                if case .note = verdict, takesNapNotes { return }
+                connection.send(message)
+            }
             return
         }
         let message: ClientMessage?
@@ -569,9 +594,13 @@ final class Conversation {
             stateChanged(state)
         case .transcript(let line):
             spoken.received(line)
+            napNotes.received(line)
             chat.receive(line)
         case .history(let lines):
-            lines.forEach { spoken.received($0) }
+            for line in lines {
+                spoken.received(line)
+                napNotes.received(line)
+            }
             if isSwitching { (chat, isSwitching) = (Chat(), false) }
             chat.restore(lines)
         case .jobs(let jobs):
@@ -650,13 +679,17 @@ final class Conversation {
             // A sentence that began before the nap may have paused Vega's last words.
             audio.player.resume()
         }
-        (nap, canNap) = (state.nap, state.canNap)
+        (nap, canNap, takesNapNotes) = (state.nap, state.canNap, state.takesNapNotes)
         if isInCall, !couldUseServices, mayUseServices { hearingAddress.renew() }
         voiceProblem = state.voiceAvailable ? nil : state.reason ?? "Ses şu an kapalı."
         if mustResend {
             mustResend = false
             sessionOutbox.lineCameBack()
             for utterance in spoken.undelivered { connection.send(.utterance(utterance, final: true)) }
+            for note in napNotes.unconfirmed where takesNapNotes {
+                chat.receive(Line(note: note))
+                connection.send(.napNote(note))
+            }
         }
         guard isInCall else { return }
         if state.state != .asleep {

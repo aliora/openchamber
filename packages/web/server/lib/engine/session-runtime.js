@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 import { createTurnTranslator } from './turn-translator.js';
 import { toPermissionRequest } from './permission-request.js';
-import { toQuestionAnswers, toQuestionForm } from './question-form.js';
+import { toQuestionAnswers, toQuestionForm, withOriginNote, withoutOriginNote } from './question-form.js';
 import { buildHandoffPrompt } from './handoff.js';
 import { prepareAttachmentsForEngine } from './attachment-delivery.js';
 import { toWireFiles } from './wire-messages.js';
+import { buildOriginNote, isSlashCommand } from './prompt-origin.js';
 import { AccountError } from './accounts.js';
 
 // Owns the live CLI process of each session and the queue of prompts it is
@@ -80,6 +81,7 @@ export class EngineSessionRuntime {
     // Outcome of each session's last finished turn. Memory only: after a
     // restart every session reads as idle with no outcome.
     this.outcomes = new Map();
+    this.lastOrigins = new Map();
     this.activityListeners = new Set();
     this.turnEndListeners = new Set();
   }
@@ -166,6 +168,7 @@ export class EngineSessionRuntime {
   /** Drops what the runtime remembers about a deleted session. */
   forget(sessionId) {
     this.outcomes.delete(sessionId);
+    this.lastOrigins.delete(sessionId);
   }
 
   recordOutcome(sessionId, outcome) {
@@ -250,8 +253,18 @@ export class EngineSessionRuntime {
     return item;
   }
 
-  async prompt({ session, adapter, text, attachments = [], context = [], model, effort, permissionMode, messageID }) {
+  /** Where the session's latest prompt came from; null when unknown, also after a server restart. */
+  lastOriginOf(sessionId) {
+    return this.lastOrigins.get(sessionId) ?? null;
+  }
+
+  /**
+   * `origin` is where the prompt came from, null when its sender did not say.
+   * A turn the server starts by itself passes none and gets no origin note.
+   */
+  async prompt({ session, adapter, text, attachments = [], context = [], model, effort, permissionMode, messageID, origin }) {
     const sessionId = session.id;
+    if (origin !== undefined) this.lastOrigins.set(sessionId, origin);
     const userMessageID = messageID ?? ascendingMessageId();
     const assistantMessageID = ascendingMessageId();
 
@@ -296,7 +309,9 @@ export class EngineSessionRuntime {
     this.queueTurn(entry, { adapter, model, assistantMessageID, prompt: { messageID: userMessageID, inboxIDs } });
 
     try {
-      const promptText = [...context.map((item) => item.text), text].filter(Boolean).join('\n\n');
+      // Only the engine gets the note: the stored message is what the user wrote.
+      const originNote = origin === undefined || isSlashCommand(text) ? '' : buildOriginNote(origin);
+      const promptText = [...context.map((item) => item.text), originNote, text].filter(Boolean).join('\n\n');
       const delivered = await prepareAttachmentsForEngine(attachments);
       entry.process.sendUserMessage(await this.textForProcess(entry, userMessageID, promptText), delivered);
     } catch (error) {
@@ -370,7 +385,10 @@ export class EngineSessionRuntime {
     // A call's result belongs to the message that shows the call, so the
     // answer moves below the prompts it took once no call is open.
     if (entry.taken.length > 0 && entry.turns[0]?.hasOpenCall() === false) this.continueBelowTaken(entry);
-    entry.turns[0]?.handle(eventName, payload);
+    const shown = eventName === 'tool.completed' && entry.answerNotes.size > 0 && payload.output
+      ? { ...payload, output: [...entry.answerNotes].reduce(withoutOriginNote, payload.output) }
+      : payload;
+    entry.turns[0]?.handle(eventName, shown);
   }
 
   /** Continues the running answer in a new message, below the prompts the CLI took into it. */
@@ -443,7 +461,7 @@ export class EngineSessionRuntime {
       toolGrant?.revoke();
       throw error;
     }
-    const entry = { sessionId: session.id, directory: session.cwd, adapter, accountId, process, model, effort, permissionMode, guarded, toolGrant, handoff, turns: [], taken: [], lastStamp: 0, ended: false, backgroundTasks: [], held: null, settleTimer: null };
+    const entry = { sessionId: session.id, directory: session.cwd, adapter, accountId, process, model, effort, permissionMode, guarded, toolGrant, handoff, turns: [], taken: [], answerNotes: new Set(), lastStamp: 0, ended: false, backgroundTasks: [], held: null, settleTimer: null };
     this.live.set(session.id, entry);
 
     for (const eventName of TURN_EVENTS) {
@@ -537,12 +555,24 @@ export class EngineSessionRuntime {
     const { sessionId } = entry;
     const form = toQuestionForm(sessionId, request);
     this.broadcast(sessionId, { type: 'form.created', created: Date.now(), data: { form } });
-    const answer = await this.controlBridge.askQuestion(sessionId, form);
+    const { answer, origin } = await this.controlBridge.askQuestion(sessionId, form) ?? {};
     this.broadcast(sessionId, answer
       ? { type: 'form.replied', created: Date.now(), data: { id: form.id, sessionID: sessionId, answer } }
       : { type: 'form.cancelled', created: Date.now(), data: { id: form.id, sessionID: sessionId } });
     if (entry.ended || !entry.process.isAlive) return;
-    entry.process.respondQuestion(request.requestId, answer ? toQuestionAnswers(answer) : null);
+    if (!answer) {
+      entry.process.respondQuestion(request.requestId, null);
+      return;
+    }
+    const answers = toQuestionAnswers(answer);
+    if (!origin) {
+      entry.process.respondQuestion(request.requestId, answers);
+      return;
+    }
+    this.lastOrigins.set(sessionId, origin);
+    const note = buildOriginNote(origin);
+    entry.answerNotes.add(note);
+    entry.process.respondQuestion(request.requestId, withOriginNote(answers, note));
   }
 
   getPendingForms(sessionId, directory) {

@@ -1,3 +1,4 @@
+import { sleepTag } from './nap-words.js';
 import { questionHead, takeQuestion } from './questions.js';
 
 const HANDOFF = /<devret>([\s\S]*?)(?:<\/devret>|$)/;
@@ -6,7 +7,8 @@ const WHOLE_SENTENCE = /^\s*[\s\S]*?[.!?…]+(?=\s|<)/u;
 
 /**
  * Cuts a streamed reply into sentences as they complete; the `<devret>` block is held back and never spoken.
- * The question of a `<soru>` block is a sentence too, marked `asks`; its options are read from `finish()`.
+ * The question of a `<soru>` block is a sentence too, marked `asks`; its options are read from `finish()`, which also
+ * tells as `sleeps` that the reply has the tag that puts Vega to sleep.
  */
 export function createReplyStream(onSentence) {
   let text = '';
@@ -52,7 +54,8 @@ export function createReplyStream(onSentence) {
       if (question && !asked) ask(question.text);
       else emitRest();
       taken = text.length;
-      return { text, handoff, ...(question ? { question } : {}) };
+      const sleeps = sleepTag(text);
+      return { text, handoff, ...(question ? { question } : {}), ...(sleeps ? { sleeps } : {}) };
     },
   };
 }

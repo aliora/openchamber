@@ -28,6 +28,7 @@ const setup = ({ forms = [], permissions = [], rows = [{ id: 'ses_1', directory:
     },
     describe: { row: () => ({ title: 'Boss tasarımı', status: 'waiting' }), pending: (_host, _session, { kind, id }) => ({ kind, id }), line: (text) => text, text: (text) => text, prompt: (text) => text },
     reply,
+    device: { app: 'mobile', name: 'Telefon' },
   });
   return { panel, reply, waiting, hosts };
 };
@@ -124,7 +125,7 @@ describe('a session opened as a chat', () => {
   it('sends a message under the id of the phone, and counts one it already has as sent', async () => {
     const { panel, hosts } = withWords({ rows: [{ id: 'ses_1', directory: '/iş', engine: 'codex' }] });
     expect(await panel.send(message)).toEqual({ type: 'session.done', ...HERE, action: 'send', messageId: 'msg_a1', ok: true });
-    expect(hosts.promptSession).toHaveBeenCalledWith('msi', 'ses_1', { id: 'msg_a1', text: 'Devam et' });
+    expect(hosts.promptSession).toHaveBeenCalledWith('msi', 'ses_1', { id: 'msg_a1', text: 'Devam et', device: { app: 'mobile', name: 'Telefon' } });
     hosts.promptSession.mockRejectedValue(Object.assign(new Error('MSI: The session already has a message msg_a1'), { tag: 'ConflictError' }));
     expect(await panel.send(message)).toMatchObject({ ok: true });
     hosts.promptSession.mockRejectedValue(new Error('MSI is unreachable: fetch failed'));

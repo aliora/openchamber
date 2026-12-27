@@ -1324,7 +1324,7 @@ describe('a question Vega asks', () => {
     const { client, hosts, job, item } = await askedByJob(FIELDS);
     expect(item.questions.map(({ options, multiple }) => [options.length, multiple])).toEqual([[2, false], [2, true]]);
     client.say({ type: 'answer', jobId: job.id, itemId: 'f-1', answer: 'Mavi', answers: { color: 'blue', pages: ['home', 'about'] } });
-    await vi.waitFor(() => expect(hosts.replyForm).toHaveBeenCalledWith('local', 'ses_job', 'f-1', { color: 'blue', pages: ['home', 'about'] }));
+    await vi.waitFor(() => expect(hosts.replyForm).toHaveBeenCalledWith('local', 'ses_job', 'f-1', { color: 'blue', pages: ['home', 'about'] }, { app: 'mobile', os: 'ios' }));
     await vi.waitFor(() => expect(lines(client, 'user').at(-1).reply).toEqual({ id: 'f-1', questions: [{ question: 'Hangi renk?', answer: 'Mavi' }, { question: 'Sayfalar', answer: 'Ana sayfa, Hakkında' }] }));
   });
 
@@ -1335,7 +1335,7 @@ describe('a question Vega asks', () => {
     broker.attachClient(again);
     again.say({ type: 'hello', clientId: 'again', platform: 'ios', capabilities: APP });
     again.say({ type: 'answer', jobId: job.id, itemId: 'f-1', answer: 'Mavi', answers: { color: 'blue' } });
-    await vi.waitFor(() => expect(hosts.replyForm).toHaveBeenCalledWith('local', 'ses_job', 'f-1', { color: 'blue' }));
+    await vi.waitFor(() => expect(hosts.replyForm).toHaveBeenCalledWith('local', 'ses_job', 'f-1', { color: 'blue' }, { app: 'mobile', os: 'ios' }));
   });
 
   it('of a job takes an option said aloud', async () => {
@@ -1343,7 +1343,7 @@ describe('a question Vega asks', () => {
     await vi.waitFor(() => expect(voice.spoken.join(' ')).toContain('Hangi renk?'));
     await vi.waitFor(() => expect(client.of('state').slice(-2).map(({ state }) => state)).toEqual(['speaking', 'listening']));
     client.say({ type: 'utterance', id: 'u7', text: 'mavi', final: true, startedAgoMs: 0 });
-    await vi.waitFor(() => expect(hosts.replyForm).toHaveBeenCalledWith('local', 'ses_job', 'f-1', { color: 'blue' }));
+    await vi.waitFor(() => expect(hosts.replyForm).toHaveBeenCalledWith('local', 'ses_job', 'f-1', { color: 'blue' }, undefined));
   });
 
   it('asked by the brain with a form goes back to that form', async () => {
@@ -1454,6 +1454,7 @@ describe('a question Vega asks', () => {
     await vi.waitFor(() => expect(env.client.of('session').at(-1).messages).toHaveLength(1));
     env.client.say({ type: 'session.send', ...place, messageId: 'msg_a', text: 'Devam et' });
     await vi.waitFor(() => expect(env.client.of('session.done').at(-1)).toMatchObject({ action: 'send', messageId: 'msg_a', ok: true }));
+    expect(env.hosts.promptSession.mock.lastCall[2].device).toMatchObject({ app: expect.any(String) });
     records.push({ id: 'msg_b', type: 'assistant', time: { created: 3, completed: 4 }, content: [{ type: 'text', text: 'Rapor.\n\n<ekran>\n| a |\n</ekran>' }] });
     env.emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_x' } });
     await vi.waitFor(() => expect(env.client.of('session').at(-1).messages.at(-1)).toMatchObject({ role: 'assistant', parts: [{ type: 'text', text: 'Rapor.\n\n| a |' }] }));
@@ -1472,13 +1473,14 @@ describe('a question Vega asks', () => {
     expect(env.client.of('error')).toEqual([]);
   });
 
-  it('of a session Vega did not start is answered there, once', async () => {
-    const env = await setup({ capabilities: APP });
+  it('of a session Vega did not start is answered there, once, with the device it was answered on', async () => {
+    const env = await setup({ capabilities: APP, device: 'My phone' });
+    const phone = { name: 'My phone', app: 'mobile', os: 'ios' };
     inPanel(env, { forms: [{ id: 'f-7', sessionID: 'ses_x', title: 'Renk', fields: FIELDS.slice(0, 1) }] });
     const reply = { type: 'session.reply', sessionId: 'ses_x', itemId: 'f-7', answers: { color: 'Yeşil' } };
     expect(await panel(env, reply)).toMatchObject({ answer: { result: 'sent' } });
     expect(await panel(env, reply)).toMatchObject({ answer: { result: 'gone' } });
-    expect(env.hosts.replyForm).toHaveBeenCalledExactlyOnceWith('local', 'ses_x', 'f-7', { color: 'Yeşil' });
+    expect(env.hosts.replyForm).toHaveBeenCalledExactlyOnceWith('local', 'ses_x', 'f-7', { color: 'Yeşil' }, phone);
   });
 
   it('is not mixed up with a permission in the session list, which keeps its own rules', async () => {
