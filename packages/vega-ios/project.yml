@@ -8,7 +8,6 @@ settings:
   base:
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
-    TARGETED_DEVICE_FAMILY: "1"
     MARKETING_VERSION: "1.16"
     CURRENT_PROJECT_VERSION: "35"
     DEVELOPMENT_LANGUAGE: tr
@@ -22,6 +21,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.agft.openchamber
+        TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: Info.plist
@@ -68,6 +68,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.agft.openchamber.live
+        TARGETED_DEVICE_FAMILY: "1"
     info:
       path: Live/Info.plist
       properties:
@@ -87,6 +88,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.agft.openchamber.push
+        TARGETED_DEVICE_FAMILY: "1"
     # The key that opens a notice is in the app's part of the Keychain.
     entitlements:
       path: Push/VegaPush.entitlements
@@ -123,6 +125,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.agft.openchamber.share
+        TARGETED_DEVICE_FAMILY: "1"
     # The paired computer is in the app's part of the Keychain.
     entitlements:
       path: Share/VegaShare.entitlements
