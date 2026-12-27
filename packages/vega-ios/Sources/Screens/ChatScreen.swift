@@ -36,6 +36,7 @@ struct ChatScreen: View {
             .onChange(of: conversation.visit, initial: true) { _, visit in
                 guard let visit else { return }
                 (showsSessions, showsChats, showsNotices) = (visit.showsSessions, false, false)
+                conversation.endVisit()
             }
             .confirmationDialog("Bu bilgisayarın eşleştirmesi kaldırılsın mı?", isPresented: $asksToUnpair, titleVisibility: .visible) {
                 Button("Eşleştirmeyi kaldır", role: .destructive, action: onUnpair)

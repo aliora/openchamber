@@ -11,6 +11,13 @@ private func card(_ id: String, _ status: WorkStatus = .running, at startedAt: D
     WorkCard(id: id, title: "iş", status: status, startedAt: startedAt, endedAt: endedAt, steps: steps, dropped: dropped)
 }
 
+@Test func aSubSessionSaysWhereItIs() throws {
+    let json = #"{"id":"w","title":"iş","status":"running","startedAt":0,"steps":[{"id":"a","text":"Testler","status":"running","steps":[],"hostId":"h","sessionId":"s"},{"id":"b","text":"adım","status":"done"}]}"#
+    let card = try JSONDecoder().decode(WorkCard.self, from: Data(json.utf8))
+    #expect(card.place == nil)
+    #expect(card.steps.map(\.place) == [SessionPlace(hostId: "h", sessionId: "s"), nil])
+}
+
 private func session(_ id: String, _ status: WorkStatus = .running, parent: String? = nil) -> SessionRow {
     SessionRow(id: id, title: id, status: status, parentID: parent, step: nil, updatedAt: 0)
 }

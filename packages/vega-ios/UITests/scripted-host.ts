@@ -13,8 +13,8 @@ type Item = {
   fields?: { label: string; value: string }[]; today?: { recipients: string[] }; questions?: Question[];
 };
 type Question = { key: string; title?: string; text: string; options: { value: string; label: string; description?: string }[]; multiple: boolean; custom: boolean; required?: boolean; when?: { key: string; op: string; value: string }[] };
-type Step = { id: string; text: string; status: string; steps?: Step[] };
-type Card = { id: string; title: string; status: string; startedAt: number; endedAt?: number; steps: Step[] };
+type Step = { id: string; text: string; status: string; steps?: Step[]; hostId?: string; sessionId?: string };
+type Card = { id: string; title: string; status: string; startedAt: number; endedAt?: number; steps: Step[]; hostId?: string; sessionId?: string };
 type Session = { id: string; title: string; status: string; parentID?: string; step?: string; updatedAt: number };
 type Opened = { lines: string[]; pending?: Item; failed?: 'unreachable'; message?: string };
 type Part = { type: 'text' | 'failure'; text: string } | { type: 'steps'; count: number; seconds: number } | { type: 'stopped' };
@@ -168,7 +168,7 @@ const finished = () => card({ status: 'done', startedAt: Date.now() - 54_000, en
 const subSessions = () => card({
   title: 'Ödeme ekranını düzelt', steps: [
     done('s1', 'Projeyi inceliyor'),
-    running('s2', 'Tasarım yardımcısı', [done('s2a', 'Ekranı okuyor'), running('s2b', 'Satır aralığını düzenliyor')]),
+    { ...running('s2', 'Tasarım yardımcısı', [done('s2a', 'Ekranı okuyor'), running('s2b', 'Satır aralığını düzenliyor')]), hostId: 'a', sessionId: 'ses_1a' },
     running('s3', 'Test yardımcısı', [running('s3a', 'Testleri çalıştırıyor')]),
   ],
 });
@@ -329,7 +329,7 @@ const scenes = {
   talk: () => { reset(); show({ type: 'work', cards: [] }); },
   work: () => { reset(); show({ type: 'work', cards: [card()] }); show({ type: 'sessions', hosts: sessionHosts().slice(1) }); },
   sub: () => { reset(); show({ type: 'work', cards: [subSessions()] }); showSessions(sessionHosts()); },
-  jobRow: () => { reset(); showSessions(sessionHosts()); show({ type: 'jobs', jobs: jobs.slice(0, 1).map((job) => ({ ...job, hostId: 'a' })) }); },
+  subCard: () => { reset(); showSessions(sessionHosts()); show({ type: 'work', cards: [card({ title: 'Ödeme ekranı düzeni', hostId: 'a', sessionId: 'ses_1' })] }); },
   longWork: () => { reset(); show({ type: 'work', cards: [card({ title: 'Küçük telefonlarda iki satıra sığmayan ödeme açıklamasını kısalt, satır aralığını aç ve öteki ekranlara da uygula', steps: [...steps, running('s4', 'Bütün ekranların küçük telefon ölçüsündeki görüntülerini tek tek karşılaştırıyor')] })] }); },
   error: () => { reset(); show({ type: 'work', cards: [card({ status: 'error', endedAt: Date.now(), steps: [...steps.slice(0, 2), { id: 's3', text: 'Makineye ulaşılamadı', status: 'error' }] })] }); },
   yesNo: () => askOwn('yes-no'),

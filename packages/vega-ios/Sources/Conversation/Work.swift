@@ -17,7 +17,11 @@ struct WorkStep: Decodable, Equatable, Identifiable {
     let status: WorkStatus
     /// Present on a sub-session, whose own steps these are.
     var steps: [WorkStep]?
+    /// Where the sub-session is; an older server does not say.
+    var hostId: String?
+    var sessionId: String?
 
+    var place: SessionPlace? { SessionPlace(hostId: hostId, sessionId: sessionId) }
     fileprivate var count: Int { 1 + (steps ?? []).reduce(0) { $0 + $1.count } }
 }
 
@@ -32,7 +36,11 @@ struct WorkCard: Decodable, Equatable, Identifiable {
     let steps: [WorkStep]
     /// How many of the first steps the server no longer keeps.
     var dropped: Int?
+    /// Present when the card is one sub-session.
+    var hostId: String?
+    var sessionId: String?
 
+    var place: SessionPlace? { SessionPlace(hostId: hostId, sessionId: sessionId) }
     var started: Date { Date(timeIntervalSince1970: startedAt / 1000) }
     var stepCount: Int { steps.reduce(dropped ?? 0) { $0 + $1.count } }
 
@@ -97,6 +105,13 @@ struct SessionHost: Decodable, Equatable, Identifiable {
 struct SessionPlace: Codable, Hashable {
     let hostId: String
     let sessionId: String
+}
+
+extension SessionPlace {
+    init?(hostId: String?, sessionId: String?) {
+        guard let hostId, let sessionId else { return nil }
+        self.init(hostId: hostId, sessionId: sessionId)
+    }
 }
 
 /// One session as its own machine tells it.

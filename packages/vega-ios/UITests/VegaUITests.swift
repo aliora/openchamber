@@ -741,16 +741,19 @@ final class VegaUITests: XCTestCase {
         app.buttons["Kapat"].tap()
         XCTAssert(list.waitForNonExistence(timeout: 5))
 
-        // A line of Vega's own work opens the chat over the talk.
-        try show("jobRow")
-        let job = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Ödeme ekranı düzeni'")).firstMatch
-        XCTAssert(job.waitForExistence(timeout: 10))
-        job.tap()
-        XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 10))
-        XCTAssert(app.staticTexts["Çalışıyor"].firstMatch.waitForExistence(timeout: 10))
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssert(app.textFields["session-composer"].waitForNonExistence(timeout: 5))
-        XCTAssertFalse(list.exists)
+        // Vega's own work opens its session over the talk: a sub-session's step or a card that is one.
+        for (scene, label) in [("sub", "Tasarım yardımcısı"), ("subCard", "Sohbeti aç")] {
+            try show(scene)
+            let work = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
+            XCTAssert(work.waitForExistence(timeout: 10), scene)
+            sleep(1)
+            shoot("\(name)-sohbet-\(scene)")
+            work.tap()
+            XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 10), scene)
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssert(app.textFields["session-composer"].waitForNonExistence(timeout: 5), scene)
+            XCTAssertFalse(list.exists)
+        }
         try show("talk")
     }
 

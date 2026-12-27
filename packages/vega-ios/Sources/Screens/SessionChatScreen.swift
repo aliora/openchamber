@@ -73,6 +73,8 @@ struct SessionChatScreen: View {
                 RoundButton(title: "En son mesaja in", symbol: "arrow.down", fill: Color(.systemGray5)) { follow() }.padding(12)
             }
         }
+        // The title is text on the messages, which a soft edge leaves readable under it.
+        .scrollEdgeEffectStyle(.hard, for: .top)
         .safeAreaBar(edge: .bottom, spacing: 0) {
             SessionComposer(chat: chat, isOnline: isOnline).padding(.horizontal, 12).padding(.bottom, 8)
         }

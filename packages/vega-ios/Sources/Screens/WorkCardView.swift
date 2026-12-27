@@ -3,6 +3,8 @@ import SwiftUI
 /// One piece of work in the chat. Its steps appear while it goes on; afterwards it is one line that opens on a tap.
 struct WorkCardView: View {
     let card: WorkCard
+    /// Opens a sub-session as a chat; nil when the host cannot show one.
+    var onOpen: ((SessionPlace) -> Void)?
     @State private var isOpenByUser: Bool?
     @State private var showsAll = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -22,8 +24,8 @@ struct WorkCardView: View {
         VStack(alignment: .leading, spacing: 0) {
             Button { isOpenByUser = !isOpen } label: { header }
                 .buttonStyle(.plain)
-                .disabled(card.stepCount == 0)
-                .accessibilityHint(card.stepCount == 0 ? "" : isOpen ? "Adımları gizler" : "Adımları gösterir")
+                .disabled(!hasMore)
+                .accessibilityHint(!hasMore ? "" : isOpen ? "Adımları gizler" : "Adımları gösterir")
             if isOpen { steps.transition(.opacity) }
         }
         .padding(.horizontal, 14)
@@ -35,6 +37,9 @@ struct WorkCardView: View {
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.45, bounce: 0.12), value: isOpen)
         .animation(.easeInOut(duration: 0.25), value: showsAll)
     }
+
+    private var ownPlace: SessionPlace? { onOpen == nil ? nil : card.place }
+    private var hasMore: Bool { card.stepCount > 0 || ownPlace != nil }
 
     private var tint: Color {
         switch card.status {
@@ -89,16 +94,43 @@ struct WorkCardView: View {
                     .disabled(rows.count == shown.count)
             }
             ForEach(shown) { row in
-                StepRow(text: row.step.text, status: row.step.status)
+                stepRow(row.step)
                     .padding(.leading, CGFloat(row.depth) * 23)
                     .transition(reduceMotion ? AnyTransition.opacity : AnyTransition(.blurReplace))
             }
             if card.status == .running, card.currentStep == nil {
                 StepRow(text: "Düşünüyor", status: .running).transition(.opacity)
             }
+            if let onOpen, let place = ownPlace {
+                Button("Sohbeti aç") { onOpen(place) }
+                    .font(.footnote.weight(.semibold))
+                    .frame(minHeight: 32)
+            }
         }
         .padding(.top, 2)
         .padding(.bottom, 8)
+    }
+
+    @ViewBuilder
+    private func stepRow(_ step: WorkStep) -> some View {
+        if let onOpen, let place = step.place {
+            Button { onOpen(place) } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    StepRow(text: step.text, status: step.status)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 32)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Sohbeti açar")
+        } else {
+            StepRow(text: step.text, status: step.status)
+        }
     }
 
     private static func rows(_ steps: [WorkStep], depth: Int = 0) -> [Row] {

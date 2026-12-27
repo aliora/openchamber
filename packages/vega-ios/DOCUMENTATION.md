@@ -157,7 +157,7 @@ are listed in the script; `story` plays a whole piece of work from the question 
   request answered elsewhere is told as such. The pill over the chat opens the session itself when only one waits.
   With a server that leaves `sessionPanel` out of its state, a tap opens the OpenChamber app as before.
 - With `sessions` in the state, a session that waits for nothing opens as a full chat (`SessionChat`), and so do the panel's
-  button, Vega's work row and a tapped notice. It never mixes with Vega's chat. Leaving it returns to the list if it
+  button, a sub-session on Vega's work card and a tapped notice. It never mixes with Vega's chat. Leaving it returns to the list if it
   was opened there. A server without `sessions` keeps the panel.
 - What is written to a session waits in `SessionOutbox`, which outlives the screen but not the app. A message keeps its id
   and goes again after a drop until its machine has it, so it appears once. An answer to a question or a permission is

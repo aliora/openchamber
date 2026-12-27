@@ -29,12 +29,12 @@ struct Transcript: View {
                     case .line(let line):
                         if conversation.chat.isShown(line, waiting: waiting) { LineRow(line: line, conversation: conversation) }
                     case .job(let job): JobRow(job: job) { place in
-                        if conversation.openSessionChat(place) { return true }
                         guard conversation.openSession(place) else { return false }
                         onSession()
                         return true
                     }
-                    case .work(let card): WorkCardView(card: card).transition(.blurReplace)
+                    case .work(let card): WorkCardView(card: card, onOpen: conversation.canChatWithSessions ? { _ = conversation.openSessionChat($0) } : nil)
+                        .transition(.blurReplace)
                     case .phone(let card): PhoneCardView(card: card) { conversation.undo(card) }.transition(.blurReplace)
                     }
                 }

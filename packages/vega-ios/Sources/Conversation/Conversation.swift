@@ -309,6 +309,9 @@ final class Conversation {
         if closing.cameFromList { visit = NoticeVisit(showsSessions: true) }
     }
 
+    /// A visit counts once: the chat screen appears again each time a session is left.
+    func endVisit() { visit = nil }
+
     /// Like its card in the chat, it silences Vega.
     func answerInPanel(_ item: PendingItem, _ answers: QuestionAnswers) {
         interrupt()
