@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Which events may reach this phone while the app is closed.
-struct NoticesSheet: View {
+struct NoticesForm: View {
     private struct Choice: Identifiable {
         let id: String
         let title: String
@@ -22,33 +22,29 @@ struct NoticesSheet: View {
 
     let conversation: Conversation
     private let notices = PhoneNotices.shared
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if notices.isDenied {
-                    Section {
-                        Label("Bildirim izni kapalı, hiçbiri gelmez.", systemImage: "bell.slash").foregroundStyle(.orange)
-                        Button("iPhone ayarlarını aç") {
-                            if let settings = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(settings) }
-                        }
+        Form {
+            if notices.isDenied {
+                Section {
+                    Label("Bildirim izni kapalı, hiçbiri gelmez.", systemImage: "bell.slash").foregroundStyle(.orange)
+                    Button("iPhone ayarlarını aç") {
+                        if let settings = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(settings) }
                     }
-                } else if let problem = notices.problem {
-                    Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
-                Section { ForEach(Self.events, content: toggle) } footer: {
-                    Text("Tek bir oturumu susturmak için oturumu açıp zile dokun.")
-                }
-                Section { toggle(Self.atComputer) }
+            } else if let problem = notices.problem {
+                Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
-            .disabled(!conversation.isOnline)
-            .navigationTitle("Bildirimler")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Kapat", systemImage: "xmark", role: .close) { dismiss() } }
+            Section { ForEach(Self.events, content: toggle) } footer: {
+                Text("Tek bir oturumu susturmak için listede sola kaydır.")
+            }
+            Section { toggle(Self.atComputer) }
         }
+        .disabled(!conversation.isOnline)
+        .navigationTitle("Bildirimler")
+        .navigationBarTitleDisplayMode(.inline)
         .task(id: scenePhase) { await notices.refreshAccess() }
     }
 

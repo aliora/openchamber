@@ -1,12 +1,10 @@
 import SwiftUI
 
-/// One session in the sheet of sessions: what it waits for first, then its last words, and the way to the rest.
+/// One session in a sheet: what it waits for first, then its last words, and the way to the rest.
 struct SessionPanelView: View {
     let panel: SessionPanel
     let isOnline: Bool
     let onAnswer: (PendingItem, QuestionAnswers) -> Void
-    /// Opens the whole session; nil with a host that cannot show it, where OpenChamber is the way to the rest.
-    let onChat: (() -> Void)?
     let onOpenChamber: () -> Void
 
     private var detail: SessionDetail? { panel.detail }
@@ -25,14 +23,8 @@ struct SessionPanelView: View {
                 request
                 if let lines = detail?.lines, !lines.isEmpty { lastWords(lines) }
                 if detail == nil, isOnline { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24) }
-                Group {
-                    if let onChat {
-                        Button("Sohbeti aç", systemImage: "text.bubble", action: onChat)
-                    } else {
-                        Button("OpenChamber'da aç", systemImage: "arrow.up.right", action: onOpenChamber)
-                    }
-                }
-                .buttonStyle(WideButton(fill: .primary.opacity(0.08), ink: .primary))
+                Button("OpenChamber'da aç", systemImage: "arrow.up.right", action: onOpenChamber)
+                    .buttonStyle(WideButton(fill: .primary.opacity(0.08), ink: .primary))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)

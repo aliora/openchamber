@@ -59,23 +59,18 @@ extension [ChatRow] {
     }
 }
 
-private extension String {
-    /// "İzin", "ışık" and "IŞIK" are found by what a keyboard without Turkish letters types.
-    var searchable: String {
-        lowercased(with: Locale(identifier: "tr")).folding(options: .diacriticInsensitive, locale: nil).replacingOccurrences(of: "ı", with: "i")
-    }
-}
-
-private struct ChatLine: View {
+struct ChatLine: View {
     let chat: ChatRow
     let isActive: Bool
+    /// Without the last words.
+    var isShort = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(chat.name).font(.body.weight(isActive ? .semibold : .medium)).lineLimit(1)
                 Spacer(minLength: 0)
-                Text(time).font(.footnote).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                Text(chat.used.listTime).font(.footnote).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 if isActive { Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(Color.accentColor) }
             }
             if let status {
@@ -84,7 +79,7 @@ private struct ChatLine: View {
                     Text(status.label).font(.subheadline).foregroundStyle(status == .waiting ? .orange : .secondary)
                 }
             }
-            if !chat.lastLine.isEmpty {
+            if !isShort, !chat.lastLine.isEmpty {
                 Text(chat.lastLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
         }
@@ -99,12 +94,5 @@ private struct ChatLine: View {
         case .running: .running
         case .waiting: .waiting
         }
-    }
-
-    private var time: String {
-        let turkish = Locale(identifier: "tr")
-        if Calendar.current.isDateInToday(chat.used) { return chat.used.formatted(.dateTime.hour().minute().locale(turkish)) }
-        if Calendar.current.isDateInYesterday(chat.used) { return "Dün" }
-        return chat.used.formatted(.dateTime.day().month(.abbreviated).locale(turkish))
     }
 }

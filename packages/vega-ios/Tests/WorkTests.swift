@@ -18,8 +18,8 @@ private func card(_ id: String, _ status: WorkStatus = .running, at startedAt: D
     #expect(card.steps.map(\.place) == [SessionPlace(hostId: "h", sessionId: "s"), nil])
 }
 
-private func session(_ id: String, _ status: WorkStatus = .running, parent: String? = nil) -> SessionRow {
-    SessionRow(id: id, title: id, status: status, parentID: parent, step: nil, updatedAt: 0)
+func session(_ id: String, _ status: WorkStatus = .running, parent: String? = nil, at: Double = 0) -> SessionRow {
+    SessionRow(id: id, title: id, status: status, parentID: parent, step: nil, updatedAt: at)
 }
 
 struct WorkMessageTests {
@@ -108,15 +108,10 @@ struct WorkInChatTests {
     }
 }
 
-struct SessionListTests {
+struct SessionCountTests {
     private let host = SessionHost(id: "h", label: "Ev", online: true, sessions: [
         session("child", parent: "root"), session("done", .done), session("root"), session("ask", .waiting), session("orphan", parent: "gone"),
     ])
-
-    @Test func subSessionsStandUnderTheirParent() {
-        #expect(host.tree.map(\.row.id) == ["done", "root", "child", "ask", "orphan"])
-        #expect(host.tree.map(\.depth) == [0, 0, 1, 0, 0])
-    }
 
     @Test func onlyOneWaitingSessionOpensByItself() {
         #expect([host].onlyWaiting == SessionPlace(hostId: "h", sessionId: "ask"))

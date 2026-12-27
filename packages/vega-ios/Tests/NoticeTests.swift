@@ -150,13 +150,14 @@ struct NoticeVisitTests {
     private let conversation = Conversation(host: PairedHost(label: "Deneme", addresses: [], token: ""))
 
     @Test func anUndeliveredJobComesBackToTheField() {
+        conversation.goTo(.sessions)
         conversation.follow(.init(kind: "undelivered", draft: "Yedeği al"))
-        #expect(conversation.draft == "Yedeği al" && conversation.visit?.showsSessions == false)
+        #expect(conversation.draft == "Yedeği al" && conversation.page == .vega && conversation.visits == 1)
     }
 
     @Test func aSessionWaitsForTheLine() {
         conversation.follow(.init(kind: "finished", hostId: "h", sessionId: "s"))
-        #expect(conversation.visit == nil && conversation.panel == nil)
+        #expect(conversation.visits == 0 && conversation.panel == nil)
     }
 
     @Test func aServerWithoutNoticesOffersNone() {

@@ -22,6 +22,7 @@ type Row = { id: string; messageId: string; kind: string; text: string; status: 
 type Part = { type: 'text' | 'failure'; text: string } | { type: 'steps'; count: number; seconds: number; steps?: Row[] } | { type: 'image'; name: string; messageId: string; n: number } | { type: 'stopped' };
 type Patch = { keep: number; append?: string; steps?: { count: number; seconds: number; keep: number; steps: Row[] }; parts: Part[] };
 type Said = { id: string; role: 'user'; at: number; text: string; files: string[]; images?: { n: number; name: string }[] } | { id: string; role: 'assistant'; at: number; parts: Part[] };
+type CatalogRow = Session & { project: string; model: string; engine: string; muted?: boolean; unread?: boolean };
 type SessionHost = { id: string; label: string; online: boolean; sessions: Session[] };
 type Muted = { hostId: string; sessionId: string };
 type Notice = { title: string; body: string; data: { kind: string; hostId: string; sessionId: string; itemId?: string; canReply?: boolean } };
@@ -32,8 +33,10 @@ type Outgoing =
   | { type: 'work'; cards: Card[] }
   | { type: 'work.card'; card: Card }
   | { type: 'sessions'; hosts: SessionHost[] }
+  | { type: 'sessions.machines'; machines: { id: string; label: string }[] }
+  | { type: 'sessions.page'; hostId: string; label: string; online: boolean; readAt: number; revision: string; from: number; total: number; sessions: CatalogRow[] }
   | { type: 'session'; hostId: string; sessionId: string; hostLabel?: string; title?: string; status?: string; pending: Item | null; lines: string[]; failed?: string; message?: string; answer?: { itemId: string; result: string }; project?: string; hasOlder?: boolean; messages?: Said[] }
-  | { type: 'session.done'; hostId: string; sessionId: string; action: 'send' | 'stop'; messageId?: string; ok: boolean; message?: string }
+  | { type: 'session.done'; hostId: string; sessionId: string; action: string; messageId?: string; ok: boolean; message?: string }
   | ({ type: 'session.live'; hostId: string; sessionId: string; messageId: string; at: number } & Patch)
   | { type: 'session.step'; hostId: string; sessionId: string; messageId: string; stepId: string; part: string; file?: number; from: number; ok: true; text: string; next: number | null; command?: string; path?: string }
   | { type: 'session.image'; hostId: string; sessionId: string; messageId: string; n: number; ok: boolean; item?: Media; message?: string }
@@ -42,11 +45,11 @@ type Outgoing =
   | { type: 'pending'; item: Item | null }
   | { type: 'question'; item: Item | null }
   | { type: 'approve.request'; itemId: string }
-  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; sessionPanel: true; sessions?: boolean; sessionLive?: boolean; phoneNotices: boolean; nap: Nap | null; napNotes: true }
+  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; sessionPanel: true; sessions?: boolean; sessionLive?: boolean; sessionCatalog?: boolean; phoneNotices: boolean; nap: Nap | null; napNotes: true }
   | { type: 'notices'; settings: typeof noticeSettings; muted: Muted[] }
   | ({ type: 'transcript' } & Line);
 type Nap = { since: number; until?: number };
-type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; nap?: boolean; startedAt?: number; itemId?: string; name?: string; archived?: boolean; hostId?: string; sessionId?: string; messageId?: string; stepId?: string; part?: string; file?: number; from?: number; n?: number; settings?: Partial<typeof noticeSettings>; muted?: boolean };
+type Incoming = { type: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; nap?: boolean; startedAt?: number; itemId?: string; name?: string; archived?: boolean; hostId?: string; sessionId?: string; messageId?: string; stepId?: string; part?: string; file?: number; from?: number; n?: number; settings?: Partial<typeof noticeSettings>; muted?: boolean; title?: string; confirmed?: boolean };
 
 const port = Number(process.argv[2] ?? 3104);
 const LABEL = 'Deneme bilgisayarı';
@@ -160,7 +163,7 @@ let noticeSettings = { asks: true, finished: true, failed: true, undelivered: tr
 let mutedSessions: Muted[] = [];
 const stateMessage = (name: string): Outgoing => {
   voiceState = name;
-  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, sessions: hasChats || undefined, sessionLive: hasChats || undefined, phoneNotices, nap, napNotes: true };
+  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, sessions: hasChats || undefined, sessionLive: hasChats || undefined, sessionCatalog: hasChats || undefined, phoneNotices, nap, napNotes: true };
 };
 const showNotices = () => show({ type: 'notices', settings: noticeSettings, muted: mutedSessions });
 const setState = (name: string) => show(stateMessage(name));
@@ -197,6 +200,36 @@ let hosts: SessionHost[] = [];
 const showSessions = (next: SessionHost[]) => {
   hosts = next;
   show({ type: 'sessions', hosts });
+  showCatalog();
+};
+// Every session of every machine, told only while the phone looks at the list.
+const OLDER = ['Kargo takibi', 'Fatura şablonu', 'Yazı tipi denemesi', 'Arama dizini', 'Giriş ekranı', 'Yedek denetimi'];
+const MODELS = ['Opus', 'Sonnet', 'GPT'];
+let olderCount = OLDER.length;
+let isCatalogWatched = false;
+let catalogRevision = 0;
+const changed = new Map<string, Partial<CatalogRow>>();
+const goneSessions = new Set<string>();
+const catalogRow = (row: Session, index: number): CatalogRow => ({ ...row, project: ['magaza', 'depo-otomasyonu'][index % 2], model: MODELS[index % 3], engine: 'claude', ...changed.get(row.id) });
+const olderRows = (count: number, prefix: string) => Array.from({ length: count }, (_, index): Session => ({ id: `${prefix}_${index}`, title: `${OLDER[index % OLDER.length]}${index < OLDER.length ? '' : ` ${index}`}`, status: 'done', updatedAt: Date.now() - (index + 1) * 5_400_000 }));
+const showCatalog = () => {
+  if (!isCatalogWatched) return;
+  const older = new Map([['a', olderRows(3, 'old')], ['b', olderRows(olderCount, 'home')], ['c', olderRows(2, 'game')]]);
+  const all = hosts.length ? hosts : sessionHosts().map((host) => ({ ...host, sessions: [] }));
+  show({ type: 'sessions.machines', machines: all.map(({ id, label }) => ({ id, label })) });
+  const revision = `r${++catalogRevision}`;
+  for (const { id: hostId, label, online, sessions } of all) {
+    const rows = [...sessions, ...(older.get(hostId) ?? [])].filter(({ id, parentID = '' }) => !goneSessions.has(id) && !goneSessions.has(parentID)).map(catalogRow);
+    const readAt = online ? Date.now() : new Date().setHours(0, 10);
+    for (let from = 0; from === 0 || from < rows.length; from += 200) show({ type: 'sessions.page', hostId, label, online, readAt, revision, from, total: rows.length, sessions: rows.slice(from, from + 200) });
+  }
+};
+const changeSession = ({ type, sessionId = '', title, muted, confirmed }: Incoming) => {
+  if (type === 'session.delete' && !confirmed) return false;
+  if (type === 'session.archive' || type === 'session.delete') goneSessions.add(sessionId);
+  else changed.set(sessionId, { ...changed.get(sessionId), ...(type === 'session.rename' ? { title } : type === 'session.mute' ? { muted } : { unread: true }) });
+  showCatalog();
+  return true;
 };
 const waitsFor = (items: Item[], others: Session[] = []) => {
   reset();
@@ -395,7 +428,8 @@ const scenes = {
   // As if the computer had just started, whatever the tests before left behind.
   fresh: () => {
     [hasChats, isLineCut, phoneNotices, nap, watched, activeChat, hosts] = [true, false, false, null, null, '', []];
-    [chats, opened, sessionTalk].forEach((map) => map.clear());
+    [chats, opened, sessionTalk, changed, goneSessions].forEach((known) => known.clear());
+    olderCount = OLDER.length;
     napNoteIds = [];
     mutedSessions = [];
     setState('asleep');
@@ -441,6 +475,7 @@ const scenes = {
   'face-nomatch': () => face('nomatch'),
   done: () => { reset(); show({ type: 'work', cards: [finished()] }); show({ type: 'history', lines: [...talk, { id: 'k3', role: 'vega', source: 'manager', text: RESULT, final: true, at: Date.now() }] }); },
   sessions: () => showSessions(sessionHosts()),
+  manySessions: () => { olderCount = 500; showSessions(sessionHosts()); },
   listening: () => setState('listening'),
   thinking: () => setState('thinking'),
   speaking: async () => sayResult(await voice()),
@@ -565,6 +600,18 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
     case 'session.unwatch':
       watched = null;
       return;
+    case 'sessions.all':
+      isCatalogWatched = message.on !== false;
+      return showCatalog();
+    case 'session.rename':
+    case 'session.unread':
+    case 'session.mute':
+    case 'session.archive':
+    case 'session.delete': {
+      const { type, hostId = '', sessionId = '', messageId } = message;
+      const ok = changeSession(message);
+      return send({ type: 'session.done', hostId, sessionId, action: type.slice('session.'.length), messageId, ok });
+    }
     case 'session.step': {
       const { hostId = '', sessionId = '', messageId = '', stepId = '', part = 'output', file, from = 0 } = message;
       const whole = part === 'diff' ? diffLines.join('\n') : OUTPUT;

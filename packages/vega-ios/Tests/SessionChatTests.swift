@@ -249,19 +249,23 @@ struct SessionStackTests {
     @Test func aSubSessionLiesOverItsParent() {
         #expect(!conversation.openSessionChat(place("a")))
         conversation.receive(.text(#"{"type":"state","state":"asleep","voiceAvailable":true,"sessions":true}"#))
-        #expect(conversation.openSessionChat(place("a"), fromList: true) && conversation.openSessionChat(place("b"), onTop: true))
+        #expect(conversation.openSessionChat(place("a")) && conversation.openSessionChat(place("b"), onTop: true))
         #expect(conversation.sessions.map(\.place.sessionId) == ["a", "b"] && conversation.session?.place.sessionId == "b")
         conversation.closeSessionChats(to: 1)
-        #expect(conversation.session?.place.sessionId == "a" && conversation.visit == nil)
+        #expect(conversation.session?.place.sessionId == "a")
         _ = conversation.openSessionChat(place("b"), onTop: true)
         _ = conversation.openSessionChat(place("c"))
         #expect(conversation.sessions.map(\.place.sessionId) == ["c"])
     }
 
-    @Test func leavingTheFirstOneLeadsToTheList() {
+    @Test func aSessionLiesOverThePageItWasOpenedFrom() {
         conversation.receive(.text(#"{"type":"state","state":"asleep","voiceAvailable":true,"sessions":true}"#))
-        _ = conversation.openSessionChat(place("a"), fromList: true)
+        conversation.goTo(.sessions)
+        _ = conversation.openSessionChat(place("a"))
         conversation.closeSessionChats()
-        #expect(conversation.sessions.isEmpty && conversation.visit?.showsSessions == true)
+        #expect(conversation.sessions.isEmpty && conversation.page == .sessions)
+        _ = conversation.openSessionChat(place("a"))
+        conversation.askVega(about: "Rapor")
+        #expect(conversation.sessions.isEmpty && conversation.page == .vega && conversation.draft?.contains("Rapor") == true)
     }
 }

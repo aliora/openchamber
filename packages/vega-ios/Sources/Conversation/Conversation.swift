@@ -54,8 +54,10 @@ final class Conversation {
     @ObservationIgnored private(set) lazy var sessionOutbox = SessionOutbox { [weak self] in self?.connection.send($0) ?? false }
     /// Nil with a host that cannot send notices to the phone.
     private(set) var notices: NoticeChoices?
-    /// Where the last tapped notice led.
-    private(set) var visit: NoticeVisit?
+    /// Which of the two main pages is under everything.
+    var page = HomePage.vega
+    /// Counts the tapped notices that led somewhere.
+    private(set) var visits = 0
     /// The words of a job that never reached its machine, on their way back to the field.
     var draft: String?
     /// Counts the answers that arrived from an opened session.
@@ -84,6 +86,9 @@ final class Conversation {
     let approval: Approval
     let phone = PhoneDesk()
     let connection: Connection
+    @ObservationIgnored private(set) lazy var directory = SessionDirectory(stored: SessionStore.load()) { [weak self] in
+        self?.connection.send($0) ?? false
+    } tell: { [weak self] in self?.tell($0) }
     let dictation = DictationModel()
     let media: MediaLibrary
     let player = MediaPlayer()
@@ -207,6 +212,7 @@ final class Conversation {
         isInForeground = true
         if isOnline { session?.lineCameBack() }
         connection.start()
+        directory.enteredForeground()
         audio.recover()
         dictation.prepare()
     }
@@ -216,6 +222,8 @@ final class Conversation {
         isInForeground = false
         tapped = nil
         ChatStore.save(chat.lines)
+        SessionStore.save(directory.machines)
+        directory.enteredBackground()
         session?.close()
         if !isInCall { leaveLine() }
     }
@@ -237,6 +245,7 @@ final class Conversation {
             connection.stop()
         }
         ChatStore.forget()
+        SessionStore.forget()
         napNotes.forget()
         ownQuestion = nil
         (panel, sessions) = (nil, [])
@@ -299,27 +308,33 @@ final class Conversation {
     func closeSession() { panel = nil }
 
     /// `onTop` keeps the session it was opened from under it. False when the host cannot show it as a chat.
-    func openSessionChat(_ place: SessionPlace, fromList: Bool = false, onTop: Bool = false) -> Bool {
+    func openSessionChat(_ place: SessionPlace, onTop: Bool = false) -> Bool {
         guard canChatWithSessions else { return false }
         guard session?.place != place else { return true }
         panel = nil
         let chat = SessionChat(place: place, row: row(place), approval: approval.another(), outbox: sessionOutbox) { [weak self] in self?.connection.send($0) ?? false }
-        chat.cameFromList = fromList
         sessions = (onTop ? sessions : []) + [chat]
         return true
     }
 
     /// Back leads to where the session was opened; `depth` is how many stay.
     func closeSessionChats(to depth: Int = 0) {
-        guard depth < sessions.count, let first = sessions.first else { return }
+        guard depth < sessions.count else { return }
         session?.close()
         sessions = Array(sessions.prefix(depth))
         session?.lineCameBack()
-        if sessions.isEmpty, first.cameFromList { visit = NoticeVisit(showsSessions: true) }
     }
 
-    /// A visit counts once: the chat screen appears again each time a session is left.
-    func endVisit() { visit = nil }
+    func goTo(_ page: HomePage) {
+        closeSessionChats()
+        self.page = page
+    }
+
+    /// Back to Vega with the session's name already in the field.
+    func askVega(about title: String) {
+        goTo(.vega)
+        draft = "“\(title)” oturumu: "
+    }
 
     /// Like its card in the chat, it silences Vega.
     func answerInPanel(_ item: PendingItem, _ answers: QuestionAnswers) {
@@ -328,8 +343,19 @@ final class Conversation {
     }
 
     private func row(_ place: SessionPlace) -> SessionRow? {
-        hosts.first { $0.id == place.hostId }?.sessions.first { $0.id == place.sessionId }
+        machines.first { $0.id == place.hostId }?.sessions.first { $0.id == place.sessionId }
     }
+
+    /// Opens the session as a chat, or its panel with a host that cannot send a chat.
+    @discardableResult
+    func show(_ place: SessionPlace) -> Bool { openSessionChat(place) || openSession(place) }
+
+    func children(of place: SessionPlace) -> [SessionRow] {
+        machines.first { $0.id == place.hostId }?.sessions.filter { $0.parentID == place.sessionId } ?? []
+    }
+
+    /// What the list of sessions shows.
+    var machines: [SessionHost] { directory.hasEverySession ? directory.machines.withSteps(of: hosts) : hosts }
 
     private func sessionsChanged(_ hosts: [SessionHost]) {
         let before = panel.flatMap { row($0.place) }
@@ -349,23 +375,33 @@ final class Conversation {
         guard let target = tapped else { return }
         if target.kind == "undelivered" {
             // Vega's own chat is behind it.
-            session?.close()
-            sessions = []
+            goTo(.vega)
             draft = target.draft
         } else {
             guard isOnline, canOpenSessions else { return }
             if let hostId = target.hostId, let sessionId = target.sessionId {
-                let place = SessionPlace(hostId: hostId, sessionId: sessionId)
-                if !openSessionChat(place) { _ = openSession(place) }
+                show(SessionPlace(hostId: hostId, sessionId: sessionId))
+            } else {
+                goTo(.sessions)
             }
         }
         tapped = nil
-        visit = NoticeVisit(showsSessions: target.kind != "undelivered" && session == nil)
+        visits += 1
     }
 
-    func isMuted(_ place: SessionPlace) -> Bool { notices?.muted.contains(place) == true }
+    /// False with a server that neither sends notices nor silences a session for OpenChamber.
+    var canMute: Bool { directory.hasEverySession || notices != nil }
+
+    func isMuted(_ place: SessionPlace) -> Bool {
+        directory.hasEverySession ? row(place)?.muted == true : notices?.muted.contains(place) == true
+    }
+
+    func isMuted(_ line: SessionList.Line) -> Bool {
+        directory.hasEverySession ? line.row.muted == true : notices?.muted.contains(line.place) == true
+    }
 
     func mute(_ place: SessionPlace, _ isMuted: Bool) {
+        if directory.hasEverySession { return directory.order(.mute(isMuted), place) }
         guard send(.mute(place, isMuted)) else { return }
         notices?.muted.removeAll { $0 == place }
         if isMuted { notices?.muted.append(place) }
@@ -580,6 +616,7 @@ final class Conversation {
         chat.dropUnfinished()
         mustResend = true
         isRegistered = false
+        directory.lineOpened()
         outbox.cameOnline()
         panel?.lineCameBack()
         // A call goes on behind the lock screen, where no session is read.
@@ -622,12 +659,19 @@ final class Conversation {
             chat.withdraw(id)
         case .sessions(let hosts):
             sessionsChanged(hosts)
+        case .sessionMachines(let machines):
+            directory.receive(machines)
+        case .sessionPage(let page):
+            directory.receive(page)
+        case .sessionChange(let change):
+            directory.receive(change)
         case .session(let detail):
             for session in sessions { session.receive(detail) }
             panel?.receive(detail)
             if panel?.isDone == true { (panel, answeredInPanel) = (nil, answeredInPanel + 1) }
         case .sessionDone(let done):
             sessionOutbox.receive(done)
+            directory.receive(done)
             for session in sessions { session.receive(done) }
         case .sessionLive(let patch):
             session?.receive(patch)
@@ -685,6 +729,7 @@ final class Conversation {
         canSendFiles = state.files == true
         canOpenSessions = state.sessionPanel == true
         canChatWithSessions = state.sessions == true
+        directory.serverSends(everySession: state.sessionCatalog == true)
         if state.phoneNotices != true { notices = nil }
         followTapped()
         if nap == nil, state.nap != nil {
@@ -730,8 +775,6 @@ final class Conversation {
     }
 }
 
-/// Each tap is a visit of its own, also to the same place.
-struct NoticeVisit: Equatable {
-    let id = UUID()
-    let showsSessions: Bool
+enum HomePage {
+    case vega, sessions
 }

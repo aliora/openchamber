@@ -125,6 +125,8 @@ struct StateMessage: Decodable {
     var sessionPanel: Bool?
     /// Whether a session can be opened as a chat, written to and stopped; absent from an older server.
     var sessions: Bool?
+    /// Whether the server lists every session and can name, silence, archive and delete one; absent from an older server.
+    var sessionCatalog: Bool?
     /// Whether the server can send notices to this phone; absent from an older server.
     var phoneNotices: Bool?
     let nap: Nap?
@@ -135,7 +137,7 @@ struct StateMessage: Decodable {
     /// Absent from a server that cannot have speech heard for the phone.
     let voiceStages: VoiceStages?
 
-    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, sessionPanel, sessions, phoneNotices, nap, napNotes, voiceStages }
+    private enum CodingKeys: String, CodingKey { case state, voiceAvailable, reason, files, sessionPanel, sessions, sessionCatalog, phoneNotices, nap, napNotes, voiceStages }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -145,6 +147,7 @@ struct StateMessage: Decodable {
         files = try fields.decodeIfPresent(Bool.self, forKey: .files)
         sessionPanel = try fields.decodeIfPresent(Bool.self, forKey: .sessionPanel)
         sessions = try fields.decodeIfPresent(Bool.self, forKey: .sessions)
+        sessionCatalog = try fields.decodeIfPresent(Bool.self, forKey: .sessionCatalog)
         phoneNotices = try fields.decodeIfPresent(Bool.self, forKey: .phoneNotices)
         nap = try fields.decodeIfPresent(Nap.self, forKey: .nap)
         canNap = fields.contains(.nap)
@@ -280,6 +283,10 @@ enum ServerMessage {
     case workCard(WorkCard)
     case workWithdrawn(String)
     case sessions([SessionHost])
+    /// Every machine, before each answers with a page or a change.
+    case sessionMachines([SessionMachine])
+    case sessionPage(SessionPage)
+    case sessionChange(SessionChange)
     /// The session the user opened, or what became of the answer given there.
     case session(SessionDetail)
     case sessionDone(SessionDone)
@@ -320,6 +327,7 @@ enum ServerMessage {
         let card: Card
     }
     private struct Sessions: Decodable { let hosts: [SessionHost] }
+    private struct Machines: Decodable { let machines: [SessionMachine] }
     private struct Chats: Decodable { let activeId: String, chats: Lossy<ChatRow> }
     private struct Pending: Decodable { let item: PendingItem? }
     private struct SpokenYes: Decodable { let itemId: String }
@@ -343,6 +351,9 @@ enum ServerMessage {
         case "work.card": body(Changed.self).map { .workCard($0.card) }
             ?? body(Withdrawn.self).flatMap { $0.card.status == "withdrawn" ? .workWithdrawn($0.card.id) : nil }
         case "sessions": body(Sessions.self).map { .sessions($0.hosts) }
+        case "sessions.machines": body(Machines.self).map { .sessionMachines($0.machines) }
+        case "sessions.page": body(SessionPage.self).map(Self.sessionPage)
+        case "sessions.change": body(SessionChange.self).map(Self.sessionChange)
         case "session": body(SessionDetail.self).map(Self.session)
         case "session.done": body(SessionDone.self).map(Self.sessionDone)
         case "session.live": body(SessionPatch.self).map(Self.sessionLive)
@@ -431,6 +442,10 @@ indirect enum ClientMessage {
     case showImage(SessionPlace, SessionImage)
     case sendToSession(SessionMail)
     case stopSession(SessionPlace)
+    /// Every session of every machine, until `endSessionList`; `have` names the lists this phone already keeps.
+    case listSessions(have: [String: String])
+    case endSessionList
+    case order(SessionOrder, SessionPlace, messageId: String)
     case setNotice(String, Bool)
     case mute(SessionPlace, Bool)
     /// What the owner looks at, which needs no notice: a session, or the chat without one.
@@ -515,6 +530,12 @@ indirect enum ClientMessage {
             ["type": "session.send", "hostId": mail.place.hostId, "sessionId": mail.place.sessionId, "messageId": mail.id, "text": mail.text]
         case .stopSession(let place):
             ["type": "session.stop", "hostId": place.hostId, "sessionId": place.sessionId]
+        case .listSessions(let have):
+            ["type": "sessions.all", "have": have]
+        case .endSessionList:
+            ["type": "sessions.all", "on": false]
+        case .order(let order, let place, let messageId):
+            order.body.merging(["hostId": place.hostId, "sessionId": place.sessionId, "messageId": messageId]) { $1 }
         case .setNotice(let event, let isOn):
             ["type": "notices.set", "settings": [event: isOn]]
         case .mute(let place, let isMuted):

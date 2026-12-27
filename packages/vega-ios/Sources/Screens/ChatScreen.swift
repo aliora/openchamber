@@ -1,17 +1,15 @@
 import SwiftUI
 
-/// The whole app: the active chat, with the island floating over its end.
+/// The active chat with Vega, with the island floating over its end.
 struct ChatScreen: View {
     let conversation: Conversation
+    let onMenu: () -> Void
+    let onChats: () -> Void
     let onUnpair: () -> Void
-    @State private var asksToUnpair = false
-    @State private var showsSessions = false
-    @State private var showsChats = false
-    @State private var showsNotices = false
     @State private var phase = CallPhase.connecting
 
     var body: some View {
-        Transcript(conversation: conversation) { showsSessions = true }
+        Transcript(conversation: conversation)
             .id(conversation.chat.id)
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 4) {
@@ -30,46 +28,13 @@ struct ChatScreen: View {
             }
             .sensoryFeedback(.impact(weight: .light), trigger: conversation.isInCall)
             .sensoryFeedback(trigger: conversation.chatNotice) { _, notice in notice?.isApproval == true ? .warning : nil }
-            .sheet(isPresented: $showsSessions) { SessionsSheet(conversation: conversation) }
-            .sheet(isPresented: $showsChats) { ChatsSheet(conversation: conversation) }
-            .sheet(isPresented: $showsNotices) { NoticesSheet(conversation: conversation) }
-            .onChange(of: conversation.visit, initial: true) { _, visit in
-                guard let visit else { return }
-                (showsSessions, showsChats, showsNotices) = (visit.showsSessions, false, false)
-                conversation.endVisit()
-            }
-            .confirmationDialog("Bu bilgisayarın eşleştirmesi kaldırılsın mı?", isPresented: $asksToUnpair, titleVisibility: .visible) {
-                Button("Eşleştirmeyi kaldır", role: .destructive, action: onUnpair)
-            } message: {
-                Text("Yeniden bağlanmak için bilgisayardaki kodu okutman gerekir.")
-            }
     }
 
     private var header: some View {
         HStack(spacing: 4) {
-            Menu("Seçenekler", systemImage: "ellipsis") {
-                if !conversation.hosts.isEmpty {
-                    Button("Oturumlar", systemImage: "list.bullet") { showsSessions = true }
-                }
-                if conversation.canNap, conversation.nap == nil {
-                    Button("Uyut", systemImage: "moon.zzz") { conversation.setNap(true) }
-                }
-                if conversation.nap != nil, conversation.isInCall {
-                    Button("Görüşmeyi bitir", systemImage: "xmark", action: conversation.endCall)
-                }
-                if let chat = conversation.activeChat {
-                    Button("Bağlamı sıfırla", systemImage: "arrow.counterclockwise", action: conversation.resetChat).disabled(chat.empty)
-                }
-                if conversation.notices != nil {
-                    Button("Bildirimler", systemImage: "bell") { showsNotices = true }
-                }
-                Button("Eşleştirmeyi kaldır", systemImage: "link.badge.minus", role: .destructive) { asksToUnpair = true }
-            }
-            .labelStyle(.iconOnly)
-            .frame(width: 44, height: 44)
-            .contentShape(.rect)
+            MenuButton(action: onMenu).frame(width: 88, alignment: .leading)
             title.frame(maxWidth: .infinity)
-            Group {
+            HStack(spacing: 0) {
                 if let chat = conversation.activeChat {
                     Button("Yeni sohbet", systemImage: "square.and.pencil", action: conversation.startChat)
                         .labelStyle(.iconOnly)
@@ -77,8 +42,9 @@ struct ChatScreen: View {
                         .contentShape(.rect)
                         .disabled(chat.empty)
                 }
+                if conversation.canNap || conversation.activeChat != nil { options }
             }
-            .frame(width: 44)
+            .frame(width: 88, alignment: .trailing)
         }
         .font(.body.weight(.medium))
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -92,9 +58,26 @@ struct ChatScreen: View {
         }
     }
 
+    private var options: some View {
+        Menu("Seçenekler", systemImage: "ellipsis") {
+            if conversation.canNap, conversation.nap == nil {
+                Button("Uyut", systemImage: "moon.zzz") { conversation.setNap(true) }
+            }
+            if conversation.nap != nil, conversation.isInCall {
+                Button("Görüşmeyi bitir", systemImage: "xmark", action: conversation.endCall)
+            }
+            if let chat = conversation.activeChat {
+                Button("Bağlamı sıfırla", systemImage: "arrow.counterclockwise", action: conversation.resetChat).disabled(chat.empty)
+            }
+        }
+        .labelStyle(.iconOnly)
+        .frame(width: 44, height: 44)
+        .contentShape(.rect)
+    }
+
     @ViewBuilder private var title: some View {
         if let chat = conversation.activeChat {
-            Button { showsChats = true } label: {
+            Button(action: onChats) {
                 VStack(spacing: 1) {
                     HStack(spacing: 5) {
                         Text(chat.name).font(.headline).lineLimit(1)
@@ -138,8 +121,9 @@ struct ChatScreen: View {
 
     /// A single waiting session needs no list to be picked from.
     private func showWork() {
-        if conversation.workCount.waiting == 1, let only = conversation.hosts.onlyWaiting { _ = conversation.openSession(only) }
-        showsSessions = true
+        if conversation.workCount.waiting == 1, let only = conversation.hosts.onlyWaiting,
+           conversation.show(only) { return }
+        conversation.goTo(.sessions)
     }
 
     private var footer: some View {

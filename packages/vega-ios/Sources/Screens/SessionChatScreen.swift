@@ -1,28 +1,13 @@
 import SwiftUI
 
-/// Vega's chat, with a session opened over it as a full screen.
-struct HomeScreen: View {
-    let conversation: Conversation
-    let onUnpair: () -> Void
-
-    private var path: Binding<[SessionChat]> {
-        Binding { conversation.sessions } set: { conversation.closeSessionChats(to: $0.count) }
-    }
-
-    var body: some View {
-        NavigationStack(path: path) {
-            ChatScreen(conversation: conversation, onUnpair: onUnpair)
-                .toolbarVisibility(.hidden, for: .navigationBar)
-                .navigationDestination(for: SessionChat.self) { SessionChatScreen(chat: $0, conversation: conversation) }
-        }
-    }
-}
-
 /// One session, read and written to like any chat. It follows the end until the user scrolls up.
 struct SessionChatScreen: View {
     @Bindable var chat: SessionChat
     let conversation: Conversation
+    /// Nil on a sub-session, which has the way back instead.
+    let onMenu: (() -> Void)?
     @State private var elsewhere: String?
+    @State private var question: SessionQuestion?
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isFollowing = true
     @State private var isNearEnd = true
@@ -81,12 +66,19 @@ struct SessionChatScreen: View {
         .safeAreaBar(edge: .bottom, spacing: 0) {
             SessionComposer(chat: chat, isOnline: isOnline).padding(.horizontal, 12).padding(.bottom, 8)
         }
+        .safeAreaInset(edge: .top, spacing: 0) { CallMark(conversation: conversation) }
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(onMenu != nil)
         .toolbar {
+            if let onMenu { ToolbarItem(placement: .topBarLeading) { Button("Menü", systemImage: "line.3.horizontal", action: onMenu) } }
             ToolbarItem(placement: .principal) { title }
             ToolbarItem(placement: .topBarTrailing) { menu }
         }
+        // Whether it is silenced and what its sub-sessions are stand in the whole list.
+        .onAppear(perform: conversation.directory.appeared)
+        .onDisappear(perform: conversation.directory.disappeared)
         .opensInOpenChamber($elsewhere)
+        .asksAboutSession($question, conversation: conversation)
         .sheet(item: $chat.pages) { StepSheet(pages: $0) }
         .onChange(of: chat.panel.notice ?? chat.problem) { _, notice in
             if let notice { AccessibilityNotification.Announcement(notice).post() }
@@ -112,12 +104,24 @@ struct SessionChatScreen: View {
 
     private var menu: some View {
         Menu("Seçenekler", systemImage: "ellipsis") {
-            if conversation.notices != nil {
+            if conversation.directory.hasEverySession {
+                Button("Yeniden adlandır", systemImage: "pencil") { question = .rename(chat.place, chat.panel.title) }
+            }
+            if conversation.canMute {
                 let isMuted = conversation.isMuted(chat.place)
                 Button(isMuted ? "Bildirimleri aç" : "Bildirimleri sustur", systemImage: isMuted ? "bell" : "bell.slash") {
                     conversation.mute(chat.place, !isMuted)
                 }
             }
+            let children = conversation.children(of: chat.place)
+            if !children.isEmpty {
+                Menu("Alt oturumlar", systemImage: "arrow.turn.down.right") {
+                    ForEach(children) { child in
+                        Button(child.title) { _ = conversation.openSessionChat(SessionPlace(hostId: chat.place.hostId, sessionId: child.id), onTop: true) }
+                    }
+                }
+            }
+            Button("Vega'ya sor", systemImage: "waveform") { conversation.askVega(about: chat.panel.title) }
             Button("OpenChamber'da aç", systemImage: "arrow.up.right") { elsewhere = chat.place.sessionId }
         }
     }

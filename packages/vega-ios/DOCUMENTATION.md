@@ -31,6 +31,9 @@ TEST_RUNNER_VEGA_PAIRING_LINK="$(cat /tmp/vega-link)" xcodebuild -project Vega.x
 The folder holds the sample files of the media scenes; without it they show files that are gone.
 
 `testSessionPanel` answers from the list of sessions, dark or large with the same prefix.
+`testSessionList` walks the tabs, the menu, the search and everything a row can do, and reads the stored list after a restart.
+`testMenuPull` pulls the menu in beside a wide table and a code change. `testCallGoesOn` uses the menu during a call.
+`testLongSessionList` scrolls 500 rows.
 `testSessionChat` reads, writes to, stops and decides in a session, through a dropped line, with the same prefix.
 `testSessionSteps` opens what a session did, its pictures and a sub-session, and follows an answer while it is written.
 Every test starts the scripted computer anew with the scene `fresh`, so they can share one.
@@ -161,14 +164,27 @@ are listed in the script; `story` plays a whole piece of work from the question 
   and on the server.
   No service hears a sound during a nap, from the tap on "Uyut" and before the host confirms it: dictation alone listens
   for the order. After a reconnect the services wait until the host has said whether Vega naps.
-- A session of the list opens in the same sheet, with its last words and what it waits for. It is answered there with the
+- `HomeScreen` holds the two pages, Vega and Oturumlar. A session is pushed over both, so the tab bar is away inside it.
+  The menu lies over everything, also over a session, and holds the whole list: any session is two taps from any screen.
+- The menu is pulled only from the very edge, by a recognizer that the scroll views wait for, so a wide table or a code
+  change keeps its own sideways scroll. In a sub-session the same pull goes back.
+- `SessionDirectory` holds every session of every machine. It asks with `sessions.all` while the page, the menu or a session is open
+  and the app is in front, and ends the reading otherwise. It names the revision it has, so a machine sends only what
+  changed. With a server that leaves `sessionCatalog` out of its state the list shows the recent sessions of `sessions`, and
+  a row offers no changes.
+- `SessionStore` keeps the last lists on the disk. A machine that is away stays dimmed with its last list and the time it was
+  read. Unpairing deletes the file.
+- What waits for the user is on top and left out of its machine's section. A heading counts the sessions without
+  sub-sessions. Sub-sessions that finished are behind one line.
+- A rename, a silence, an archive and a delete change the row only after `session.done` says the machine did it. A delete
+  asks first and is the only order that carries `confirmed`.
+- With a server that leaves `sessions` out, a session of the list opens in a sheet, with its last words and what it waits for. It is answered there with the
   cards of the chat: `SessionPanel` holds an `Approval` of its own, so Face ID and the irreversible kind work alike. The
   server reads the machine again before it takes an answer. The sheet goes back to the list only when it says `sent`; a
   request answered elsewhere is told as such. The pill over the chat opens the session itself when only one waits.
-  With a server that leaves `sessionPanel` out of its state, a tap opens the OpenChamber app as before.
-- With `sessions` in the state, a session that waits for nothing opens as a full chat (`SessionChat`), and so do the panel's
-  button, a sub-session on Vega's work card and a tapped notice. It never mixes with Vega's chat. Leaving it returns to the list if it
-  was opened there. A server without `sessions` keeps the panel.
+  With a server that leaves out `sessionPanel` too, a tap opens the OpenChamber app.
+- With `sessions` in the state, a session opens as a full chat (`SessionChat`), from the list, the menu, the pill, Vega's work
+  card or a tapped notice. It never mixes with Vega's chat. The first session has the menu button in place of the way back.
 - `session.watch` always says `live`: a server with `sessionLive` then sends the steps as rows and the answer as changes
   (`SessionPatch`) while it is written; an older one sends whole messages with counted steps, which show as a line that does
   not open. A change that does not fit what is shown reads the session again, and so does every reconnect.

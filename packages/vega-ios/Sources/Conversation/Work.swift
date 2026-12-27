@@ -64,40 +64,34 @@ struct WorkCard: Decodable, Equatable, Identifiable {
     }
 }
 
-struct SessionRow: Decodable, Equatable, Identifiable {
+struct SessionRow: Codable, Equatable, Identifiable {
     let id: String
-    let title: String
-    let status: WorkStatus
+    var title: String
+    var status: WorkStatus
     var parentID: String?
     var step: String?
-    let updatedAt: Double
+    var updatedAt: Double
+    /// From here on only in the list of every session.
+    var project: String?
+    var model: String?
+    var muted: Bool?
+    var unread: Bool?
 }
 
-/// One machine and its recent sessions; an unreachable one has none.
-struct SessionHost: Decodable, Equatable, Identifiable {
-    struct Place: Equatable, Identifiable {
-        let row: SessionRow
-        let depth: Int
-        var id: String { row.id }
-    }
-
+/// One machine and its sessions: the recent ones, none while it is unreachable, or in `SessionDirectory` all of them.
+struct SessionHost: Codable, Equatable, Identifiable {
     let id: String
-    let label: String
-    let online: Bool
-    let sessions: [SessionRow]
+    var label: String
+    var online: Bool
+    var sessions: [SessionRow]
+    /// When the machine itself last gave the list, in ms of the server's clock.
+    var readAt: Double?
+    /// The server's name for exactly this list.
+    var revision: String?
 
     var roots: [SessionRow] {
         let ids = Set(sessions.map(\.id))
         return sessions.filter { $0.parentID.map { !ids.contains($0) } ?? true }
-    }
-
-    /// Every session with its sub-sessions right under it.
-    var tree: [Place] {
-        let children = Dictionary(grouping: sessions) { $0.parentID ?? "" }
-        func places(_ row: SessionRow, _ depth: Int) -> [Place] {
-            [Place(row: row, depth: depth)] + (children[row.id] ?? []).flatMap { places($0, depth + 1) }
-        }
-        return roots.flatMap { places($0, 0) }
     }
 }
 
@@ -142,18 +136,6 @@ struct SessionDetail: Decodable, Equatable {
     var answer: Answer?
 
     var place: SessionPlace { SessionPlace(hostId: hostId, sessionId: sessionId) }
-}
-
-extension [SessionHost] {
-    /// The only session that waits, or nil when there is none or a choice. A session that waits for its sub-session is not one.
-    var onlyWaiting: SessionPlace? {
-        let waiting = flatMap { host in
-            let rows = host.sessions.filter { $0.status == .waiting }
-            let parents = Set(rows.compactMap(\.parentID))
-            return rows.filter { !parents.contains($0.id) }.map { SessionPlace(hostId: host.id, sessionId: $0.id) }
-        }
-        return waiting.count == 1 ? waiting[0] : nil
-    }
 }
 
 struct WorkCount: Equatable {

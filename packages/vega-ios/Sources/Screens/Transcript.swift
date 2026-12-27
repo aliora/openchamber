@@ -3,7 +3,6 @@ import SwiftUI
 /// The lines and the work in time order, then whatever waits for the user. It follows the end until the user scrolls up.
 struct Transcript: View {
     let conversation: Conversation
-    let onSession: () -> Void
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isFollowing = true
     @State private var isNearEnd = true
@@ -29,11 +28,7 @@ struct Transcript: View {
                     case .line(let line):
                         if conversation.chat.isShown(line, waiting: waiting) { LineRow(line: line, conversation: conversation) }
                     case .napNotes(let notes): NapNotesRow(notes: notes, onDelete: conversation.clearNapNotes)
-                    case .job(let job): JobRow(job: job) { place in
-                        guard conversation.openSession(place) else { return false }
-                        onSession()
-                        return true
-                    }
+                    case .job(let job): JobRow(job: job, onOpen: conversation.show)
                     case .work(let card): WorkCardView(card: card, onOpen: conversation.canChatWithSessions ? { _ = conversation.openSessionChat($0) } : nil)
                         .transition(.blurReplace)
                     case .phone(let card): PhoneCardView(card: card) { conversation.undo(card) }.transition(.blurReplace)

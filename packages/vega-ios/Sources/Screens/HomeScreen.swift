@@ -1,0 +1,68 @@
+import SwiftUI
+
+/// The two main pages, with a session opened over them as a full screen and the menu over everything.
+struct HomeScreen: View {
+    @Bindable var conversation: Conversation
+    let onUnpair: () -> Void
+    @State private var isMenuOpen = false
+    @State private var sheet: HomeSheet?
+    /// A copy, because a stack bound to `sessions` itself misses one that a notice opens while the app comes to the front.
+    @State private var path: [SessionChat] = []
+
+    /// A session that only the panel can show comes before what the user opened.
+    private var shownSheet: Binding<HomeSheet?> {
+        Binding { conversation.panel.map(HomeSheet.panel) ?? sheet } set: { shown in
+            guard shown == nil else { return }
+            sheet = nil
+            conversation.closeSession()
+        }
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            TabView(selection: $conversation.page) {
+                Tab("Vega", systemImage: "waveform", value: HomePage.vega) {
+                    ChatScreen(conversation: conversation, onMenu: openMenu, onChats: { sheet = .chats }, onUnpair: onUnpair)
+                }
+                Tab("Oturumlar", systemImage: "rectangle.stack", value: HomePage.sessions) {
+                    SessionsPage(conversation: conversation, onMenu: openMenu)
+                }
+                .badge(conversation.workCount.waiting)
+            }
+            .toolbarVisibility(.hidden, for: .navigationBar)
+            .navigationDestination(for: SessionChat.self) { chat in
+                SessionChatScreen(chat: chat, conversation: conversation, onMenu: chat === conversation.sessions.first ? openMenu : nil)
+            }
+        }
+        // In a sub-session the same pull is the way back.
+        .sideMenu(isOpen: $isMenuOpen, canBePulled: conversation.sessions.count < 2) {
+            SideMenu(conversation: conversation, onChats: { sheet = .chats }, onSettings: { sheet = .settings }) { isMenuOpen = false }
+        }
+        .sheet(item: shownSheet) { sheet in
+            switch sheet {
+            case .chats: ChatsSheet(conversation: conversation)
+            case .settings: SettingsSheet(conversation: conversation, onUnpair: onUnpair)
+            case .panel(let panel): SessionPanelSheet(panel: panel, conversation: conversation)
+            }
+        }
+        .onChange(of: conversation.sessions, initial: true) { _, sessions in path = sessions }
+        .onChange(of: path) { old, path in if path.count < old.count { conversation.closeSessionChats(to: path.count) } }
+        .sensoryFeedback(.success, trigger: conversation.answeredInPanel)
+        .onChange(of: conversation.answeredInPanel) { AccessibilityNotification.Announcement("Cevabın iletildi").post() }
+        .onChange(of: conversation.visits) { (sheet, isMenuOpen) = (nil, false) }
+    }
+
+    private func openMenu() { isMenuOpen = true }
+}
+
+private enum HomeSheet: Identifiable {
+    case chats, settings, panel(SessionPanel)
+
+    var id: String {
+        switch self {
+        case .chats: "chats"
+        case .settings: "settings"
+        case .panel(let panel): "\(panel.place)"
+        }
+    }
+}

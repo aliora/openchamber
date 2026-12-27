@@ -109,7 +109,6 @@ final class SessionChat {
     private(set) var readAt: Date?
     private(set) var isStopping = false
     private(set) var problem: String?
-    var cameFromList = false
     /// The step the user looks into.
     var pages: StepPages?
     private(set) var images: [SessionImage: Result<MediaItem, ImageProblem>] = [:]
