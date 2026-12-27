@@ -272,7 +272,8 @@ A client that draws work sends `capabilities: ['work']`. After `hello` it gets
 a card and `sessions {hosts}` when a list changed. A card is `{id, title, status,
 startedAt, endedAt?, steps, dropped?}`, with status `queued`, `running`,
 `waiting`, `done`, `error` or `stopped`; a step is `{id, text, status, steps?}`
-and holds `steps` when it is a sub-session. A card with status `withdrawn`
+and holds `steps` when it is a sub-session. A sub-session's step, or its card when
+it has one of its own, says where it is with `hostId` and `sessionId`. A card with status `withdrawn`
 carries only its `id` and is removed. `dropped` counts early steps left out. A
 host is `{id, label, online, sessions}` and a session `{id, title, status,
 parentID?, step?, updatedAt}`; an unreachable host is listed with

@@ -92,12 +92,13 @@ export function createWorkCards({ publish, save, saved = [], now = Date.now }) {
 
   const startChild = (job) => {
     const title = cardTitle(job.title);
+    const { hostId, sessionId } = job;
     if (!active) {
-      const card = add({ id: `work-${job.id}`, title, status: 'running', startedAt: job.startedAt });
+      const card = add({ id: `work-${job.id}`, title, status: 'running', startedAt: job.startedAt, hostId, sessionId });
       children.set(job.id, { card, step: card, tools: new Map(), waiting: false });
       return;
     }
-    const step = { id: job.id, text: title, status: 'running', steps: [] };
+    const step = { id: job.id, text: title, status: 'running', steps: [], hostId, sessionId };
     active.steps.push(step);
     children.set(job.id, { card: active, step, tools: new Map(), waiting: false });
     show(active);

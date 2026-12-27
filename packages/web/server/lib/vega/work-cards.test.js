@@ -115,6 +115,23 @@ describe('createWorkCards', () => {
     expect(cards.list()).toMatchObject([{ status: 'done' }, { status: 'error' }, { status: 'running' }]);
   });
 
+  it('says where a sub-session is, also once it ended', () => {
+    const place = { hostId: 'studio', sessionId: 'ses_1' };
+    const { cards } = setup();
+    cards.syncJobs([job(place)]);
+    cards.jobToolStarted('job-1', 'a', 'Testleri çalıştırıyor');
+    expect(cards.list()).toMatchObject([{ status: 'running', ...place }]);
+    cards.syncJobs([job({ ...place, status: 'done' })]);
+    expect(cards.list()).toMatchObject([{ status: 'done', ...place }]);
+
+    cards.open('Yeni iş');
+    cards.workStarted();
+    cards.syncJobs([job({ ...place, id: 'job-2' })]);
+    cards.syncJobs([job({ ...place, id: 'job-2', status: 'done' })]);
+    expect(cards.list()[1].steps).toMatchObject([{ id: 'job-2', status: 'done', ...place }]);
+    expect(cards.list()[1].sessionId).toBeUndefined();
+  });
+
   it('stops work no session had taken when the call ended', () => {
     const { cards } = setup();
     cards.open('Hiç başlamayan iş');
