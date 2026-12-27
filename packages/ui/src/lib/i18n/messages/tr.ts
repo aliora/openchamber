@@ -30,6 +30,7 @@ import { chatCommandRunI18n } from './chat-command-run.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { usageStatsI18n } from './usage-stats.i18n';
 import { webSearchI18n } from './websearch.i18n';
+import { sessionMuteI18n } from './session-mute.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
@@ -139,6 +140,7 @@ export const dict = {
   ...sessionNoticesI18n.tr,
   ...usageStatsI18n.tr,
   ...webSearchI18n.tr,
+  ...sessionMuteI18n.tr,
   ...sessionWarmingI18n.tr,
   ...heapSnapshotI18n.tr,
   ...sidebarWorkI18n.tr,

@@ -44,6 +44,7 @@ import { withContextObligatoryMessage, type ContextObligatoryMessage } from "@/l
 import { getBtwOriginalSessionID, getBtwSessionID, isBtwSession, withoutBtwSessionLink } from "@/lib/sessionBtwMetadata"
 import { type LinkedIssue } from "@/lib/linkedIssues"
 import { withSessionWorkState, type SessionWork } from "@/lib/sessionWorkMetadata"
+import { withSessionMuted } from "@/lib/sessionMute"
 import { withSessionPinned } from "@/lib/sessionPins"
 import { getImperativeSessionMessageLoader } from "./session-message-loader"
 import { cleanupPersistedSessionState } from "./session-deletion-cleanup"
@@ -1229,6 +1230,22 @@ export async function setSessionPinned(
   try {
     return await patchSessionMetadata(sessionId, directory, (metadata) =>
       withSessionPinned(metadata, pinned, Date.now()), runtimeKeyAtClick)
+  } catch (error) {
+    if (isStaleRuntime(runtimeKeyAtClick)) return null
+    throw error
+  }
+}
+
+/** Silence or unsilence a session on every client of the server, the phone included. Bound to its server like a pin. */
+export async function setSessionMuted(
+  sessionId: string,
+  directory: string | null | undefined,
+  muted: boolean,
+): Promise<Session | null> {
+  const runtimeKeyAtClick = getRuntimeKey()
+  try {
+    return await patchSessionMetadata(sessionId, directory, (metadata) =>
+      withSessionMuted(metadata, muted), runtimeKeyAtClick)
   } catch (error) {
     if (isStaleRuntime(runtimeKeyAtClick)) return null
     throw error

@@ -9,6 +9,7 @@ import { isMultiLineTimelineContext, sessionExpansionKey, type SessionSidebarRow
 import type { SessionNode } from '@/components/session/sidebar/types';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { useI18n } from '@/lib/i18n';
+import { isSessionMuted } from '@/lib/sessionMute';
 import { isSessionPinned } from '@/lib/sessionPins';
 import { isDoneSuggested } from '@/lib/sessionWorkMetadata';
 import { collectSessionWorkInWork } from '@/components/session/sidebar/works/sidebarWorks';
@@ -137,6 +138,9 @@ export const MobileSessionRow: React.FC<{
   const pinMarker = pinned && !pinnedZoneShown
     ? <Icon name="pushpin" className="size-3 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.session.status.pinned')} />
     : null;
+  const mutedMarker = isSessionMuted(session)
+    ? <Icon name="volume-mute" className="size-3 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.session.status.muted')} />
+    : null;
   const doneHint = showDoneHint
     ? <Icon name="check" className="size-3.5 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.session.work.doneSuggested')} />
     : null;
@@ -174,6 +178,7 @@ export const MobileSessionRow: React.FC<{
             {selectionMark}
             {titleText}
             {pinMarker}
+            {mutedMarker}
             {liveState}
             {doneHint}
             {timeSlot}
@@ -216,6 +221,7 @@ export const MobileSessionRow: React.FC<{
           {selectionMark}
           {titleText}
           {pinMarker}
+          {mutedMarker}
           {doneHint}
           <MobileSessionGoalGlyph session={session} />
           <MobileSessionPendingBadges {...pendingBadges} />

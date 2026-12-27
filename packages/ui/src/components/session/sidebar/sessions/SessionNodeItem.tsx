@@ -25,6 +25,7 @@ import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { isSessionPinned } from '@/lib/sessionPins';
+import { isSessionMuted } from '@/lib/sessionMute';
 import { toggleSessionPin } from '@/sync/session-pins';
 import { Icon } from "@/components/icon/Icon";
 import { HostMark } from "@/components/ui/HostMark";
@@ -72,7 +73,7 @@ import { getCurrentSessionAssist } from '@/lib/sessionAssistMetadata';
 import { isDoneSuggested } from '@/lib/sessionWorkMetadata';
 import { collectSessionWorkInWork } from '../works/sidebarWorks';
 import { isRowBoxClick } from './rowBoxClick';
-import { SessionDirectoryMissingError, setSessionWorkState } from '@/sync/session-actions';
+import { SessionDirectoryMissingError, setSessionMuted, setSessionWorkState } from '@/sync/session-actions';
 import { toastSessionWorkFailure } from './sessionWorkFailure';
 import { useSessionWarmingStore, useSessionWarmUntil } from '@/stores/useSessionWarmingStore';
 import { isSpaceDirectory } from '@/lib/spaces/space-route';
@@ -541,6 +542,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   // Every row opens to its subsessions, Chats, Pinned and In work rows
   // included, detailed or not.
   const hasChildren = node.children.length > 0;
+  const isMutedSession = isSessionMuted(session);
   const isPinnedSession = isSessionPinned(pinnedSessionIds, sessionDirectory, session.id);
   const activeHost = useHostsStore((state) => state.activeHost);
   const isInPinnedZone = rowKey?.startsWith('activity:pinned:') === true;
@@ -1167,6 +1169,17 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         {isPinnedSession ? t('sessions.sidebar.session.menu.unpin') : t('sessions.sidebar.session.menu.pin')}
       </Item>
       </SessionMenuItemHint>
+      <SessionMenuItemHint hint={isMutedSession ? t('sessions.sidebar.session.menuHint.unmute') : t('sessions.sidebar.session.menuHint.mute')}>
+      <Item
+        onClick={() => {
+          setSessionMuted(session.id, sessionDirectory, !isMutedSession).catch(() => toast.error(t('sessions.sidebar.session.mute.failed')));
+        }}
+        className="[&>svg]:me-1"
+      >
+        <Icon name={isMutedSession ? 'volume-up' : 'volume-mute'} className="me-1 h-4 w-4" />
+        {isMutedSession ? t('sessions.sidebar.session.menu.unmute') : t('sessions.sidebar.session.menu.mute')}
+      </Item>
+      </SessionMenuItemHint>
       {canTrackWork ? (
         <SessionMenuItemHint hint={isInWork ? t('sessions.sidebar.session.menuHint.markDone') : t('sessions.sidebar.session.menuHint.track')}>
         <Item onClick={() => { void toggleSessionWork(); }} className="[&>svg]:me-1">
@@ -1366,6 +1379,15 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     </RowMarkTooltip>
   ) : null);
 
+  const mutedLabel = t('sessions.sidebar.session.status.muted');
+  const mutedMark = isMutedSession ? (
+    <RowMarkTooltip label={mutedLabel}>
+      <span className="inline-flex flex-shrink-0 items-center text-muted-foreground" aria-label={mutedLabel}>
+        <Icon name="volume-mute" className="h-3 w-3" />
+      </span>
+    </RowMarkTooltip>
+  ) : null;
+
   // Every row shares the timeline row body: grouped and Chats rows use its
   // one-line form, with the session's live state and time on the right.
   const rowBody = (
@@ -1397,7 +1419,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
       directoryIndicator={!archivedBucket && sessionDirectory && renderContext !== 'project' ? <DirectoryActionIndicator directory={sessionDirectory} /> : null}
       zombieIndicator={isTimelineRow ? streamingIndicator : null}
       goal={sessionGoalGlyph}
-      doneHint={doneHintBadge()}
+      doneHint={mutedMark || showDoneHint ? <>{mutedMark}{doneHintBadge()}</> : null}
       // Grouped rows reserve room for permanent actions on their button.
       metaPaddingClass={isTimelineRow && alwaysShowActions
         ? (showQuickArchiveAction ? 'pe-13' : 'pe-7')

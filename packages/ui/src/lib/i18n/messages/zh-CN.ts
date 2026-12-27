@@ -31,6 +31,7 @@ import { chatCommandRunI18n } from './chat-command-run.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { usageStatsI18n } from './usage-stats.i18n';
 import { webSearchI18n } from './websearch.i18n';
+import { sessionMuteI18n } from './session-mute.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
@@ -201,6 +202,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionNoticesI18n['zh-CN'],
   ...usageStatsI18n['zh-CN'],
   ...webSearchI18n['zh-CN'],
+  ...sessionMuteI18n['zh-CN'],
   ...sessionWarmingI18n['zh-CN'],
   ...heapSnapshotI18n['zh-CN'],
   ...sidebarWorkI18n['zh-CN'],
