@@ -1492,6 +1492,29 @@ describe('a question Vega asks', () => {
     expect(env.hosts.deleteSession).not.toHaveBeenCalled();
   });
 
+  it('says that a machine is away when an order cannot reach it, and never carries the order out later', async () => {
+    const env = await setup({ capabilities: APP });
+    inPanel(env, {});
+    const summary = env.hosts.getJson.getMockImplementation();
+    env.hosts.deleteSession = vi.fn(async () => {});
+    const connected = Promise.withResolvers();
+    env.hosts.getJson.mockImplementation(async (host, route) => {
+      await connected.promise;
+      return summary(host, route);
+    });
+    vi.useFakeTimers();
+    try {
+      env.client.say({ type: 'session.delete', hostId: 'local', sessionId: 'ses_x', messageId: 'm1', confirmed: true });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(env.client.of('session.done').at(-1)).toMatchObject({ action: 'delete', messageId: 'm1', ok: false });
+      connected.resolve();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(env.hosts.deleteSession).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('is followed word by word by a client that asks for it, and as before by one that does not', async () => {
     const env = await setup({ capabilities: APP });
     inPanel(env, {});

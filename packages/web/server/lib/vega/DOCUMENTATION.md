@@ -313,7 +313,8 @@ A server that lists every session, also the old ones, says `sessionCatalog: true
 - `session.rename {title}`, `session.unread`, `session.mute {muted}`,
   `session.archive` and `session.delete {confirmed: true}`, each with `hostId`,
   `sessionId` and `messageId`, are answered by `session.done` with `action`
-  `rename`, `unread`, `mute`, `archive` or `delete`.
+  `rename`, `unread`, `mute`, `archive` or `delete`. A machine that does not
+  answer within 5 seconds gives `ok: false`, and the order is dropped.
 
 In a text that is still open, the last word goes out only as far as it is plain
 letters or digits; from the first sign a key or password may go on with

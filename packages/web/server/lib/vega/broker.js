@@ -50,6 +50,7 @@ import { spokenDecision } from './yes-or-no.js';
 
 // Longer than any end-of-speech pause the voice engines wait for, as 16 kHz PCM16.
 const MUTE_SILENCE = Buffer.alloc(32 * 1000);
+const ORDER_WAIT_MS = 5000;
 const RECONNECT_DELAYS_MS = [500, 2000, 5000];
 const CLIENT_GONE_GRACE_MS = 10000;
 const VOICE_RETRY_AFTER_MS = 5 * 60 * 1000;
@@ -2841,7 +2842,13 @@ export function createBroker({
     : null;
 
   /** A session of the list; a brain's own belongs to a chat of Vega and is not renamed, archived or deleted here. */
-  const listedRow = async (hostId, sessionId) => (brainChat(hostId, sessionId) ? null : panelRow(hostId, sessionId));
+  const listedRow = async (hostId, sessionId) => {
+    if (brainChat(hostId, sessionId)) return null;
+    // Connecting to a machine that is off can take over a minute. Nothing has been changed yet, so giving up is safe.
+    const { promise: tooLate, reject } = Promise.withResolvers();
+    const timer = timers.setTimeout(() => reject(new Error('the machine is unreachable')), ORDER_WAIT_MS);
+    return Promise.race([panelRow(hostId, sessionId), tooLate]).finally(() => timers.clearTimeout(timer));
+  };
 
   const panelFor = (ws, findRow = panelRow) =>
     createSessionPanel({
