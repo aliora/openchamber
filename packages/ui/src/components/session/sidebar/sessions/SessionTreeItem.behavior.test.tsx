@@ -118,4 +118,49 @@ describe('SessionTreeItem public behavior', () => {
       dom.restore();
     }
   });
+
+  test('renders the row again when only its metadata changed', async () => {
+    const dom = installHookTestDom();
+    const root = createRoot(dom.container);
+    const noop = () => undefined;
+    const none = new Set<string>();
+    const row = (shown: Session) => <I18nProvider><SessionTreeItem
+      node={{ session: shown, children: [], worktree: null }}
+      pinnedSessionIds={none}
+      expandedParents={none}
+      hasSessionSearchQuery={false}
+      normalizedSessionSearchQuery=""
+      editingId={null}
+      editingRowKey={null}
+      setEditingId={noop}
+      setEditingRowKey={noop}
+      editTitle=""
+      setEditTitle={noop}
+      toggleParent={noop}
+      openSidebarMenuKey={null}
+      setOpenSidebarMenuKey={noop}
+      allowReselect={false}
+      resetSessionSearch={noop}
+      deleteSessionConfirm={null}
+      setDeleteSessionConfirm={noop}
+      startFolderRename={noop}
+      startSessionWorktreeMenuLoad={noopStartSessionWorktreeMenuLoad}
+      mobileVariant={false}
+      alwaysShowActions={false}
+      renderContext="project"
+      groupDirectory="/workspace"
+      rowKey="project:session:quiet"
+    /></I18nProvider>;
+
+    try {
+      await act(async () => root.render(row(session('quiet'))));
+      await act(async () => root.render(row({ ...session('quiet'), metadata: { openchamber: { notify: false } } })));
+      expect(renderedRows.map((props) => props.node.session.metadata))
+        .toEqual([undefined, { openchamber: { notify: false } }]);
+    } finally {
+      await act(async () => root.unmount());
+      renderedRows.length = 0;
+      dom.restore();
+    }
+  });
 });
