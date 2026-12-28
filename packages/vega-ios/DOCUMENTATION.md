@@ -178,6 +178,7 @@ when those change.
 - On its side the phone shows the desk view (`Desk.swift`) over Vega's page: the cube, what Vega does, the last words, or the
   cards of what waits for a decision. It is always dark, and a tap on the cube silences Vega. The other pages, a session, the
   menu, a sheet and a picture stay upright. With the iPhone's own orientation lock on, the phone does not turn at all.
+  Known defect: the page underneath stays in the accessibility tree, so VoiceOver may reach it. `testDesk` expects it.
 - The screen stays on while the app is in front and a call is open, also in a nap, or the desk view shows. It goes dark as
   usual once the call ends, the app leaves the screen or the phone is unpaired. StandBy, which iOS shows on a locked phone
   that charges, is not the app's: its display follows the iPhone's settings.

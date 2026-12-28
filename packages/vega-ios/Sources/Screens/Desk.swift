@@ -81,9 +81,10 @@ private struct DeskView: View {
         .foregroundStyle(.primary)
         .background { Color.black.ignoresSafeArea() }
         .persistentSystemOverlays(.hidden)
-        // Hiding the page alone leaves its tabs and cards within VoiceOver's reach.
+        // The page underneath stays in the accessibility tree even when it is hidden.
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
+        .accessibilityIdentifier("desk")
         .task(id: conversation.isInCall) { await followCall() }
     }
 
