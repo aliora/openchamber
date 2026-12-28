@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Which events may reach this phone while the app is closed.
-struct NoticesForm: View {
+/// Whether notices may reach this phone, and which events send one while the app is closed.
+struct NoticeSections: View {
     private struct Choice: Identifiable {
         let id: String
         let title: String
@@ -23,29 +23,40 @@ struct NoticesForm: View {
     let conversation: Conversation
     private let notices = PhoneNotices.shared
     @Environment(\.openURL) private var openURL
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        Form {
-            if notices.isDenied {
-                Section {
-                    Label("Bildirim izni kapalı, hiçbiri gelmez.", systemImage: "bell.slash").foregroundStyle(.orange)
-                    Button("iPhone ayarlarını aç") {
-                        if let settings = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(settings) }
-                    }
-                }
-            } else if let problem = notices.problem {
+        Section("Bildirimler") {
+            permission
+            if let problem = notices.problem {
                 Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
+        }
+        if conversation.notices != nil {
             Section { ForEach(Self.events, content: toggle) } footer: {
                 Text("Tek bir oturumu susturmak için listede sola kaydır.")
             }
-            Section { toggle(Self.atComputer) }
+            .disabled(!conversation.isOnline)
+            Section { toggle(Self.atComputer) }.disabled(!conversation.isOnline)
         }
-        .disabled(!conversation.isOnline)
-        .navigationTitle("Bildirimler")
-        .navigationBarTitleDisplayMode(.inline)
-        .task(id: scenePhase) { await notices.refreshAccess() }
+    }
+
+    /// iOS asks only once; after that the choice is made in the iPhone's own settings.
+    @ViewBuilder private var permission: some View {
+        switch notices.access {
+        case nil: EmptyView()
+        case .notAsked:
+            Button("Bildirimlere izin ver", systemImage: "bell.badge") { Task { await notices.ask() } }
+        case .denied:
+            Label("Bildirim izni kapalı, hiçbiri gelmez.", systemImage: "bell.slash").foregroundStyle(.orange)
+            Button("iPhone ayarlarında aç", action: openPhoneSettings)
+        case .allowed:
+            Label("Bildirim izni açık", systemImage: "bell")
+            Button("iPhone ayarlarında değiştir", action: openPhoneSettings)
+        }
+    }
+
+    private func openPhoneSettings() {
+        if let settings = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(settings) }
     }
 
     @ViewBuilder private func toggle(_ choice: Choice) -> some View {

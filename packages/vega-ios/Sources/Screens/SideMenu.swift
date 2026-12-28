@@ -96,11 +96,10 @@ private struct EdgePull: UIGestureRecognizerRepresentable {
     }
 }
 
-/// Vega's chats, every session of every machine, and the way to the settings.
+/// Vega's chats, and every session of every machine.
 struct SideMenu: View {
     let conversation: Conversation
     let onChats: () -> Void
-    let onSettings: () -> Void
     let onClose: () -> Void
 
     private static let recentChats = 4
@@ -124,16 +123,6 @@ struct SideMenu: View {
                 Text("Vega").font(.headline).foregroundStyle(Color.primary)
             }
             .tint(.primary)
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button { leave(for: onSettings) } label: {
-                Label("Ayarlar ve makineler", systemImage: "gearshape").frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 4)
-            .background { Color(.systemBackground).ignoresSafeArea() }
-            .overlay(alignment: .top) { Divider() }
         }
     }
 

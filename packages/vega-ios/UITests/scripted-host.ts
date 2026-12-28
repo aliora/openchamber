@@ -165,7 +165,7 @@ const NAP_NOTES = ['Yarın dişçiyi arayayım', 'Süt ve ekmek bitmiş', 'Uyan'
 let napNoteIds: string[] = [];
 // Off until a scene asks for it, as a computer before new sessions does not know it.
 let canCreate = false;
-// Off until a scene asks for it, because the phone's question about notices would cover the other tests.
+// Off until a scene asks for it, as an older computer sends no notices.
 let phoneNotices = false;
 let pushKey = '';
 let noticeSettings = { asks: true, finished: true, failed: true, undelivered: true, accounts: true, scheduled: true, hostOffline: true, atComputer: true, scheduledStarted: false };

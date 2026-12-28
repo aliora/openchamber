@@ -165,7 +165,7 @@ are listed in the script; `story` plays a whole piece of work from the question 
   and on the server.
   No service hears a sound during a nap, from the tap on "Uyut" and before the host confirms it: dictation alone listens
   for the order. After a reconnect the services wait until the host has said whether Vega naps.
-- `HomeScreen` holds the two pages, Vega and Oturumlar. A session is pushed over both, so the tab bar is away inside it.
+- `HomeScreen` holds the three pages, Vega, Oturumlar and Ayarlar. A session is pushed over them, so the tab bar is away inside it.
   The menu lies over everything, also over a session, and holds the whole list: any session is two taps from any screen.
 - The menu is pulled only from the very edge, by a recognizer that the scroll views wait for, so a wide table or a code
   change keeps its own sideways scroll. In a sub-session the same pull goes back.
@@ -205,7 +205,10 @@ are listed in the script; `story` plays a whole piece of work from the question 
   be one without `sessions`, the panel takes over.
 - Without the line, or with the machine away, the buttons of a question or a permission are off and say so. Nothing decided
   there is kept for later: by then the machine may ask for something else.
-- The app sends the `notices` capability. When the state says `phoneNotices`, it asks for permission once and registers its
+- The app asks for permission to show notices at its first launch, before it is paired. iOS puts that question only once:
+  later the first section of Ayarlar shows the choice and leads to the iPhone's own settings. A permission that was given
+  there registers the phone as soon as the app is back in front.
+- The app sends the `notices` capability. When the state says `phoneNotices` and notices are allowed, it registers its
   address with a key of its own at `/api/push/apns-token` on every connection. Apple carries only sealed words: the
   extension opens them, and a notice it cannot open keeps the general sentence. Unpairing takes the address and the key back.
 - A tap opens the session, or puts the words of a job that was not delivered back into the field. A tap before the

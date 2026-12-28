@@ -24,7 +24,9 @@ struct VegaApp: App {
 
     private func phaseChanged() {
         switch scenePhase {
-        case .active: conversation?.enteredForeground()
+        case .active:
+            conversation?.enteredForeground()
+            Task { await PhoneNotices.shared.ask() }
         case .background: conversation?.enteredBackground()
         default: break
         }

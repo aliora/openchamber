@@ -566,19 +566,15 @@ final class VegaUITests: XCTestCase {
 
         try show("notices")
         defer { try? show("fresh") }
-        allow()
         openSettings()
-        app.buttons["Bildirimler"].tap()
+        XCTAssert(app.staticTexts["Bildirim izni açık"].waitForExistence(timeout: 5))
         let started = app.switches["scheduledStarted"]
-        XCTAssert(app.navigationBars["Bildirimler"].waitForExistence(timeout: 5))
         sleep(1)
         shoot("\(name)-bildirimler")
         for _ in 0..<4 where !started.isHittable { app.swipeUp() }
         XCTAssertEqual(started.value as? String, "0")
         started.switches.firstMatch.tap()
         wait(for: [expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: started)], timeout: 5)
-        app.navigationBars.buttons.firstMatch.tap()
-        app.buttons["Kapat"].tap()
 
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let notice = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Ödeme ekranı düzeni'")).firstMatch
@@ -627,7 +623,6 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
         try show("notices")
         defer { try? show("fresh") }
-        allow()
         try show("sessionPermission")
         let session = row("Ödeme ekranı düzeni"), kept = line("Üç dosya değişti"), news = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sen yokken bitti'"))
         tab("Oturumlar").tap()
@@ -1113,7 +1108,7 @@ final class VegaUITests: XCTestCase {
         scroll(to: elsewhere)
         elsewhere.tap()
         XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["Ayarlar ve makineler"].exists)
+        XCTAssertFalse(app.buttons["Bütün sohbetler"].exists)
         sleep(1)
         shoot("\(name)-menu-gecis")
 
@@ -1126,8 +1121,7 @@ final class VegaUITests: XCTestCase {
         shoot("\(name)-menu-vegaya-sor")
         openSettings()
         sleep(1)
-        shoot("\(name)-menu-ayarlar")
-        app.buttons["Kapat"].tap()
+        shoot("\(name)-ayarlar")
 
         // The stored list is there before the computer answers.
         try show("sessions")
@@ -1148,34 +1142,34 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
         try show("newServer")
         try show("sub")
-        let settings = app.buttons["Ayarlar ve makineler"]
+        let menu = app.buttons["Bütün sohbetler"]
         pull(from: 0.0)
-        XCTAssert(settings.waitForExistence(timeout: 3))
+        XCTAssert(menu.waitForExistence(timeout: 3))
         app.collectionViews.firstMatch.swipeLeft()
-        XCTAssert(settings.waitForNonExistence(timeout: 3))
+        XCTAssert(menu.waitForNonExistence(timeout: 3))
         openFinishedSubsession()
         XCTAssert(line("Üç dosya değişti, testlerin hepsi geçti.").waitForExistence(timeout: 10))
         pull(from: 0.3)
-        XCTAssertFalse(settings.waitForExistence(timeout: 2))
+        XCTAssertFalse(menu.waitForExistence(timeout: 2))
         find(app.buttons["3 adım · 0:09"])
         find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'OdemeEkrani.swift farkı'")).firstMatch)
         XCTAssert(app.navigationBars["OdemeEkrani.swift"].waitForExistence(timeout: 5))
         app.scrollViews.firstMatch.swipeLeft()
         pull(from: 0.2)
-        XCTAssertFalse(settings.waitForExistence(timeout: 2))
+        XCTAssertFalse(menu.waitForExistence(timeout: 2))
         XCTAssert(app.navigationBars["OdemeEkrani.swift"].exists)
         app.buttons["Kapat"].tap()
         pull(from: 0.0)
-        XCTAssert(settings.waitForExistence(timeout: 3))
+        XCTAssert(menu.waitForExistence(timeout: 3))
         app.collectionViews.firstMatch.swipeLeft()
-        XCTAssert(settings.waitForNonExistence(timeout: 3))
+        XCTAssert(menu.waitForNonExistence(timeout: 3))
 
         // From a sub-session the same pull goes back.
         find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tasarım yardımcısı'")).firstMatch)
         XCTAssert(line("Altı puntoda karar kıldım.").waitForExistence(timeout: 10))
         pull(from: 0.0)
         XCTAssert(line("Üç dosya değişti, testlerin hepsi geçti.").waitForExistence(timeout: 10))
-        XCTAssertFalse(settings.exists)
+        XCTAssertFalse(menu.exists)
     }
 
     /// The call goes on while the menu and a session are opened, and its mark leads back to it.
@@ -1430,12 +1424,15 @@ final class VegaUITests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         for _ in 0..<2 {
             let button = springboard.alerts.buttons.matching(NSPredicate(format: "label IN {'İzin Ver', 'Allow', 'Tamam', 'OK'}")).firstMatch
-            if button.waitForExistence(timeout: 3) { button.tap() }
+            guard button.waitForExistence(timeout: 3) else { return }
+            button.tap()
         }
     }
 
     private func pair(_ link: String) {
         try? show("fresh")
+        // The first launch asks about notices, over the pairing page.
+        allow()
         let field = app.textFields["pairing-link"]
         if !field.waitForExistence(timeout: 5) { unpair() }
         XCTAssert(field.waitForExistence(timeout: 5))
@@ -1471,14 +1468,13 @@ final class VegaUITests: XCTestCase {
 
     private func openMenu() {
         app.buttons["Menü"].firstMatch.tap()
-        XCTAssert(app.buttons["Ayarlar ve makineler"].waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["Bütün sohbetler"].waitForExistence(timeout: 5))
         sleep(1)
     }
 
     private func openSettings() {
-        openMenu()
-        app.buttons["Ayarlar ve makineler"].tap()
-        XCTAssert(app.navigationBars["Ayarlar ve makineler"].waitForExistence(timeout: 5))
+        tab("Ayarlar").tap()
+        XCTAssert(app.staticTexts["Ayarlar"].waitForExistence(timeout: 5))
     }
 
     /// The menu's first line is Vega's own talk.

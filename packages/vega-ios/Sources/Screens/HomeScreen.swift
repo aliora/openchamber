@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The two main pages, with a session opened over them as a full screen and the menu over everything.
+/// The three main pages, with a session opened over them as a full screen and the menu over everything.
 struct HomeScreen: View {
     @Bindable var conversation: Conversation
     let onUnpair: () -> Void
@@ -31,6 +31,9 @@ struct HomeScreen: View {
                     SessionsPage(conversation: conversation, onMenu: openMenu)
                 }
                 .badge(conversation.workCount.waiting)
+                Tab("Ayarlar", systemImage: "gearshape", value: HomePage.settings) {
+                    SettingsPage(conversation: conversation, onMenu: openMenu, onUnpair: onUnpair)
+                }
             }
             .toolbarVisibility(.hidden, for: .navigationBar)
             .navigationDestination(for: SessionChat.self) { chat in
@@ -39,13 +42,12 @@ struct HomeScreen: View {
         }
         // In a sub-session the same pull is the way back.
         .sideMenu(isOpen: $isMenuOpen, canBePulled: conversation.sessions.count < 2) {
-            SideMenu(conversation: conversation, onChats: { sheet = .chats }, onSettings: { sheet = .settings }) { isMenuOpen = false }
+            SideMenu(conversation: conversation, onChats: { sheet = .chats }) { isMenuOpen = false }
         }
         .sheet(item: shownSheet) { sheet in
             switch sheet {
             case .chats: ChatsSheet(conversation: conversation)
             case .newSession(let start): NewSessionSheet(start: start, conversation: conversation)
-            case .settings: SettingsSheet(conversation: conversation, onUnpair: onUnpair)
             case .panel(let panel): SessionPanelSheet(panel: panel, conversation: conversation)
             }
         }
@@ -60,12 +62,11 @@ struct HomeScreen: View {
 }
 
 private enum HomeSheet: Identifiable {
-    case chats, settings, panel(SessionPanel), newSession(NewSession)
+    case chats, panel(SessionPanel), newSession(NewSession)
 
     var id: String {
         switch self {
         case .chats: "chats"
-        case .settings: "settings"
         case .newSession: "new"
         case .panel(let panel): "\(panel.place)"
         }

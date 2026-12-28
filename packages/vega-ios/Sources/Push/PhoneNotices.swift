@@ -11,13 +11,18 @@ final class PhoneNotices: NSObject {
         case open, deny, reply
     }
 
+    enum Access {
+        case notAsked, denied, allowed
+    }
+
     static let shared = PhoneNotices()
 
     /// Kept until the app is ready to go there, also when the tap started it.
     var tapped: SealedNotice.Target?
     /// Why no notice reaches this phone.
     private(set) var problem: String?
-    private(set) var isDenied = false
+    /// Nothing until iOS has told it.
+    private(set) var access: Access?
 
     @ObservationIgnored private var post: Post?
     @ObservationIgnored private var registeredToken: String?
@@ -47,19 +52,27 @@ final class PhoneNotices: NSObject {
 
     // MARK: - This phone's address
 
-    /// Asks the owner once, then tells the computer where to send.
-    func register(through post: @escaping Post) async {
-        self.post = post
+    /// iOS puts the question to the owner only the first time; later this reads what was chosen.
+    func ask() async {
         let center = UNUserNotificationCenter.current()
         if await center.notificationSettings().authorizationStatus == .notDetermined {
+            access = .notAsked
             _ = try? await center.requestAuthorization(options: [.alert, .sound])
         }
-        await refreshAccess()
-        if !isDenied { UIApplication.shared.registerForRemoteNotifications() }
+        let wasClosed = access == .denied || access == .notAsked
+        access = switch await center.notificationSettings().authorizationStatus {
+        case .notDetermined: .notAsked
+        case .denied: .denied
+        default: .allowed
+        }
+        if wasClosed, access == .allowed, post != nil { UIApplication.shared.registerForRemoteNotifications() }
     }
 
-    func refreshAccess() async {
-        isDenied = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
+    /// Tells the computer where to send.
+    func register(through post: @escaping Post) async {
+        await ask()
+        self.post = post
+        if access == .allowed { UIApplication.shared.registerForRemoteNotifications() }
     }
 
     func received(_ deviceToken: Data) {
