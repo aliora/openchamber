@@ -4,6 +4,7 @@ const GROUP_MS = 2000;
 const RECENT_MS = 3 * 60 * 60 * 1000;
 const MAX_SESSIONS = 30;
 const STATUSES = { running: 'running', 'waiting-input': 'waiting', 'waiting-permission': 'waiting', failed: 'error' };
+const ASKS = { 'waiting-input': 'answer', 'waiting-permission': 'approval' };
 const ORDER = ['running', 'waiting', 'error', 'done'];
 const statusOf = (row) => STATUSES[row.state] ?? 'done';
 const titleOf = (row) => cardTitle(row.title) || 'Adsız oturum';
@@ -12,14 +13,14 @@ const CHANGES = /^(?:session\.(?:created|updated|renamed|archived|unarchived|del
 /** Whether an event can change a list of sessions: which there are, their names or what they do. */
 export const changesSessionList = (type) => CHANGES.test(type);
 
-/** A session's name and status as every screen of the app shows them. */
-export const describeRow = (row) => ({ title: titleOf(row), status: statusOf(row), updatedAt: row.updatedAt });
+/** A session's name and status, and what it waits for, as every screen of the app shows them. */
+export const describeRow = (row) => ({ title: titleOf(row), status: statusOf(row), asks: ASKS[row.state], updatedAt: row.updatedAt });
 
 /**
  * The sessions of every machine for a client that lists them: those at work, those that wait or failed, what ended
  * in the last hours, and the parents of all these. Events only ask for a new reading; state comes from the hosts.
  */
-export function createSessionList({ hosts, publish, isHidden, isWatched, now = Date.now, timers = globalThis, logger = console }) {
+export function createSessionList({ hosts, publish, logoOf, isHidden, isWatched, now = Date.now, timers = globalThis, logger = console }) {
   const steps = new Map();
   const rowsByHost = new Map();
   const readings = new Map();
@@ -39,22 +40,16 @@ export function createSessionList({ hosts, publish, isHidden, isWatched, now = D
     const kept = new Set(picked);
     for (const row of kept) if (byId.has(row.parentID)) kept.add(byId.get(row.parentID));
     return [...kept].map((row) => {
-      const status = statusOf(row);
-      return {
-        id: row.id,
-        title: titleOf(row),
-        status,
-        parentID: byId.has(row.parentID) ? row.parentID : undefined,
-        step: status === 'done' ? undefined : steps.get(`${hostId}:${row.id}`),
-        updatedAt: row.updatedAt,
-      };
+      const described = describeRow(row);
+      const step = described.status === 'done' ? undefined : steps.get(`${hostId}:${row.id}`);
+      return { id: row.id, ...described, parentID: byId.has(row.parentID) ? row.parentID : undefined, step: step?.text, stepKind: step?.kind };
     });
   };
 
   const publishIfChanged = () => {
     listed = hosts.list().filter(({ id }) => rowsByHost.has(id)).map(({ id, label }) => {
       const rows = rowsByHost.get(id);
-      return { id, label, online: Boolean(rows), sessions: shown(id, rows ?? []) };
+      return { id, label, logo: logoOf({ id, label }), online: Boolean(rows), sessions: shown(id, rows ?? []) };
     });
     const next = JSON.stringify(listed);
     if (next === sent) return;
@@ -96,12 +91,13 @@ export function createSessionList({ hosts, publish, isHidden, isWatched, now = D
     refreshHost: (hostId) => refresh(new Set([hostId])),
     hostChanged: schedule,
     current: () => listed,
+    logosChanged: publishIfChanged,
     onEvent(hostId, { type }) {
       if (changesSessionList(type)) schedule(hostId);
     },
-    toolCalled(hostId, sessionId, text) {
+    toolCalled(hostId, sessionId, text, kind) {
       if (!text) return;
-      steps.set(`${hostId}:${sessionId}`, text);
+      steps.set(`${hostId}:${sessionId}`, { text, kind });
       schedule(hostId);
     },
     dispose() {

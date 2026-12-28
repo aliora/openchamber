@@ -6,6 +6,9 @@ const stringList = z.array(z.string().max(80)).max(20).catch([]);
 // The project and region go into the Vertex hostname and model path, so only Google Cloud id characters pass.
 const cloudId = z.string().regex(/^[a-z0-9-]{1,63}$/);
 
+// OpenChamber's own settings; the client that draws a logo knows which ones exist.
+const textByKey = z.record(z.string(), z.string().max(128).catch('')).catch({}).default({});
+
 const ELEVENLABS_VOICE_ID = /^[A-Za-z0-9]{8,64}$/;
 // One of the voices every ElevenLabs plan may use, the free one included.
 const DEFAULT_ELEVENLABS_VOICE = 'EXAVITQu4vr4xnSDxMaL';
@@ -34,6 +37,8 @@ const vegaSettingsSchema = z.object({
   vegaSttPrimary: z.enum(STT_PRIMARY_ENGINES).catch('gemini-3.5-flash').default('gemini-3.5-flash'),
   vegaSttFallback: z.enum(STT_FALLBACK_ENGINES).catch('whisper-base').default('whisper-base'),
   vegaSttHints: z.array(z.string().max(80)).max(20).catch(DEFAULT_STT_HINTS).default(DEFAULT_STT_HINTS),
+  hostLogos: textByKey,
+  hostLabels: textByKey,
 });
 
 export function readVegaSettings(settings) {
@@ -60,5 +65,7 @@ export function readVegaSettings(settings) {
     sttFallback: parsed.vegaSttFallback,
     sttHints: parsed.vegaSttHints,
     knownNames: parsed.vegaKnownNames,
+    hostLogos: parsed.hostLogos,
+    hostLabels: parsed.hostLabels,
   };
 }

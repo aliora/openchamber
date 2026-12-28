@@ -33,6 +33,7 @@ import { READ_TOOL_NAMES, createReadTools } from './read-tools.js';
 import { createOpenSessions } from './open-sessions.js';
 import { createPhoneNotices } from './phone-notices.js';
 import { createSessionCatalog } from './session-catalog.js';
+import { createMachineLogos } from './machine-logos.js';
 import { createSessionList, describeRow } from './session-list.js';
 import { createSessionMarks } from './session-marks.js';
 import { createComposerWatch } from './composer-watch.js';
@@ -2612,8 +2613,10 @@ export function createBroker({
   });
   const sessionsMessage = (list) => ({ type: 'sessions', hosts: list });
   const isHiddenSession = (hostId, sessionId) => vegaHome.isHome(hostId, sessionId) || (hostId === LOCAL_HOST_ID && ownSessionIds().includes(sessionId));
+  const machineLogos = createMachineLogos({ hosts, settings, onChange: () => logosChanged(), logger });
   const sessionList = createSessionList({
     hosts,
+    logoOf: machineLogos.logoOf,
     publish: (list) => broadcastWork(sessionsMessage(list)),
     isHidden: isHiddenSession,
     isWatched: () => [...clients.values()].some(({ work }) => work),
@@ -2895,6 +2898,7 @@ export function createBroker({
   const sessionCatalog = createSessionCatalog({
     hosts,
     send,
+    logoOf: machineLogos.logoOf,
     // The brains' own sessions are the chats of Vega, which the phone lists by themselves.
     isHidden: (hostId, sessionId) => isHiddenSession(hostId, sessionId) || Boolean(brainChat(hostId, sessionId)),
     // The session's own setting counts; without one, what an older app silenced on this machine alone.
@@ -2904,6 +2908,11 @@ export function createBroker({
     timers,
     logger,
   });
+
+  const logosChanged = () => {
+    sessionList.logosChanged();
+    sessionCatalog.logosChanged();
+  };
 
   /** A session silenced or heard again in any OpenChamber window is so on the phone too. */
   const followMute = (hostId, { type, data = {} }) => {
@@ -3160,7 +3169,7 @@ export function createBroker({
     stepTools.delete(toolKey);
     const page = isRenderTool(toolName) ? pageFromCall(input) : null;
     const waits = Boolean(page?.waits);
-    return { waits, pageTitle: page?.title, text: waits ? PAGE_QUESTION_STEP : stepText(toolName, input ?? {}, hosts.list()) };
+    return { waits, pageTitle: page?.title, kind: activityKind(toolName), text: waits ? PAGE_QUESTION_STEP : stepText(toolName, input ?? {}, hosts.list()) };
   };
 
   /** Keeps the cards and the session list in step with one session; `key` names work other than the brain's own. */
@@ -3175,8 +3184,8 @@ export function createBroker({
         stepTools.set(toolKey, data.name);
         return;
       case 'session.tool.called': {
-        const { text, waits, pageTitle } = plainStep(toolKey, data.input);
-        sessionList.toolCalled(hostId, sessionId, text);
+        const { text, kind, waits, pageTitle } = plainStep(toolKey, data.input);
+        sessionList.toolCalled(hostId, sessionId, text, kind);
         if (waits && !isHiddenSession(hostId, sessionId)) phoneNotices?.pageWaiting(hostId, sessionId, toolKey, maskSecrets(pageTitle));
         if (isBrain) desk.cards.toolStarted(toolKey, text, { waits });
         else desk.cards.jobToolStarted(key, toolKey, text);
@@ -3501,6 +3510,9 @@ export function createBroker({
         return;
       case 'session.step':
         void panelFor(ws).readStep(message).then((detail) => send(ws, detail));
+        return;
+      case 'session.older':
+        void panelFor(ws).readOlder(message).then((page) => send(ws, page));
         return;
       case 'session.image':
         void panelFor(ws).readImage(message).then((image) => send(ws, image));
@@ -4099,7 +4111,11 @@ export function createBroker({
     handleToolCall,
     onHubEvent,
     refreshHostJobs,
-    hostConnected: (hostId) => phoneNotices?.connected(hostId),
+    hostConnected(hostId) {
+      phoneNotices?.connected(hostId);
+      machineLogos.hostConnected(hostId);
+    },
+    logosChanged,
     hostLost(hostId) {
       sessionList.hostChanged(hostId);
       sessionCatalog.hostChanged(hostId);

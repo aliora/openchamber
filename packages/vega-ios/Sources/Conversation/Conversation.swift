@@ -411,6 +411,11 @@ final class Conversation {
     /// What the list of sessions shows.
     var machines: [SessionHost] { directory.hasEverySession ? directory.machines.withSteps(of: hosts) : hosts }
 
+    /// The machine of a session, also when only the session's own words name it.
+    func machine(_ id: String, label: String?) -> SessionMachine? {
+        machines.first { $0.id == id }?.machine ?? label.map { SessionMachine(id: id, label: $0) }
+    }
+
     private func sessionsChanged(_ hosts: [SessionHost]) {
         let before = panel.flatMap { row($0.place) }
         self.hosts = hosts

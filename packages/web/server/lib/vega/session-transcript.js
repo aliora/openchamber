@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 import { describeFailure } from './errors.js';
 import { stepRow } from './session-steps.js';
 
@@ -156,23 +158,64 @@ const newestThatFit = (messages) => {
   return kept;
 };
 
+/** Where the history goes on: the machine's page `cursor`, after its record `before`. A client only hands it back. */
+const placeToken = (place) => Buffer.from(JSON.stringify(place)).toString('base64url');
+
+const lost = () => Object.assign(new Error('the place in the history is gone'), { isLost: true });
+
+const placeSchema = z.object({ cursor: z.string().nullish(), before: z.string().nullish() });
+
+const placeOf = (token) => {
+  try {
+    const place = placeSchema.parse(JSON.parse(Buffer.from(String(token), 'base64url').toString()));
+    if (place.cursor || place.before) return place;
+  } catch {
+    // Said below, in the same words as for a place that names nothing.
+  }
+  throw lost();
+};
+
+/** The history backwards from a place, as the messages that fit, and the place of the ones before them. */
+async function readBack(hosts, hostId, sessionId, describe, engine, options, place = {}) {
+  const route = `/api/session/${encodeURIComponent(sessionId)}/message?limit=${PAGE_RECORDS}`;
+  const pageOf = new Map();
+  const records = [];
+  let messages = [];
+  let cursor = place.cursor ?? null;
+  let before = place.before ?? null;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const at = cursor;
+    const { data = [], cursor: next } = await hosts.getJson(hostId, at ? `${route}&cursor=${encodeURIComponent(at)}` : route);
+    cursor = next?.next ?? null;
+    const found = before === null ? -1 : data.findIndex(({ id }) => id === before);
+    if (before === null || found >= 0) {
+      const wanted = data.slice(found + 1);
+      before = null;
+      for (const { id } of wanted) pageOf.set(id, at);
+      records.unshift(...wanted.toReversed().map((record) => digest(record, describe, engine, options.rich)));
+      messages = assemble(records, describe, options);
+    }
+    if (!cursor || messages.length > MAX_MESSAGES) break;
+  }
+  if (before !== null) throw lost();
+  const kept = newestThatFit(messages);
+  const oldest = kept[0]?.id;
+  const isWhole = kept.length === messages.length;
+  // The messages left out are read again from the page that holds the oldest one kept.
+  const older = isWhole ? cursor && placeToken({ cursor }) : placeToken({ cursor: pageOf.get(oldest), before: oldest });
+  return { records, chat: { messages: kept, hasOlder: Boolean(older), ...(older && { older }) } };
+}
+
 /**
  * The last messages of both sides from the session's own machine, and whether older ones exist. `turn` is what the
  * newest answer was made of, for the words that follow it.
  */
 export async function readTranscript(hosts, hostId, sessionId, describe, engine, options = {}) {
-  const route = `/api/session/${encodeURIComponent(sessionId)}/message?limit=${PAGE_RECORDS}`;
-  const records = [];
-  let messages = [];
-  let cursor = null;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const { data = [], cursor: next } = await hosts.getJson(hostId, cursor ? `${route}&cursor=${encodeURIComponent(cursor)}` : route);
-    records.unshift(...data.toReversed().map((record) => digest(record, describe, engine, options.rich)));
-    messages = assemble(records, describe, options);
-    cursor = next?.next ?? null;
-    if (!cursor || messages.length > MAX_MESSAGES) break;
-  }
-  const kept = newestThatFit(messages);
+  const { records, chat } = await readBack(hosts, hostId, sessionId, describe, engine, options);
   const start = Math.max(0, records.findLastIndex(({ type }) => type === 'user'));
-  return { messages: kept, hasOlder: Boolean(cursor) || kept.length < messages.length, turn: records.slice(start) };
+  return { ...chat, turn: records.slice(start) };
 }
+
+/** The messages before the ones a client has, from the `older` they came with. */
+export const readOlder = async (hosts, hostId, sessionId, describe, engine, older) =>
+  (await readBack(hosts, hostId, sessionId, describe, engine, { rich: true }, placeOf(older))).chat;

@@ -1,13 +1,14 @@
 import { describeFailure } from './errors.js';
 import { archivableIds, readSessionRecords, subtreeOf } from './session-records.js';
 import { stepDetail } from './session-steps.js';
-import { readTranscript } from './session-transcript.js';
+import { readOlder, readTranscript } from './session-transcript.js';
 
 const MAX_LINES = 3;
 const MAX_LINE_CHARS = 600;
 const GONE_LINE = 'Bu istek başka yerden cevaplanmış ya da süresi dolmuş.';
 const MISSING_LINE = 'Bu oturum artık yok.';
 const LOST_AFTER_MS = 10_000;
+const OLDER_GONE_LINE = 'Eski mesajlar okunamadı. Oturumu kapatıp yeniden aç.';
 const STEP_GONE_LINE = 'Bu adım artık okunamıyor.';
 const MESSAGE_ID = /^msg_[0-9A-Za-z]{1,64}$/;
 
@@ -77,8 +78,9 @@ export function createSessionPanel({ hosts, rowOf, describe, reply, device, show
     const { hostId, sessionId, messageId } = message;
     const base = { type, hostId, sessionId, messageId, ...Object.fromEntries(keys.map((key) => [key, message[key]])) };
     try {
-      if (!(await findRow(message))) return { ...base, ok: false, message: MISSING_LINE };
-      return { ...base, ok: true, ...(await work(message)) };
+      const row = await findRow(message);
+      if (!row) return { ...base, ok: false, message: MISSING_LINE };
+      return { ...base, ok: true, ...(await work(message, row)) };
     } catch (error) {
       return { ...base, ok: false, message: error.isShown ? error.message : describeFailure(error.message, { hostLabel: labelOf(hostId) }).line };
     }
@@ -92,6 +94,12 @@ export function createSessionPanel({ hosts, rowOf, describe, reply, device, show
     if (!detail) throw shown(STEP_GONE_LINE);
     return detail;
   });
+
+  /** The messages before the ones the phone has, as many at a time as a session opens with. */
+  const readBefore = ask('session.older', ['from'], ({ hostId, sessionId, from }, { engine }) =>
+    readOlder(hosts, hostId, sessionId, describe, engine, from).catch((error) => {
+      throw error.isLost || error.tag === 'InvalidCursorError' ? shown(OLDER_GONE_LINE) : error;
+    }));
 
   /** A picture sent with a prompt or named in an answer, as a file of Vega's own media. */
   const readImage = ask('session.image', ['n'], async (message) => {
@@ -171,6 +179,7 @@ export function createSessionPanel({ hosts, rowOf, describe, reply, device, show
     readChat,
     away,
     readStep,
+    readOlder: readBefore,
     readImage,
     send: (message) => act('send', message, send),
     stop: (message) => act('stop', message, stop),

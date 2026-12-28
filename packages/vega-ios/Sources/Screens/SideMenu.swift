@@ -96,34 +96,54 @@ private struct EdgePull: UIGestureRecognizerRepresentable {
     }
 }
 
-/// Vega's chats, and every session of every machine.
+/// Vega's chats, the sessions that wait and the last ones, and the way to all of them.
 struct SideMenu: View {
     let conversation: Conversation
     let onChats: () -> Void
     let onClose: () -> Void
+    @State private var question: SessionQuestion?
+    @State private var elsewhere: String?
 
     private static let recentChats = 4
+    private static let recentSessions = 5
 
     var body: some View {
-        SessionListView(conversation: conversation, onOpen: onClose) {
-            Section {
-                if let chats = conversation.chats {
-                    ForEach(chats.filter { !$0.archived }.prefix(Self.recentChats)) { chat in
-                        let isActive = chat.id == conversation.activeChat?.id
-                        Button { open(chat) } label: { ChatLine(chat: chat, isActive: isActive, isShort: true) }
-                    }
-                    Button("Bütün sohbetler", systemImage: "ellipsis.bubble") { leave(for: onChats) }.foregroundStyle(.secondary)
-                } else {
-                    Button("Vega", systemImage: "waveform") {
-                        conversation.goTo(.vega)
-                        onClose()
-                    }
-                }
-            } header: {
-                Text("Vega").font(.headline).foregroundStyle(Color.primary)
+        let list = SessionList(conversation.machines, older: Self.recentSessions)
+        let waiting = list.lines(.waiting)
+        List {
+            chats.tint(.primary)
+            if !waiting.isEmpty {
+                ListHeading(title: SessionList.Group.waiting.title, symbol: SessionList.Group.waiting.symbol, isUrgent: true)
+                ForEach(waiting) { row($0, .waiting) }
             }
-            .tint(.primary)
+            ListHeading(title: "Son oturumlar", symbol: "clock")
+            ForEach(list.recent(Self.recentSessions)) { row($0, nil) }
+            Button("Bütün oturumlar", systemImage: "rectangle.stack") { leave { conversation.goTo(.sessions) } }.foregroundStyle(Color.quiet).plainRow()
         }
+        .listStyle(.plain)
+        .scrollEdgeEffectStyle(.hard, for: .top)
+        .environment(\.defaultMinListRowHeight, 44)
+        .asksAboutSession($question, conversation: conversation)
+        .opensInOpenChamber($elsewhere)
+        .onAppear(perform: conversation.directory.appeared)
+        .onDisappear(perform: conversation.directory.disappeared)
+    }
+
+    @ViewBuilder private var chats: some View {
+        if let chats = conversation.chats {
+            ListHeading(title: "Vega", symbol: "waveform")
+            ForEach(chats.filter { !$0.archived }.prefix(Self.recentChats)) { chat in
+                let isActive = chat.id == conversation.activeChat?.id
+                Button { open(chat) } label: { ChatLine(chat: chat, isActive: isActive, isShort: true) }.plainRow(vertical: 8)
+            }
+            Button("Bütün sohbetler", systemImage: "ellipsis.bubble") { leave(for: onChats) }.foregroundStyle(Color.quiet).plainRow()
+        } else {
+            Button("Vega", systemImage: "waveform") { leave { conversation.goTo(.vega) } }.plainRow()
+        }
+    }
+
+    private func row(_ line: SessionList.Line, _ group: SessionList.Group?) -> some View {
+        SessionListRow(conversation: conversation, line: line, group: group, question: $question, elsewhere: $elsewhere, onOpen: onClose)
     }
 
     private func open(_ chat: ChatRow) {

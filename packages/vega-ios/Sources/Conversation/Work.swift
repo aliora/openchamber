@@ -69,7 +69,11 @@ struct SessionRow: Codable, Equatable, Identifiable {
     var title: String
     var status: WorkStatus
     var parentID: String?
+    /// What it waits for, `approval` or `answer`.
+    var asks: String?
     var step: String?
+    /// `read`, `write`, `command`, `search`, `web`, `agent` or `other`.
+    var stepKind: String?
     var updatedAt: Double
     /// From here on only in the list of every session.
     var project: String?
@@ -82,6 +86,8 @@ struct SessionRow: Codable, Equatable, Identifiable {
 struct SessionHost: Codable, Equatable, Identifiable {
     let id: String
     var label: String
+    /// The picture its owner chose in OpenChamber: `icon:<name>`, `letter`, `dot:<color>` or `default`.
+    var logo: String?
     var online: Bool
     var sessions: [SessionRow]
     /// When the machine itself last gave the list, in ms of the server's clock.

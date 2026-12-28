@@ -3,43 +3,97 @@ import Testing
 @testable import Vega
 
 struct SessionListTests {
-    private let host = SessionHost(id: "h", label: "Ev", online: true, sessions: [
-        session("old", .done, at: 1), session("new", .done, at: 9), session("root", at: 2), session("child", parent: "root"), session("finished", .done, parent: "root"),
-        session("ask", .waiting), session("below", parent: "ask"), session("orphan", .done, parent: "gone", at: 5),
-    ])
+    /// Monday, 28 December 2026, noon.
+    private static let calendar = { var calendar = Calendar(identifier: .gregorian); calendar.timeZone = .gmt; return calendar }()
+    private static let now = Date(timeIntervalSince1970: 1_798_459_200)
+    private static func at(_ hoursAgo: Double) -> Double { (now.timeIntervalSince1970 - hoursAgo * 3600) * 1000 }
 
-    @Test func whatWaitsStandsAboveTheMachinesWithItsOwn() {
-        let list = SessionList([host])
-        #expect(list.waiting.map(\.row.id) == ["ask", "below"] && list.waiting.map(\.depth) == [0, 1])
-        #expect(list.machines[0].lines.allSatisfy { !["ask", "below"].contains($0.row.id) })
+    private func list(_ rows: [SessionRow], machine: String? = nil, search: String = "", older: Int = 0) -> SessionList {
+        list([SessionHost(id: "h", label: "Ev", online: true, sessions: rows)], machine: machine, search: search, older: older)
     }
 
-    @Test func whatRunsComesFirstAndSubSessionsStandUnderTheirParent() {
-        let machine = SessionList([host]).machines[0]
-        #expect(machine.lines.map(\.row.id) == ["root", "child", "new", "orphan", "old"])
-        #expect(machine.lines.map(\.depth) == [0, 1, 0, 0, 0] && machine.count == 5)
+    private func list(_ hosts: [SessionHost], machine: String? = nil, search: String = "", older: Int = 0) -> SessionList {
+        SessionList(hosts, machine: machine, search: search, older: older, now: Self.now, calendar: Self.calendar)
     }
 
-    @Test func finishedSubSessionsStayClosedUntilAskedFor() {
-        #expect(SessionList([host]).machines[0].lines[0].finished == 1)
-        let opened = SessionList([host], opened: [SessionPlace(hostId: "h", sessionId: "root")])
-        #expect(opened.machines[0].lines.prefix(3).map(\.row.id) == ["root", "child", "finished"])
+    private func ids(_ list: SessionList, _ group: SessionList.Group) -> [String] { list.lines(group).map(\.row.id) }
+
+    @Test func theMachinesShareOneListByDay() {
+        let hosts = [
+            SessionHost(id: "a", label: "A", online: true, sessions: [session("noon", .done, at: Self.at(1)), session("evening", .done, at: Self.at(13)), session("old", .done, at: Self.at(24 * 7))]),
+            SessionHost(id: "b", label: "B", online: false, sessions: [session("midnight", .done, at: Self.at(12)), session("ahead", .done, at: Self.at(-30)), session("tuesday", .done, at: Self.at(24 * 6 + 12)), session("ask", .waiting, at: Self.at(99))]),
+        ]
+        let all = list(hosts)
+        #expect(all.parts.map(\.group) == [.waiting, .today, .yesterday, .week])
+        #expect(ids(all, .today) == ["ahead", "noon", "midnight"] && ids(all, .yesterday) == ["evening"] && ids(all, .week) == ["tuesday"])
+        #expect(all.hidden == 1 && all.lines(.today).map(\.isOnline) == [false, true, false])
+        #expect(ids(list(hosts, machine: "a"), .today) == ["noon"] && list(hosts, machine: "a").lines(.waiting).isEmpty)
     }
 
-    @Test func aWaitingSubSessionIsNamedOnceAndItsParentStays() {
-        let list = SessionList([SessionHost(id: "h", label: "Ev", online: true, sessions: [session("root", .waiting), session("child", .waiting, parent: "root")])])
-        #expect(list.waiting.map(\.row.id) == ["child"] && list.machines[0].lines.map(\.row.id) == ["root"])
+    @Test func whatIsOlderOpensInPieces() {
+        let rows = (0..<120).map { session("s\($0)", .done, at: Self.at(24 * 8 + Double($0))) }
+        #expect(list(rows).parts.isEmpty && list(rows).hidden == 120 && !list(rows).isEmpty)
+        let some = list(rows, older: 50)
+        #expect(some.lines(.older).count == 50 && some.hidden == 70 && some.lines(.older)[0].row.id == "s0")
+        #expect(list(rows, older: 150).hidden == 0)
     }
 
-    @Test func aSearchFindsTitlesAndProjectsWithoutTurkishLetters() {
-        var row = session("x", .done, parent: "root")
-        (row.title, row.project) = ("Işık ayarı", "salon")
-        let hosts = [SessionHost(id: "a", label: "A", online: true, sessions: [session("root", .done), row]), SessionHost(id: "b", label: "B", online: true, sessions: [])]
-        for search in ["isik", "SALON", " ışık "] {
-            let list = SessionList(hosts, search: search)
-            #expect(list.machines.map(\.id) == ["a"] && list.machines[0].lines.map(\.row.id) == ["x"])
+    @Test func aSubSessionIsToldByItsParent() {
+        let rows = [
+            session("root", .done, at: Self.at(200)), session("child", parent: "root"), session("grandchild", parent: "child"), session("finished", .done, parent: "root"),
+            session("quiet", .done, at: Self.at(1)), session("over", .done, parent: "quiet"), session("orphan", .done, parent: "gone", at: Self.at(2)),
+        ]
+        let all = list(rows)
+        #expect(ids(all, .running) == ["root"] && all.lines(.running)[0].note?.text == "2 alt iş sürüyor")
+        #expect(ids(all, .today) == ["quiet", "orphan"] && all.lines(.today)[0].note == nil)
+    }
+
+    @Test func parentsInACircleDoNotHangTheList() {
+        #expect(list([session("a", parent: "b"), session("b", parent: "a"), session("c", at: Self.at(1))]).lines(.running).map(\.row.id) == ["c"])
+    }
+
+    @Test func aWaitingSubSessionStandsOnItsOwnRow() {
+        let all = list([session("root", .waiting), session("child", .waiting, parent: "root")])
+        #expect(ids(all, .waiting) == ["child"] && ids(all, .running) == ["root"])
+        #expect(all.lines(.running)[0].note?.text == "Alt iş seni bekliyor")
+    }
+
+    @Test func aRowSaysWhatItDoesOrWhatItWaitsFor() {
+        func note(_ status: WorkStatus, _ change: (inout SessionRow) -> Void = { _ in }) -> SessionList.Line.Note? {
+            var row = session("x", status, at: Self.at(1))
+            change(&row)
+            return list([row]).parts[0].lines[0].note
         }
-        #expect(SessionList(hosts, search: "yok").isEmpty)
+        #expect(note(.waiting) { $0.asks = "approval" }?.text == "Onayını bekliyor")
+        #expect(note(.waiting) { $0.asks = "answer" }?.text == "Cevabını bekliyor")
+        #expect(note(.waiting)?.text == "Seni bekliyor")
+        #expect(note(.running) { ($0.step, $0.stepKind) = ("Testleri çalıştırıyor", "command") } == .init(text: "Testleri çalıştırıyor", symbol: "terminal"))
+        #expect(note(.running)?.text == "Çalışıyor")
+        #expect(note(.error)?.text == "Yarım kaldı")
+        #expect(note(.done) == nil)
+    }
+
+    @Test func theMenuTakesTheLastOnesThatDoNotWait() {
+        let rows = [session("ask", .waiting, at: Self.at(0)), session("old", .done, at: Self.at(300)), session("run", at: Self.at(5)), session("new", .done, at: Self.at(1))]
+        #expect(list(rows, older: 5).recent(5).map(\.row.id) == ["new", "run", "old"])
+        #expect(list(rows, older: 5).recent(1).map(\.row.id) == ["new"])
+    }
+
+    @Test func aSearchFindsTitlesProjectsAndModelsWithoutTurkishLetters() {
+        var row = session("x", .done, parent: "root", at: Self.at(1))
+        (row.title, row.project, row.model) = ("Işık ayarı", "salon", "Opus")
+        let hosts = [SessionHost(id: "a", label: "A", online: true, sessions: [session("root", .done), row]), SessionHost(id: "b", label: "B", online: true, sessions: [])]
+        for search in ["isik", "SALON", " ışık ", "opus"] {
+            #expect(list(hosts, search: search).parts.flatMap(\.lines).map(\.row.id) == ["x"])
+        }
+        #expect(list(hosts, search: "yok").isEmpty)
+    }
+
+    @Test func aMachineIsDrawnAsItsOwnerChose() {
+        func face(_ logo: String?, id: String = "h", label: String = " ismin") -> SessionMachine.Face { SessionMachine(id: id, label: label, logo: logo).face }
+        #expect(face("icon:laptop") == .icon("laptop") && face("letter") == .letter("İ") && face("dot:blue") == .dot(0x4F8EF7))
+        for unknown in [nil, "default", "icon:rocket", "dot:pink", "dot", "", "yeni:tür"] { #expect(face(unknown) == .icon("server") && face(unknown, id: "local") == .icon("computer")) }
+        #expect(face("letter", label: " ") == .icon("server"))
     }
 
     @Test func aMachineWhoseListIsOnItsWayShowsItsRecentSessions() {

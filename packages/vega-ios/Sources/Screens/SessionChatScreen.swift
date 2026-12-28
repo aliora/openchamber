@@ -97,6 +97,7 @@ struct SessionChatScreen: View {
             Text(chat.title).font(.subheadline.weight(.semibold)).lineLimit(1)
             HStack(spacing: 5) {
                 if isOnline, let detail, detail.failed == nil { Circle().fill(.green).frame(width: 6, height: 6).accessibilityHidden(true) }
+                if let machine = conversation.machine(chat.place.hostId, label: chat.hostLabel) { MachineMark(machine, size: 13, relativeTo: .caption2).foregroundStyle(.secondary) }
                 Text([chat.hostLabel, chat.project].compactMap { $0 }.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
         }

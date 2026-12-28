@@ -373,6 +373,12 @@ export function createVegaRuntime({
       const running = broker ?? (await starting?.catch(() => null));
       return running?.media ?? null;
     },
+    /** Settings were saved; the logos of the machines are the ones a client sees at once. */
+    async settingsChanged(changedKeys) {
+      if (!changedKeys.some((key) => key === 'hostLogos' || key === 'hostLabels')) return;
+      await refreshSettings();
+      broker?.logosChanged();
+    },
     /** The brain's way to the owner's phone; only its own session has it, and only while Vega runs. */
     phone: {
       isAvailable: (sessionId) => Boolean(broker?.phone.isBrain(sessionId)),
