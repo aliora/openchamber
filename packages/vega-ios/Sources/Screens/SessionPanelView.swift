@@ -55,9 +55,9 @@ struct SessionPanelView: View {
 
     @ViewBuilder private var request: some View {
         if let question = panel.question {
-            QuestionCard(item: question, isSent: panel.answeredId == question.id) { onAnswer(question, $0) }.id(question.id)
+            QuestionCard(item: question, isOnline: isOnline, isSent: panel.answeredId == question.id) { onAnswer(question, $0) }.id(question.id)
         } else if let permission = panel.approval.item {
-            PermissionCard(item: permission, approval: panel.approval, asker: permission.jobId == "vega" ? "Vega" : "Bu oturum").id(permission.id)
+            PermissionCard(item: permission, approval: panel.approval, isOnline: isOnline, asker: permission.jobId == "vega" ? "Vega" : "Bu oturum").id(permission.id)
         } else if let pending = detail?.pending, panel.answeredId == pending.id {
             Label { Text("Cevabın iletiliyor") } icon: { ProgressView() }.font(.callout).foregroundStyle(.secondary)
         }

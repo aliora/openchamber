@@ -258,6 +258,8 @@ const sessionMessage = (hostId: string, sessionId: string, answer?: { itemId: st
 const sessionTalk = new Map<string, Said[]>();
 let watched: Muted | null = null;
 let isLineCut = false;
+// How long a session's messages take, as over a slow network.
+let watchDelay = 0;
 const DIFF = [' struct Odeme: View {', '-    let aciklama = "Ödemeniz alındıktan sonra siparişiniz hazırlanmaya başlar"', '+    let aciklama = "Ödemeden sonra hazırlanır"', '+    let satirAraligi: CGFloat = 6 // küçük telefonda iki satıra sığan en geniş aralık bu'];
 const diffLines = Array.from({ length: 120 }, (_, index) => DIFF[index] ?? `${index % 9 ? ' ' : '+'}    satir(${index + 1})`);
 const OUTPUT = Array.from({ length: 4000 }, (_, index) => `✓ ödeme ekranı ${index + 1}. ölçüde iki satıra sığıyor`).join('\n');
@@ -489,7 +491,7 @@ const scenes = {
   notices: () => { reset(); phoneNotices = true; setState('asleep'); showNotices(); },
   // As if the computer had just started, whatever the tests before left behind.
   fresh: () => {
-    [hasChats, isLineCut, phoneNotices, nap, watched, activeChat, hosts] = [true, false, false, null, null, '', []];
+    [hasChats, isLineCut, watchDelay, phoneNotices, nap, watched, activeChat, hosts] = [true, false, 0, false, null, null, '', []];
     [chats, opened, sessionTalk, changed, goneSessions].forEach((known) => known.clear());
     hasComposer = false;
     canCreate = false;
@@ -518,6 +520,19 @@ const scenes = {
   turnEnds: () => { if (watched) return endTurn(watched.sessionId); },
   lineCut: () => { isLineCut = true; phones.forEach((phone) => phone.close()); },
   lineBack: () => { isLineCut = false; },
+  // Something was said while the phone was away.
+  saidMeanwhile: () => { saidIn('wait_0').push({ id: `n${Date.now()}`, role: 'assistant', at: Date.now(), parts: [{ type: 'text', text: 'Sen yokken bitti' }] }); },
+  slowNet: () => { watchDelay = 5000; },
+  // The first machine drops off the network while the computer stays, then comes back with news.
+  machineAway: () => {
+    showSessions(hosts.map((host) => (host.id === 'a' ? { ...host, online: false } : host)));
+    if (watched) show({ ...sessionMessage(watched.hostId, watched.sessionId), pending: null, lines: [], failed: 'unreachable', message: `${LABEL} şu an cevap vermiyor.` });
+  },
+  machineBack: () => {
+    scenes.saidMeanwhile();
+    showSessions(hosts.map((host) => (host.id === 'a' ? { ...host, online: true } : host)));
+    showWatched();
+  },
   sessionSettled: () => settle('wait_0'),
   sessionAway: () => {
     opened.set('wait_0', { lines: [], failed: 'unreachable', message: `${LABEL} şu an cevap vermiyor.` });
@@ -665,8 +680,11 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
       return send(sessionMessage(message.hostId ?? '', message.sessionId ?? ''));
     case 'session.watch':
       watched = { hostId: message.hostId ?? '', sessionId: message.sessionId ?? '' };
-      showWatched();
-      return showSetup();
+      setTimeout(() => {
+        showWatched();
+        showSetup();
+      }, watchDelay);
+      return;
     case 'session.options':
       return send({ type: 'session.options', hostId: message.hostId ?? '', ok: true, engines, ...(message.directory && { directory: message.directory, isRepository: message.directory === projects[0].path }) });
     case 'session.places':

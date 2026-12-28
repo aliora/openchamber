@@ -76,6 +76,9 @@ final class Conversation {
     private(set) var canOpenSessions = false
     /// False with a host that shows a session only in the panel.
     private(set) var canChatWithSessions = false
+    /// Until the server has told what it can do, only the phone's own copies can be shown.
+    private var knowsServer = false
+    @ObservationIgnored private let storedChats: StoredChats
     /// What a job asks.
     private(set) var question: PendingItem?
     /// What Vega itself asks in this chat.
@@ -139,7 +142,8 @@ final class Conversation {
     /// Whether this line has told the host where the phone is and what it shows.
     @ObservationIgnored private var isRegistered = false
 
-    init(host: PairedHost, approval: Approval? = nil) {
+    init(host: PairedHost, approval: Approval? = nil, storedChats: StoredChats = StoredChats()) {
+        self.storedChats = storedChats
         let connection = Connection(host: host)
         self.connection = connection
         let media = MediaLibrary { try await connection.http($0) }
@@ -150,9 +154,12 @@ final class Conversation {
         self.approval = approval ?? Approval()
         chat.restore(ChatStore.load())
         self.approval.send = { [weak self] in self?.send($0) ?? false }
+        directory.onDelete = { [storedChats] in storedChats.remove($0) }
         phone.send = { [weak connection] in connection?.send(.phoneResult($0)) }
         player.isInCall = { [weak self] in self?.isInCall ?? false }
         connection.onOpen = { [weak self] in self?.opened() }
+        // From here on the lists are all there is, also when the app never reaches the background.
+        connection.onDrop = { [weak self] in self.map { SessionStore.save($0.directory.machines) } }
         connection.onFrame = { [weak self] in self?.receive($0) }
         audio.onChunk = { [weak self] in self?.hear($0) }
         audio.isMidTurn = { [weak self] in self.map { $0.voice == .speaking && $0.isOnline && !$0.isSpeakerOff } ?? false }
@@ -236,6 +243,7 @@ final class Conversation {
         DraftStore.save(sessionOutbox.drafts)
         directory.enteredBackground()
         session?.close()
+        storedChats.finish()
         if !isInCall { leaveLine() }
     }
 
@@ -258,6 +266,7 @@ final class Conversation {
         ChatStore.forget()
         SessionStore.forget()
         DraftStore.forget()
+        storedChats.forget()
         napNotes.forget()
         ownQuestion = nil
         (panel, sessions) = (nil, [])
@@ -354,10 +363,10 @@ final class Conversation {
 
     /// `onTop` keeps the session it was opened from under it. False when the host cannot show it as a chat.
     func openSessionChat(_ place: SessionPlace, onTop: Bool = false) -> Bool {
-        guard canChatWithSessions else { return false }
+        guard canChatWithSessions || !knowsServer else { return false }
         guard session?.place != place else { return true }
         panel = nil
-        let chat = SessionChat(place: place, row: row(place), approval: approval.another(), outbox: sessionOutbox) { [weak self] in self?.connection.send($0) ?? false }
+        let chat = SessionChat(place: place, row: row(place), approval: approval.another(), outbox: sessionOutbox, store: storedChats) { [weak self] in self?.connection.send($0) ?? false }
         sessions = (onTop ? sessions : []) + [chat]
         return true
     }
@@ -422,10 +431,12 @@ final class Conversation {
             // Vega's own chat is behind it.
             goTo(.vega)
             draft = target.draft
+        } else if let place = SessionPlace(hostId: target.hostId, sessionId: target.sessionId), openSessionChat(place) {
+            // What the phone kept of it does not wait for the line.
         } else {
             guard isOnline, canOpenSessions else { return }
             if let hostId = target.hostId, let sessionId = target.sessionId {
-                show(SessionPlace(hostId: hostId, sessionId: sessionId))
+                _ = openSession(SessionPlace(hostId: hostId, sessionId: sessionId))
             } else {
                 goTo(.sessions)
             }
@@ -791,6 +802,11 @@ final class Conversation {
         canOpenSessions = state.sessionPanel == true
         canChatWithSessions = state.sessions == true
         canStartSessions = state.sessionCreate == true && canChatWithSessions
+        knowsServer = true
+        if !canChatWithSessions, let place = sessions.first?.place {
+            closeSessionChats()
+            _ = openSession(place)
+        }
         directory.serverSends(everySession: state.sessionCatalog == true)
         if state.phoneNotices != true { notices = nil }
         followTapped()

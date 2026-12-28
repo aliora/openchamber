@@ -613,6 +613,78 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.staticTexts["Çalışıyor"].firstMatch.waitForExistence(timeout: 10))
     }
 
+    /// What the phone kept stands in while a machine or the line is away, and catches up by itself.
+    func testOffline() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let link = environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = environment["VEGA_SHOT_PREFIX"] ?? "acik"
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        continueAfterFailure = false
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        try show("notices")
+        defer { try? show("fresh") }
+        allow()
+        try show("sessionPermission")
+        let session = row("Ödeme ekranı düzeni"), kept = line("Üç dosya değişti"), news = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sen yokken bitti'"))
+        tab("Oturumlar").tap()
+        XCTAssert(session.waitForExistence(timeout: 10))
+        session.tap()
+        XCTAssert(kept.waitForExistence(timeout: 10))
+        let approve = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Onayla'")).firstMatch
+        XCTAssert(approve.waitForExistence(timeout: 5))
+        XCTAssert(approve.isEnabled)
+
+        try show("machineAway")
+        XCTAssert(line("Deneme bilgisayarı şu an ulaşılamıyor, son hâli").waitForExistence(timeout: 5))
+        XCTAssert(kept.exists)
+        shoot("\(name)-cevrimdisi-makine")
+        try show("machineBack")
+        XCTAssert(news.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(line("Deneme bilgisayarı şu an ulaşılamıyor").exists)
+
+        try show("sessionPermission")
+        XCTAssert(approve.waitForExistence(timeout: 5))
+        try show("lineCut")
+        XCTAssert(line("Bağlantı yok, son hâli").waitForExistence(timeout: 20))
+        XCTAssert(line("Bağlantı yok. Gelince cevaplayabilirsin.").exists)
+        XCTAssertFalse(approve.isEnabled)
+        shoot("\(name)-cevrimdisi-izin")
+
+        // Another start of the app, still without a line: the list and the session come from the phone.
+        app.terminate()
+        app.launch()
+        tab("Oturumlar").tap()
+        XCTAssert(session.waitForExistence(timeout: 10))
+        shoot("\(name)-cevrimdisi-liste")
+        session.tap()
+        XCTAssert(kept.waitForExistence(timeout: 3))
+        XCTAssert(line("Bağlantı yok, son hâli").exists)
+        shoot("\(name)-cevrimdisi-oturum")
+        let before = news.count
+        try show("saidMeanwhile")
+        try show("lineBack")
+        wait(for: [expectation(for: NSPredicate { _, _ in news.count > before }, evaluatedWith: nil)], timeout: 40)
+        XCTAssertFalse(line("Bağlantı yok, son hâli").exists)
+
+        guard environment["VEGA_NOTICES"] != nil else { return }
+        try show("slowNet")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let notice = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Ödeme ekranı düzeni'")).firstMatch
+        app.terminate()
+        try show("noticePermission")
+        XCTAssert(notice.waitForExistence(timeout: 15))
+        notice.tap()
+        XCTAssert(line("Yenileniyor, son hâli").waitForExistence(timeout: 10))
+        XCTAssert(kept.exists)
+        shoot("\(name)-cevrimdisi-bildirim")
+        XCTAssert(line("Yenileniyor, son hâli").waitForNonExistence(timeout: 15))
+        XCTAssert(approve.waitForExistence(timeout: 5))
+    }
+
     /// What a session of the list waits for is answered in the same sheet. The shots carry `VEGA_SHOT_PREFIX`.
     func testSessionPanel() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
@@ -1025,6 +1097,7 @@ final class VegaUITests: XCTestCase {
         search.tap()
         search.typeText("giriş\n")
         let signIn = row("Giriş ekranı")
+        scroll(to: signIn)
         signIn.swipeLeft()
         app.buttons["Arşivle"].tap()
         XCTAssert(signIn.waitForNonExistence(timeout: 5))
@@ -1418,7 +1491,13 @@ final class VegaUITests: XCTestCase {
 
     /// Large text puts a line below the screen, where the list has not made it yet.
     private func scroll(to line: XCUIElement) {
-        for _ in 0..<6 where !line.waitForExistence(timeout: 2) || !line.isHittable { app.collectionViews.firstMatch.swipeUp(velocity: .slow) }
+        for _ in 0..<6 where !line.waitForExistence(timeout: 2) || !line.isHittable || isBehindTabBar(line) { app.collectionViews.firstMatch.swipeUp(velocity: .slow) }
+    }
+
+    /// `isHittable` stays true for a row behind the glass tab bar, and the tap then lands on the bar.
+    private func isBehindTabBar(_ line: XCUIElement) -> Bool {
+        let bar = app.tabBars.firstMatch
+        return bar.exists && bar.isHittable && line.frame.maxY > bar.frame.minY
     }
 
     private func openFinishedSubsession() {

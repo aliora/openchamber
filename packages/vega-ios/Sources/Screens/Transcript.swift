@@ -35,12 +35,12 @@ struct Transcript: View {
                     }
                 }
                 ForEach(conversation.questions) { question in
-                    QuestionCard(item: question, isSent: conversation.answeredId == question.id) { conversation.answer(question, $0) }
+                    QuestionCard(item: question, isOnline: conversation.isOnline, isSent: conversation.answeredId == question.id) { conversation.answer(question, $0) }
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.rows)) } action: { place(question, at: $0) }
                         .transition(.blurReplace)
                 }
                 if let permission = conversation.approval.item {
-                    PermissionCard(item: permission, approval: conversation.approval).id(permission.id)
+                    PermissionCard(item: permission, approval: conversation.approval, isOnline: conversation.isOnline).id(permission.id)
                 }
             }
             .frame(maxWidth: .infinity)

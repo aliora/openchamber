@@ -31,6 +31,8 @@ final class Connection {
     private(set) var status = Status.offline
     private(set) var host: PairedHost
     @ObservationIgnored var onOpen: () -> Void = {}
+    /// The line is gone although the app wanted to keep it.
+    @ObservationIgnored var onDrop: () -> Void = {}
     @ObservationIgnored var onFrame: (SocketFrame) -> Void = { _ in }
 
     @ObservationIgnored private var socket: HostSocket?
@@ -67,6 +69,7 @@ final class Connection {
     /// Drops the current line and dials at once instead of waiting for it to time out.
     func reconnect() {
         guard loop != nil else { return }
+        if status == .online { onDrop() }
         stop()
         start()
     }
@@ -130,6 +133,7 @@ final class Connection {
         try await socket.send(.text(ClientMessage.hello(clientId: AppIdentity.deviceId, device: AppIdentity.deviceName, capabilities: capabilities).json))
         (self.socket, self.link, outgoing) = (socket, link, nil)
         var isOpen = false
+        defer { if isOpen, !Task.isCancelled { onDrop() } }
         let heartbeat = Task {
             while !Task.isCancelled {
                 try await Task.sleep(for: Self.pingInterval)

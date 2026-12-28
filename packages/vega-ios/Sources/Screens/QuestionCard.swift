@@ -3,6 +3,8 @@ import SwiftUI
 /// Something Vega or one of its jobs asks. A tap on the only question's option answers at once; more are sent together.
 struct QuestionCard: View {
     let item: PendingItem
+    /// An answer given without a line is neither sent nor kept for later.
+    let isOnline: Bool
     let isSent: Bool
     let onAnswer: (QuestionAnswers) -> Void
     @State private var answers = QuestionAnswers()
@@ -39,9 +41,10 @@ struct QuestionCard: View {
                     .disabled(!answers.isComplete(for: questions))
                     .accessibilityIdentifier("send-answers")
             }
+            if !isOnline { Text("Bağlantı yok. Gelince cevaplayabilirsin.").font(.footnote) }
         }
-        .disabled(isSent)
-        .opacity(isSent ? 0.6 : 1)
+        .disabled(isSent || !isOnline)
+        .opacity(isSent || !isOnline ? 0.6 : 1)
         .card(tint: .accentColor)
         .animation(.easeInOut(duration: 0.18), value: answers)
     }

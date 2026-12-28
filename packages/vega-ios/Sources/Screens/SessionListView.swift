@@ -222,6 +222,14 @@ extension Date {
     }
 }
 
+extension Date {
+    /// The hour, with its day unless that is today.
+    var readTime: String {
+        let hour = formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().locale(Locale(identifier: "tr")))
+        return Calendar.current.isDateInToday(self) ? hour : "\(listTime) \(hour)"
+    }
+}
+
 /// What has to be asked before a session is changed.
 enum SessionQuestion: Equatable {
     case rename(SessionPlace, String), delete(SessionPlace, String)

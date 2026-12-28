@@ -306,8 +306,10 @@ struct SessionPicture: View {
             RoundedRectangle(cornerRadius: 14)
                 .fill(Color.primary.opacity(0.06))
                 .frame(width: Self.size.width, height: Self.size.height)
-                .overlay { ProgressView() }
-                .accessibilityLabel("Görsel yükleniyor: \(name)")
+                .overlay {
+                    if conversation.isOnline { ProgressView() } else { Image(systemName: "photo").font(.title2).foregroundStyle(.secondary) }
+                }
+                .accessibilityLabel(conversation.isOnline ? "Görsel yükleniyor: \(name)" : "Görsel bağlantı gelince yüklenecek: \(name)")
                 .nearScreen { if $0 { chat.load(image) } }
         }
     }

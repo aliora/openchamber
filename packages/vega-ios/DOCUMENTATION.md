@@ -35,6 +35,7 @@ The folder holds the sample files of the media scenes; without it they show file
 `testMenuPull` pulls the menu in beside a wide table and a code change. `testCallGoesOn` uses the menu during a call.
 `testLongSessionList` scrolls 500 rows.
 `testSessionChat` reads, writes to, stops and decides in a session, through a dropped line, with the same prefix.
+`testOffline` loses a machine, then the line, restarts without the line, and opens a session from a notice on a slow line.
 `testSessionSteps` opens what a session did, its pictures and a sub-session, and follows an answer while it is written.
 Every test starts the scripted computer anew with the scene `fresh`, so they can share one.
 
@@ -172,7 +173,7 @@ are listed in the script; `story` plays a whole piece of work from the question 
   and the app is in front, and ends the reading otherwise. It names the revision it has, so a machine sends only what
   changed. With a server that leaves `sessionCatalog` out of its state the list shows the recent sessions of `sessions`, and
   a row offers no changes.
-- `SessionStore` keeps the last lists on the disk. A machine that is away stays dimmed with its last list and the time it was
+- `SessionStore` keeps the last lists on the disk, written when the line drops and when the app leaves the screen. A machine that is away stays dimmed with its last list and the time it was
   read. Unpairing deletes the file.
 - What waits for the user is on top and left out of its machine's section. A heading counts the sessions without
   sub-sessions. Sub-sessions that finished are behind one line.
@@ -196,6 +197,14 @@ are listed in the script; `story` plays a whole piece of work from the question 
   and goes again after a drop until its machine has it, so it appears once. An answer to a question or a permission is
   never kept for later: it is given to what waits now.
 - A drop or an unreachable machine leaves the last messages on the screen with the time they were read.
+- `StoredChats` keeps the last 30 messages of the last 20 sessions, at most 50 MB, a file each, so that writing one never
+  puts the others at risk. The files are protected until the first unlock, as a tapped notice may open one on a locked phone,
+  and stay out of the backup. A session opens from its file at once and says how old that is while the machine is asked.
+  Unpairing deletes them all; a session that was deleted, or that its machine no longer knows, loses its file.
+- Before the server has said what it can do, a session with a stored copy opens as a chat. When the server then turns out to
+  be one without `sessions`, the panel takes over.
+- Without the line, or with the machine away, the buttons of a question or a permission are off and say so. Nothing decided
+  there is kept for later: by then the machine may ask for something else.
 - The app sends the `notices` capability. When the state says `phoneNotices`, it asks for permission once and registers its
   address with a key of its own at `/api/push/apns-token` on every connection. Apple carries only sealed words: the
   extension opens them, and a notice it cannot open keeps the general sentence. Unpairing takes the address and the key back.

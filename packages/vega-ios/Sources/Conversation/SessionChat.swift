@@ -158,6 +158,8 @@ final class SessionChat {
     private(set) var project: String?
     private(set) var hasOlder = false
     private(set) var readAt: Date?
+    /// Its machine has not told yet what came since `readAt`.
+    private(set) var isBehind = true
     private(set) var isStopping = false
     private(set) var problem: String?
     /// Nil until the machine has told it, and with a server that does not tell.
@@ -171,12 +173,22 @@ final class SessionChat {
     private(set) var images: [SessionImage: Result<MediaItem, ImageProblem>] = [:]
     @ObservationIgnored private var askedImages: Set<SessionImage> = []
     @ObservationIgnored private let outbox: SessionOutbox
+    @ObservationIgnored private let store: StoredChats
+    @ObservationIgnored private let stored: StoredChat?
+    /// A change came after the last save.
+    @ObservationIgnored private var isUnsaved = false
     @ObservationIgnored private let send: (ClientMessage) -> Bool
 
-    init(place: SessionPlace, row: SessionRow?, approval: Approval, outbox: SessionOutbox, send: @escaping (ClientMessage) -> Bool) {
-        (self.outbox, self.send) = (outbox, send)
+    /// Shows what the phone kept of it until its machine answers.
+    init(place: SessionPlace, row: SessionRow?, approval: Approval, outbox: SessionOutbox, store: StoredChats, send: @escaping (ClientMessage) -> Bool) {
+        (self.outbox, self.store, self.send) = (outbox, store, send)
+        stored = store.load(place)
         panel = SessionPanel(place: place, row: row, approval: approval, watches: true, send: send)
+        if let stored { (messages, project, hasOlder, readAt) = (stored.messages, stored.project, stored.hasOlder, stored.readAt) }
     }
+
+    var title: String { panel.detail?.title ?? panel.row?.title ?? stored?.title ?? "Oturum" }
+    var hostLabel: String? { panel.detail?.hostLabel ?? stored?.hostLabel }
 
     var place: SessionPlace { panel.place }
     var isRunning: Bool { panel.status?.isActive == true }
@@ -203,7 +215,7 @@ final class SessionChat {
     func choose(_ choice: SessionChoice) async {
         problem = nil
         if case .mode(let mode) = choice, mode.isRisky {
-            switch await panel.approval.confirmsOwner("\(panel.title): \(mode.label)") {
+            switch await panel.approval.confirmsOwner("\(title): \(mode.label)") {
             case .confirmed: break
             case .refused: return problem = "Face ID onaylanmadı, izin değişmedi."
             case .unprotected: return problem = "Bu izin için iPhone'da parola ve Face ID açık olmalı."
@@ -239,13 +251,22 @@ final class SessionChat {
 
     func lineCameBack() {
         // Whether these arrived is seen in what the machine tells next.
-        (isStopping, choices, queueOrders) = (false, [:], [:])
+        (isStopping, choices, queueOrders, isBehind) = (false, [:], [:], true)
         panel.lineCameBack()
         pages?.lineCameBack()
         for image in askedImages { _ = send(.showImage(place, image)) }
     }
 
-    func close() { _ = send(.unwatchSession) }
+    func close() {
+        _ = send(.unwatchSession)
+        if isUnsaved { save() }
+    }
+
+    private func save() {
+        guard let messages, let readAt, !isGone else { return }
+        store.save(StoredChat(place: place, title: title, hostLabel: hostLabel, project: project, messages: messages, hasOlder: hasOlder, readAt: readAt))
+        isUnsaved = false
+    }
 
     func look(into step: SessionStep, file: Int? = nil) {
         pages = StepPages(step: step, file: file) { [send, place] in send(.readStep(place, step, file: file, from: $0)) }
@@ -261,9 +282,12 @@ final class SessionChat {
         panel.receive(detail)
         if let project = detail.project { self.project = project }
         if !isRunning { isStopping = false }
+        if detail.failed != nil { isBehind = false }
+        if isGone { store.remove(place) }
         // An answer's own message and a failure bring none; what is shown stays.
         guard let messages = detail.messages?.items else { return }
-        (self.messages, hasOlder, readAt) = (messages, detail.hasOlder == true, .now)
+        (self.messages, hasOlder, readAt, isBehind) = (messages, detail.hasOlder == true, .now, false)
+        save()
         outbox.shown(messages, in: place, isRunning: isRunning)
     }
 
@@ -277,7 +301,7 @@ final class SessionChat {
     func receive(_ patch: SessionPatch) {
         guard patch.place == place, let messages else { return }
         guard let next = messages.applying(patch) else { return panel.refresh() }
-        (self.messages, readAt) = (next, .now)
+        (self.messages, readAt, isUnsaved) = (next, .now, true)
     }
 
     func receive(_ answer: StepAnswer) {

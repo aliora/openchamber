@@ -16,6 +16,7 @@ struct SessionChatTests {
     private let place = SessionPlace(hostId: "h", sessionId: "s")
     private let line = Line()
     private let outbox: SessionOutbox
+    private let store = StoredChats(folder: .temporaryDirectory.appending(path: UUID().uuidString))
 
     init() { outbox = SessionOutbox(send: Self.sender(line)) }
 
@@ -28,12 +29,12 @@ struct SessionChatTests {
     }
 
     private func chat(_ place: SessionPlace? = nil) -> SessionChat {
-        SessionChat(place: place ?? self.place, row: nil, approval: Approval(identify: { [owner] _ in owner.identity }, isOnScreen: { true }), outbox: outbox, send: Self.sender(line))
+        SessionChat(place: place ?? self.place, row: nil, approval: Approval(identify: { [owner] _ in owner.identity }, isOnScreen: { true }), outbox: outbox, store: store, send: Self.sender(line))
     }
 
-    private func detail(_ messages: String?, status: String = "done", _ rest: String = "") throws -> SessionDetail {
+    private func detail(_ messages: String?, status: String = "done", _ rest: String = "", pending: String = "null") throws -> SessionDetail {
         let messages = messages.map { #","messages":\#($0)"# } ?? ""
-        guard case .session(let detail)? = ServerMessage(#"{"type":"session","hostId":"h","sessionId":"s","title":"Rapor","status":"\#(status)","pending":null,"lines":[]\#(messages)\#(rest)}"#) else { throw CancellationError() }
+        guard case .session(let detail)? = ServerMessage(#"{"type":"session","hostId":"h","sessionId":"s","title":"Rapor","status":"\#(status)","pending":\#(pending),"lines":[]\#(messages)\#(rest)}"#) else { throw CancellationError() }
         return detail
     }
 
@@ -341,12 +342,113 @@ struct SessionChatTests {
     }
 }
 
+/// What the phone keeps of a session, and what it shows of it without a line.
+extension SessionChatTests {
+    @Test func opensWithWhatThePhoneKeptUntilItsMachineAnswers() throws {
+        let first = chat()
+        first.receive(try detail(#"[{"id":"m1","role":"user","text":"Bak"},{"id":"m2","role":"assistant","parts":[{"type":"text","text":"Bakıyorum"}]}]"#, #","project":"vega","hostLabel":"Ev""#))
+        let readAt = try #require(first.readAt)
+        line.isUp = false
+        let later = chat()
+        #expect(later.messages == first.messages && later.readAt == readAt && later.isBehind)
+        #expect(later.title == "Rapor" && later.hostLabel == "Ev" && later.project == "vega")
+        line.isUp = true
+        later.lineCameBack()
+        later.receive(try detail(nil, #","failed":"unreachable""#))
+        #expect(later.messages == first.messages && !later.isBehind)
+        later.receive(try detail(#"[{"id":"m3","role":"user","text":"Yeni"}]"#))
+        #expect(later.messages?.map(\.id) == ["m3"] && later.readAt != readAt)
+    }
+
+    @Test func aSessionThatNoLongerExistsIsNotKept() throws {
+        let first = chat()
+        first.receive(try detail(#"[{"id":"m1","role":"user","text":"Bak"}]"#))
+        #expect(store.load(place) != nil)
+        first.receive(try detail(nil, #","failed":"missing""#))
+        first.close()
+        #expect(store.load(place) == nil)
+    }
+
+    @Test func anAnswerWithoutALineIsNeitherSentNorKeptForLater() async throws {
+        let chat = chat()
+        chat.receive(try detail("[]", status: "waiting", pending: #"{"id":"p","jobId":"j","kind":"permission","title":"Sil","irreversible":true}"#))
+        try #require(chat.panel.approval.item != nil)
+        line.isUp = false
+        await chat.panel.approval.approve()
+        chat.panel.approval.deny()
+        #expect(chat.panel.approval.item != nil && chat.panel.answeredId == nil)
+        line.isUp = true
+        chat.lineCameBack()
+        #expect(!line.types().contains("session.reply") && line.types().last == "session.watch")
+    }
+}
+
+struct StoredChatsTests {
+    private let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+
+    private func stored(_ id: String, _ count: Int = 1, text: String = "Bak") -> StoredChat {
+        let messages = (0..<count).map { SessionMessage(id: "m\($0)", role: "user", text: text) }
+        return StoredChat(place: SessionPlace(hostId: "../h", sessionId: id), title: id, messages: messages, hasOlder: false, readAt: Date(timeIntervalSince1970: 1_000))
+    }
+
+    private var files: [URL] { (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? [] }
+    private var size: Int { files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) } }
+
+    @Test func keepsTheLastThirtyMessagesOfTheLastTwentySessions() {
+        let store = StoredChats(folder: folder)
+        for index in 0..<25 { store.save(stored("s\(index)", 40)) }
+        store.save(stored("s5", 2))
+        store.finish()
+        #expect(files.count == 20)
+        #expect(store.load(stored("s4").place) == nil && store.load(stored("s6").place) != nil)
+        let last = store.load(stored("s24").place)
+        #expect(last?.messages.map(\.id) == (10..<40).map { "m\($0)" } && last?.hasOlder == true)
+        #expect(store.load(stored("s5").place) == stored("s5", 2))
+    }
+
+    /// 20 sessions of 6 MB are more than twice the limit.
+    @Test func staysUnderFiftyMegabytes() {
+        let store = StoredChats(folder: folder)
+        let text = String(repeating: "a", count: 200_000)
+        for index in 0..<20 { store.save(stored("s\(index)", 30, text: text)) }
+        store.finish()
+        #expect(size <= 50_000_000 && size > 40_000_000)
+        #expect(store.load(stored("s19").place)?.messages.count == 30 && store.load(stored("s0").place) == nil)
+        store.forget()
+    }
+
+    @Test func aSessionTooLargeByItselfKeepsItsEnd() {
+        let store = StoredChats(folder: folder, bytes: 5_000)
+        store.save(stored("s", 8, text: String(repeating: "a", count: 1_000)))
+        let kept = store.load(stored("s").place)
+        #expect(kept?.messages.map(\.id) == ["m4", "m5", "m6", "m7"] && kept?.hasOlder == true)
+        store.save(stored("s", 1, text: String(repeating: "a", count: 9_000)))
+        #expect(store.load(stored("s").place) == nil)
+    }
+
+    @Test func isProtectedAndForgottenWithThePairing() throws {
+        let store = StoredChats(folder: folder)
+        store.save(stored("s"))
+        store.finish()
+        let file = try #require(files.first)
+        #expect(file.deletingPathExtension().lastPathComponent.count == 64)
+        #expect(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+        #if !targetEnvironment(simulator)
+        #expect(try file.resourceValues(forKeys: [.fileProtectionKey]).fileProtection == .completeUntilFirstUserAuthentication)
+        #endif
+        store.save(stored("t"))
+        store.forget()
+        #expect(files.isEmpty && store.load(stored("t").place) == nil)
+    }
+}
+
 @MainActor
 struct SessionStackTests {
     private let conversation = Conversation(host: PairedHost(label: "Deneme", addresses: [], token: ""))
     private func place(_ id: String) -> SessionPlace { SessionPlace(hostId: "h", sessionId: id) }
 
     @Test func aSubSessionLiesOverItsParent() {
+        conversation.receive(.text(#"{"type":"state","state":"asleep","voiceAvailable":true}"#))
         #expect(!conversation.openSessionChat(place("a")))
         conversation.receive(.text(#"{"type":"state","state":"asleep","voiceAvailable":true,"sessions":true}"#))
         #expect(conversation.openSessionChat(place("a")) && conversation.openSessionChat(place("b"), onTop: true))
@@ -367,5 +469,37 @@ struct SessionStackTests {
         _ = conversation.openSessionChat(place("a"))
         conversation.askVega(about: "Rapor")
         #expect(conversation.sessions.isEmpty && conversation.page == .vega && conversation.draft?.contains("Rapor") == true)
+    }
+
+    private func away(_ store: StoredChats) -> Conversation {
+        Conversation(host: PairedHost(label: "Deneme", addresses: [], token: ""), storedChats: store)
+    }
+
+    private func store(holding id: String) -> StoredChats {
+        let store = StoredChats(folder: .temporaryDirectory.appending(path: UUID().uuidString))
+        store.save(StoredChat(place: place(id), title: "Rapor", messages: [SessionMessage(id: "m", role: "user", text: "Bak")], hasOlder: false, readAt: .now))
+        return store
+    }
+
+    @Test func aTappedNoticeShowsWhatThePhoneKeptBeforeTheLineIsUp() {
+        let conversation = away(store(holding: "a"))
+        #expect(!conversation.isOnline)
+        conversation.follow(SealedNotice.Target(kind: "permission", hostId: "h", sessionId: "a"))
+        #expect(conversation.session?.messages?.map(\.id) == ["m"] && conversation.visits == 1)
+        conversation.receive(.text(#"{"type":"state","state":"asleep","voiceAvailable":true,"sessions":true}"#))
+        #expect(conversation.sessions.count == 1 && conversation.visits == 1)
+    }
+
+    @Test func anOlderServerGetsThePanelOnceItHasSpoken() {
+        let conversation = away(store(holding: "a"))
+        #expect(conversation.show(place("a")) && conversation.session != nil)
+        conversation.receive(.text(#"{"type":"state","state":"asleep","voiceAvailable":true,"sessionPanel":true}"#))
+        #expect(conversation.sessions.isEmpty && conversation.panel?.place == place("a"))
+    }
+
+    @Test func unpairingForgetsTheSessions() {
+        let store = store(holding: "a")
+        away(store).leave()
+        #expect(store.load(place("a")) == nil)
     }
 }

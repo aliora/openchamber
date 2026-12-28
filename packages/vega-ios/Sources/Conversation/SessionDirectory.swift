@@ -71,6 +71,7 @@ final class SessionDirectory {
     @ObservationIgnored private var isAsked = false
     @ObservationIgnored private let send: (ClientMessage) -> Bool
     @ObservationIgnored private let tell: (String) -> Void
+    @ObservationIgnored var onDelete: (SessionPlace) -> Void = { _ in }
 
     init(stored: [SessionHost], send: @escaping (ClientMessage) -> Bool, tell: @escaping (String) -> Void) {
         machines = stored
@@ -162,6 +163,7 @@ final class SessionDirectory {
         guard let id = done.messageId, let (place, order) = orders.removeValue(forKey: id) else { return }
         guard done.ok else { return tell(done.message ?? order.failure) }
         apply(order, to: place)
+        if order == .delete { onDelete(place) }
     }
 
     /// The server says so too, a moment later.

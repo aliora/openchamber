@@ -4,6 +4,8 @@ import SwiftUI
 struct PermissionCard: View {
     let item: PendingItem
     let approval: Approval
+    /// An answer given without a line is neither sent nor kept for later.
+    let isOnline: Bool
     var asker = "Vega"
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -75,11 +77,13 @@ struct PermissionCard: View {
             Button("Reddet", action: approval.deny)
                 .buttonStyle(WideButton(fill: .primary.opacity(0.1), ink: .red))
         }
-        .disabled(approval.phase == .authenticating)
+        .disabled(approval.phase == .authenticating || !isOnline)
+        .opacity(isOnline ? 1 : 0.5)
     }
 
     private var note: String? {
-        switch approval.phase {
+        guard isOnline else { return "Bağlantı yok. Gelince cevaplayabilirsin." }
+        return switch approval.phase {
         case .passcodeRequired: "Bu iş Face ID ya da parola ister. Telefonda ikisi de kapalı olduğu için yalnız reddedebilirsin."
         case .refused: "Onaylanmadı, hiçbir şey yapılmadı. Tekrar deneyebilirsin."
         case .idle, .authenticating: scopeNote

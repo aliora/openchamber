@@ -155,9 +155,11 @@ struct NoticeVisitTests {
         #expect(conversation.draft == "Yedeği al" && conversation.page == .vega && conversation.visits == 1)
     }
 
-    @Test func aSessionWaitsForTheLine() {
+    @Test func aSessionOpensBeforeTheLineAndTheListWaitsForIt() {
+        conversation.follow(.init(kind: "finished"))
+        #expect(conversation.visits == 0 && conversation.session == nil)
         conversation.follow(.init(kind: "finished", hostId: "h", sessionId: "s"))
-        #expect(conversation.visits == 0 && conversation.panel == nil)
+        #expect(conversation.visits == 1 && conversation.session?.place == SessionPlace(hostId: "h", sessionId: "s"))
     }
 
     @Test func aServerWithoutNoticesOffersNone() {

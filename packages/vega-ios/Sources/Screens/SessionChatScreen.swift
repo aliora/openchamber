@@ -26,7 +26,7 @@ struct SessionChatScreen: View {
                     Text("Daha eski mesajlar burada görünmüyor").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                 }
                 ForEach(chat.messages ?? []) { message in
-                    let isLive = chat.isRunning && message.id == chat.messages?.last?.id
+                    let isLive = isOnline && chat.isRunning && message.id == chat.messages?.last?.id
                     SessionMessageRow(message: message, isLive: isLive, chat: chat, conversation: conversation).equatable()
                 }
                 ForEach(chat.mail) { mail in
@@ -94,10 +94,10 @@ struct SessionChatScreen: View {
 
     private var title: some View {
         VStack(spacing: 1) {
-            Text(chat.panel.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+            Text(chat.title).font(.subheadline.weight(.semibold)).lineLimit(1)
             HStack(spacing: 5) {
                 if isOnline, let detail, detail.failed == nil { Circle().fill(.green).frame(width: 6, height: 6).accessibilityHidden(true) }
-                Text([detail?.hostLabel, chat.project].compactMap { $0 }.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Text([chat.hostLabel, chat.project].compactMap { $0 }.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .accessibilityElement(children: .combine)
@@ -107,7 +107,7 @@ struct SessionChatScreen: View {
     private var menu: some View {
         Menu("Seçenekler", systemImage: "ellipsis") {
             if conversation.directory.hasEverySession {
-                Button("Yeniden adlandır", systemImage: "pencil") { question = .rename(chat.place, chat.panel.title) }
+                Button("Yeniden adlandır", systemImage: "pencil") { question = .rename(chat.place, chat.title) }
             }
             if conversation.canMute {
                 let isMuted = conversation.isMuted(chat.place)
@@ -124,7 +124,7 @@ struct SessionChatScreen: View {
                     }
                 }
             }
-            Button("Vega'ya sor", systemImage: "waveform") { conversation.askVega(about: chat.panel.title) }
+            Button("Vega'ya sor", systemImage: "waveform") { conversation.askVega(about: chat.title) }
             Button("OpenChamber'da aç", systemImage: "arrow.up.right") { elsewhere = chat.place.sessionId }
         }
     }
@@ -132,9 +132,9 @@ struct SessionChatScreen: View {
     @ViewBuilder private var request: some View {
         let panel = chat.panel
         if let question = panel.question {
-            QuestionCard(item: question, isSent: panel.answeredId == question.id) { conversation.answerInPanel(question, $0) }.id(question.id)
+            QuestionCard(item: question, isOnline: isOnline, isSent: panel.answeredId == question.id) { conversation.answerInPanel(question, $0) }.id(question.id)
         } else if let permission = panel.approval.item {
-            PermissionCard(item: permission, approval: panel.approval, asker: permission.jobId == "vega" ? "Vega" : "Bu oturum").id(permission.id)
+            PermissionCard(item: permission, approval: panel.approval, isOnline: isOnline, asker: permission.jobId == "vega" ? "Vega" : "Bu oturum").id(permission.id)
         } else if let pending = detail?.pending, panel.answeredId == pending.id {
             Label { Text("Cevabın iletiliyor") } icon: { ProgressView() }.font(.callout).foregroundStyle(.secondary)
         }
@@ -142,11 +142,15 @@ struct SessionChatScreen: View {
 
     /// Why what is on the screen may be behind the session.
     private var stale: String? {
-        let since = chat.readAt.map { ", son hâli \($0.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()))" } ?? ""
-        if !isOnline { return "Bağlantı yok\(since)" }
-        guard let detail, detail.failed != nil else { return nil }
         if chat.isGone { return "Bu oturum artık yok." }
-        return "\(detail.hostLabel ?? "Bu makine") şu an ulaşılamıyor\(since)"
+        guard let readAt = chat.readAt else {
+            if !isOnline { return "Bağlantı yok. Bu oturum telefonda saklı değil, bağlantı gelince açılacak." }
+            return detail?.failed == nil ? nil : "\(chat.hostLabel ?? "Bu makine") şu an ulaşılamıyor"
+        }
+        let since = ", son hâli \(readAt.readTime)"
+        if !isOnline { return "Bağlantı yok\(since)" }
+        if detail?.failed != nil { return "\(chat.hostLabel ?? "Bu makine") şu an ulaşılamıyor\(since)" }
+        return chat.isBehind ? "Yenileniyor\(since)" : nil
     }
 
     private func note(_ text: String, symbol: String) -> some View {
