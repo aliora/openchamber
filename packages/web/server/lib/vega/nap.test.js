@@ -35,9 +35,16 @@ describe('what is said on waking', () => {
     );
   });
 
+  it('tells a question still open and the sessions that ended with nobody to hear it', () => {
+    const news = [{ kind: 'finished', name: 'Arayüz' }, { kind: 'question', name: 'Eski soru' }];
+    expect(summary([], [{ kind: 'question', name: 'Sunucu' }], { questionOpen: true }, { held: [{ text: 'x', news }] })).toBe(
+      'Sana bir sorum var, Sunucu işi seni bekliyor. Arayüz işi bitti.',
+    );
+  });
+
   it('names the hour of waking in the line before sleep', () => {
-    expect(napLine()).toBe('Tamam, uyuyorum.');
-    expect(napLine(new Date(2026, 3, 15, 9, 5).getTime())).toBe('Tamam, uyuyorum, uyanma saatim 09:05.');
+    expect(napLine()).toBe('Tamam, uyuyorum. Seni dinlemiyorum ama gerekirse konuşurum.');
+    expect(napLine(new Date(2026, 3, 15, 9, 5).getTime())).toBe('Tamam, uyuyorum, uyanma saatim 09:05. Seni dinlemiyorum ama gerekirse konuşurum.');
   });
 });
 
@@ -72,6 +79,21 @@ describe('nap state', () => {
     expect(second.end()).toMatchObject({ held: [{ text: 'Bitti.' }], cutOff: ['j1'] });
     expect(fs.existsSync(file)).toBe(false);
     expect(second.end()).toBeNull();
+  });
+
+  it('remembers over a restart which work was told, until the nap is over', () => {
+    const first = create();
+    first.start();
+    first.tell(['w1']);
+    first.tell(['w1', 'w2']);
+    first.hold({ text: 'Bitti.', tells: ['w3'] });
+    first.dispose();
+    const second = create();
+    second.resume([]);
+    expect([second.keeps('w3'), second.keeps('w1')]).toEqual([true, false]);
+    expect(second.end()).toMatchObject({ told: ['w1', 'w2'] });
+    second.start();
+    expect(second.end().told).toEqual([]);
   });
 
   it('ends at once when its hour passed while the server was off', () => {

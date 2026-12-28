@@ -113,7 +113,7 @@ export function createSessionWatch({ hosts, isVegaSession, say, now = Date.now, 
 
   const flush = async () => {
     const { news, wasAway } = await gather();
-    if (news.length > 0) say(formatWatchNews(news, { away: wasAway }));
+    if (news.length > 0) say(formatWatchNews(news, { away: wasAway }), news);
   };
 
   const schedule = () => {
@@ -152,8 +152,9 @@ export function createSessionWatch({ hosts, isVegaSession, say, now = Date.now, 
       away = true;
       schedule();
     },
-    /** Wakes like `wake`, but hands the news of the time away over instead of saying it. */
+    /** Wakes like `wake`, but hands the news of the time away over instead of saying it, with every session that still waits. */
     async wakeForNews() {
+      toldWaiting.clear();
       awake = true;
       away = true;
       return (await gather()).news;

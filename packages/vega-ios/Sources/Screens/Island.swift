@@ -7,7 +7,7 @@ struct Island: View {
     @Namespace private var shapes
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The sentence before the nap is still said by the awake cube.
+    /// In a nap Vega still speaks, and then the awake cube says it.
     private var isNapping: Bool { conversation.nap != nil && !(conversation.isInCall && phase == .speaking) }
 
     var body: some View {
@@ -69,7 +69,7 @@ private struct NapRow: View {
         if !conversation.isOnline { return ("Bilgisayara bağlanıyor", true) }
         if let end = conversation.nap?.end { return ("\(end.formatted(date: .omitted, time: .shortened)) uyanır", false) }
         if !conversation.isInCall { return ("Yazdıklarını uyanınca okur", false) }
-        return conversation.isMuted ? ("Mikrofon kapalı, düğmeyle uyandır", true) : ("“Vega uyan” deyince uyanır", false)
+        return conversation.isMuted ? ("Mikrofon kapalı, düğmeyle uyandır", true) : ("“Vega uyan” deyince dinler", false)
     }
 }
 

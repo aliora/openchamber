@@ -30,12 +30,13 @@ struct NapEar {
     }
 }
 
-/// The order to wake Vega, by the rules of `wakeOrder` in `packages/web/server/lib/vega/nap-words.js`. The name has to
+/// The order to wake Vega, which also answers to "Vex", by the rules of `wakeOrder` in `packages/web/server/lib/vega/nap-words.js`. The name has to
 /// be in it, since anybody says "uyan" in a room.
 enum WakeWord {
     private static let name = "vega"
-    private static let names: Set = ["vega", "vegaa", "vegas", "veka", "weka", "wega", "vego", "vegan", "bega", "beka", "vegam", "vegacim", "mega"]
-    private static let nameSuffixes = ["yi", "ya", "ye", "nin", "da", "dan", "yla"]
+    private static let names: Set = ["vega", "vegaa", "vegas", "veka", "weka", "wega", "vego", "vegan", "bega", "beka", "vegam", "vegacim", "mega",
+                                     "vex", "vexx", "veks", "vecks", "vek", "wex", "weks", "wek", "bex", "beks", "fex", "feks", "vexim", "veksim", "vexcim", "vexcigim"]
+    private static let nameSuffixes = ["yi", "ya", "ye", "nin", "da", "dan", "yla", "i", "e", "in", "te", "ten", "le"]
     private static let fillers: Set = ["hey", "hadi", "haydi", "tamam", "peki", "ok", "okay", "lutfen", "artik", "simdi", "sen", "biraz", "bakalim", "canim", "ya", "hemen", "ve"]
     private static let phrases: Set = ["uyan", "uyann", "u yan", "uyan uyan", "uyansana", "uyanabilirsin", "uyan bilirsin", "uyanir misin", "uyanabilir misin",
                                        "uykudan uyan", "uyku modundan cik", "uyku modunu kapat",

@@ -61,6 +61,9 @@ struct NapEarTests {
         "Vega uyan ve dediklerimi yap", "Vega uyan, dediklerimi yap.", "Vega uyan. Söylediklerimin hepsini yap.", "Vega uyan söylediklerimi hallet",
         "Vega uyan ve notlarımı uygula", "Vega uyan, dediklerimi yapma.", "Vega uyan ve dediklerimi yapma, sadece oku", "Dediklerimi yap dedi. Vega uyan.",
         "Vega uyan ve bir çay yap",
+        "Vex uyan, dediklerimi yap.", "Vex uyan", "Vex, uyan.", "Uyan Vex", "Hey Vex uyan", "Hadi uyan artık Vex", "VEX UYAN!", "Vex'i uyan", "Vex bir uyan",
+        "Veks uyan", "Vecks uyan", "Wex, uyan", "Vek uyan", "Bex uyan", "Beks uyan", "Feks oyan", "Vexciğim uyan", "Vex uyan ve dediklerimi oku",
+        "Vex uyan, dediklerimi oku.", "Yarın ekmek al. Vex uyan.", "yarın ekmek al vex uyan",
     ])
     func hearsTheOrder(_ sentence: String) { #expect(WakeWord.isHeard(in: sentence)) }
 
@@ -71,6 +74,8 @@ struct NapEarTests {
         "Vega uyan dersem uyanır", "Vega uyan diye bağırdım", "Vega uyan komutu çalışmıyor", "Vega uyan ve uyu komutları nasıl?", "Vega. Çocuk, uyan artık dedi.",
         "Vega nerede? Uyan artık!", "Uyanık ol", "Uyar", "Beni uyar", "Vega beni uyar", "Uyarı geldi", "Oyan", "Duyan var mı?", "Vega", "Vega orada mısın?", "Uyu",
         "Vega uyu", "Saat kaç?", "Telefon uyandı mı?", "Beni yedide uyandır", "", "Uyku modu",
+        "Vex", "Vex uyuyor", "Vex uyanma", "Vex uyan deyince uyanıyor", "Vex uyan diye bağırdım", "Bekle uyan", "Tek uyan", "Pek uyan", "Peki uyan",
+        "Vekil uyan", "Refleks uyan", "Faks uyan", "Verse uyan",
     ])
     func leavesOtherSentencesAlone(_ sentence: String) { #expect(!WakeWord.isHeard(in: sentence)) }
 }

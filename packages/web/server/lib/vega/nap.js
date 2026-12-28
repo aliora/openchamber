@@ -12,13 +12,14 @@ const isTime = (value) => Number.isFinite(value) && value > 0;
 const read = (file, logger) => {
   if (!file) return null;
   try {
-    const { since, until, held, cutOff } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const { since, until, held, cutOff, told } = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!isTime(since)) return null;
     return {
       since,
       until: isTime(until) ? until : null,
       held: Array.isArray(held) ? held.filter((line) => line?.text) : [],
       cutOff: Array.isArray(cutOff) ? cutOff : [],
+      told: Array.isArray(told) ? told : [],
     };
   } catch (error) {
     if (error.code !== 'ENOENT') logger.warn('[vega] saved nap was not read:', error.message);
@@ -27,8 +28,8 @@ const read = (file, logger) => {
 };
 
 /**
- * The nap: Vega stays in the call and its work goes on, but it neither listens nor says anything until it is woken.
- * Holds the lines that came meanwhile and survives a restart; `onTimeUp` runs when a timed nap is over.
+ * The nap: Vega stays in the call, its work goes on and it still speaks, but it does not listen until it is woken.
+ * Holds the lines nobody could hear and the work already told, and survives a restart; `onTimeUp` runs when a timed nap is over.
  */
 export function createNap({ file, now = Date.now, timers = globalThis, logger = console, onTimeUp }) {
   let nap = read(file, logger);
@@ -62,7 +63,7 @@ export function createNap({ file, now = Date.now, timers = globalThis, logger = 
     /** What clients are told, or null while Vega is awake. */
     current: () => nap && (nap.until ? { since: nap.since, until: nap.until } : { since: nap.since }),
     start(until) {
-      nap = { since: now(), until: until ?? null, held: [], cutOff: [] };
+      nap = { since: now(), until: until ?? null, held: [], cutOff: [], told: [] };
       save();
       watchClock();
     },
@@ -79,10 +80,19 @@ export function createNap({ file, now = Date.now, timers = globalThis, logger = 
       if (nap.held.length > MAX_HELD_LINES) nap.held.shift();
       save();
     },
+    /** The outcome of these work cards was said aloud. */
+    tell(cardIds) {
+      if (cardIds.length === 0) return;
+      nap.told = [...new Set([...nap.told, ...cardIds])];
+      save();
+    },
+    /** Whether the line that tells of this work card is among those held. */
+    keeps: (cardId) => nap.held.some(({ tells }) => tells?.includes(cardId)),
     forget() {
       if (!nap) return;
       nap.held = [];
       nap.cutOff = [];
+      nap.told = [];
       save();
     },
     /** After a restart: goes on with a saved nap. `openWork` are the cards the restart cut off. */
@@ -98,10 +108,12 @@ export function createNap({ file, now = Date.now, timers = globalThis, logger = 
 
 export const NOTHING_NEW_LINE = 'Buradayım, yeni bir şey yok.';
 
+const STILL_SPEAKS = 'Seni dinlemiyorum ama gerekirse konuşurum.';
+
 export const napLine = (until) => {
-  if (!until) return 'Tamam, uyuyorum.';
+  if (!until) return `Tamam, uyuyorum. ${STILL_SPEAKS}`;
   const time = new Date(until);
-  return `Tamam, uyuyorum, uyanma saatim ${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}.`;
+  return `Tamam, uyuyorum, uyanma saatim ${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}. ${STILL_SPEAKS}`;
 };
 
 /** A title inside a sentence: its first clause, short, and without marks that would end the sentence. */
@@ -122,13 +134,15 @@ const sentence = (parts) => {
 
 /**
  * What Vega says on waking, at most two sentences: what waits for the user, then what failed, then what is done.
- * Written by rule from what was recorded: `cards` are the work cards, `news` the user's own sessions
+ * Written by rule from what was recorded: `cards` are the work cards not told yet, `news` the user's own sessions
  * (`{ kind, name }` of the session watch), `held` the lines kept back.
  */
-export const wakeSummary = ({ since, held, cutOff }, { cards, news, approvalOpen = false }) => {
+export const wakeSummary = ({ since, held, cutOff }, { cards, news: gathered, approvalOpen = false, questionOpen = false }) => {
+  // What still waits is gathered anew on waking.
+  const news = [...held.flatMap((line) => line.news ?? []).filter(({ kind }) => kind === 'finished' || kind === 'failed'), ...gathered];
   const ended = (status) => cards.filter((card) => card.status === status && card.endedAt >= since).map((card) => card.title);
   const sessions = (...kinds) => news.filter(({ kind }) => kinds.includes(kind)).map(({ name }) => name);
-  const asked = held.some(({ source, text }) => source === 'brain' && text.trim().endsWith('?'));
+  const asked = questionOpen || held.some(({ source, text }) => source === 'brain' && text.trim().endsWith('?'));
   const waiting = [...cards.filter((card) => card.status === 'waiting').map((card) => card.title), ...news.filter(({ kind }) => kind !== 'finished' && kind !== 'failed').map(({ name }) => name)];
   const halted = cards.filter((card) => card.status === 'stopped' && (card.endedAt >= since || cutOff.includes(card.id))).map((card) => card.title);
   const first = sentence([

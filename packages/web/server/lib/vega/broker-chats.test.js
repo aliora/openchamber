@@ -372,7 +372,7 @@ describe('chats and the nap', () => {
     event('session.execution.started', 'ses_1');
     const first = chats.activeId;
     await nap(true);
-    await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe('Tamam, uyuyorum.'));
+    await vi.waitFor(() => expect(voice.spoken.at(-1)).toMatch(/^Tamam, uyuyorum\./));
     await settle();
     const said = voice.spoken.length;
     await move('chat.new');
@@ -380,9 +380,10 @@ describe('chats and the nap', () => {
     expect(second).not.toBe(first);
     expect(client.last('state').nap).not.toBeNull();
     reply('ses_1', 'Diskte iki yüz gigabayt boş.');
+    // As awake: a chat that is not on the screen is not read out, a notice tells of it.
+    await vi.waitFor(() => expect(client.last('chat.notice')).toMatchObject({ chatId: first, kind: 'result' }));
     await settle();
     expect(voice.spoken).toHaveLength(said);
-    expect(saved(first)).not.toContain('Diskte iki yüz gigabayt boş.');
 
     await nap(false);
     await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe('Diski ölç işi bitti.'));

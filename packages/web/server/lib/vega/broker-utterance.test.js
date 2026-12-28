@@ -968,7 +968,7 @@ describe('what is heard while handed-over work runs', () => {
     client.say({ type: 'nap', on: true });
     await wait(3000);
     const before = texts().length;
-    expect(texts().at(-1)).toBe('Tamam, uyuyorum.');
+    expect(texts().at(-1)).toMatch(/^Tamam, uyuyorum\./);
     await wait(3 * 60 * 60 * 1000);
     tool('Bash', { command: 'npm test' });
     await wait(60000);

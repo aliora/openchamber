@@ -2,9 +2,10 @@
 const MAX_WAIT_MS = 12 * 60 * 60 * 1000;
 
 /** What waits for the owner outside the jobs: a guarded connector call of the brain, or a phone action that needs a yes. */
-export function createOwnerAsks({ publish, now = Date.now, timers = globalThis }) {
+export function createOwnerAsks({ publish, byTouch = () => false, now = Date.now, timers = globalThis }) {
   const waiting = new Map();
 
+  // `byTouch` marks one read aloud during a nap: a spoken yes or no never answers it.
   const take = (id) => {
     const ask = waiting.get(id);
     if (!ask) return null;
@@ -25,7 +26,7 @@ export function createOwnerAsks({ publish, now = Date.now, timers = globalThis }
      * `scope` is what "do not ask again today" would cover, null when it cannot be given.
      */
     open(item, { scope = null, settle }) {
-      waiting.set(item.id, { item, scope, settle, openedAt: now(), timer: timers.setTimeout(() => refuse(item.id, 'expired'), MAX_WAIT_MS) });
+      waiting.set(item.id, { item, scope, settle, openedAt: now(), byTouch: byTouch(), timer: timers.setTimeout(() => refuse(item.id, 'expired'), MAX_WAIT_MS) });
       publish();
     },
     answer: (id, approved, via = 'screen') => take(id)?.settle({ approved, reason: approved ? 'approved' : 'declined', via }),

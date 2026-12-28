@@ -66,8 +66,8 @@ shows the conversation, the jobs and anything waiting for an answer.
   `activity.js` turns a job's tool call into a screen line and a card step,
   `job-steps.js` holds the step each job is on, `work-cards.js` keeps the work
   the brain was given as cards with their steps and sub-sessions,
-  `nap.js` holds the nap with the lines kept during it and writes the sentence
-  said on waking, `nap-notes.js` keeps what the user said during it and writes
+  `nap.js` holds the nap with the lines nobody could hear and the work told during
+  it, and writes the sentence said on waking, `nap-notes.js` keeps what the user said during it and writes
   the task with which the brain reads that, `nap-words.js` tells an order to sleep
   or wake from a sentence that only has the word in it,
   `session-list.js` reads the sessions of every host for a client that lists
@@ -468,8 +468,9 @@ lines and jobs (`startedAt`) are ordered on one clock.
 A client that knows the nap sends `capabilities: ['nap']`. While Vega naps,
 `state.nap` has the start and, for a timed nap, the end; it is `null` while Vega
 is awake and absent on a server without the nap. `state.state` keeps its own
-meaning, so a client that ignores `nap` still works. `nap {on}` starts or ends
-it from any client. A line written during it carries `napping: true`, live and
+meaning, so a client that ignores `nap` still works. It is `speaking` whenever
+Vega says something during the nap, and `question` keeps coming while the owner is
+in the call. `nap {on}` starts or ends it from any client. A line written during it carries `napping: true`, live and
 in the history. Such a client looks for the order to wake itself. It turns speech
 into text on the device and sends no audio meanwhile.
 
@@ -498,11 +499,11 @@ capability ends the nap, because its call button is the only one it has.
   options and other lines its context. A question without options stays open.
 - `open-questions.js` keeps at most one open question per chat, in the conversation
   log, so it survives a restart. Any answer, spoken, written or tapped, closes it, as do a new
-  subject, a context reset and twelve hours. During a nap it is held back.
+  subject, a context reset and twelve hours. During a nap with the call closed it is held back.
 - The brain is told to ask with the block, but an engine may still open a form
   (`AskUserQuestion`). `askBrainForm` shows it as the same card and the answer returns to
   the form, so the brain goes on where it stopped; the narrator says nothing meanwhile.
-  A form is held only while the owner is in the talk. At the end of the call, a nap, a
+  A form is held only while the owner is in the talk. At the end of the call, also during a nap, a
   change of chat or new work the brain is stopped, so a form nobody answers never blocks
   it. The card stays, and its answer then starts a turn with the question in it.
 - An answer to the fast session that ends up with the brain carries the question and the
@@ -960,15 +961,24 @@ capability ends the nap, because its call button is the only one it has.
   miss it, the fast model or the brain starts the nap with `<uyu/>`, and a reply
   that promises to be quiet starts it too. The brain can do so only as the answer
   to the latest words.
-- Only an order with the name wakes ("Vega uyan"); "uyan" alone is a note. The
-  same rules are in the app (`WakeWord`), with the same test sentences.
-- A nap does not stop the brain, its sub-sessions or a queued handoff. Their
-  lines, files and pages are kept and shown on waking, without a voice. A
-  permission or question shows its card and is not read aloud; a spoken yes
-  after waking does not answer it. A card for the owner stays open when the app
-  closes. The summary of a finished job is a model's and is skipped.
+- Only an order with a name wakes ("Vega uyan", "Vex uyan"); "uyan" alone is a
+  note. Vega answers to both names, to sleep and to wake. The same rules are in the
+  app (`WakeWord`), with the same test sentences.
+- A nap closes only the ears. While the owner is in the call Vega says and shows
+  what it would say and show awake: the rest of an answer, an outcome, a reminder, a
+  permission, a question, a file, a page. Only the narrator's fillers for a wait
+  (`progress`, `milestone`, `long`) stay out, since nobody waits for an answer.
+- What is read aloud during a nap is decided by touch, and the line says so
+  (`TOUCH_LINE`). A spoken yes or no does not answer it, neither during the nap nor
+  after waking, until Vega has read it again.
+- With the call closed, a nap does not stop the brain, its sub-sessions or a queued
+  handoff. Their lines, files and pages are kept and shown on waking, a line not yet
+  said when the owner leaves among them. No model summarizes a job that ends then. A
+  card for the owner stays open when the app closes.
 - On waking `wakeSummary` says at most two sentences from the work cards and
   the session watch: what waits, what failed or was cut off, then what is done.
+  An outcome said aloud during the nap is left out (`told` in `nap.json`); what still
+  waits is said again.
   No model writes it. With notes to read it is said first and the brain goes on.
 - A nap lives in `nap.json` (mode 0600) and outlasts a closed app, a lost
   connection and a restart of the server. `sleep` or a lost connection during
@@ -1297,6 +1307,13 @@ stay beside the jobs and take a job in as an indented step.
 reply to a turn still running. Apps already read it as the end of the call and
 stop the microphone. The nap needs both to go on, so it is sent beside
 `state`, and an app that does not know it sees an ordinary quiet call.
+
+### Why Vega speaks during a nap
+
+The owner uses the nap to choose whether Vega listens, not whether it speaks, so a
+nap that held results and questions back hid what the owner was waiting for.
+Somebody who wants quiet closes the call. Then the lines are kept and notices go to
+the phone.
 
 ### Why the Vega server sends every notice and not each machine
 

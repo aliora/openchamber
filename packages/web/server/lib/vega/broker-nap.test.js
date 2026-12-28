@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBroker } from './broker.js';
 import { createConversationLog } from './conversation-log.js';
 import { createJobStore } from './jobs.js';
-import { NOTHING_NEW_LINE } from './nap.js';
+import { napLine, NOTHING_NEW_LINE } from './nap.js';
 
 class Client extends EventEmitter {
   readyState = 1;
@@ -64,6 +64,8 @@ afterEach(async () => {
 });
 
 const APP = ['utterance', 'work', 'media', 'nap'];
+const SLEEP = napLine();
+const TOUCH = 'Karar için ekrana dokun.';
 
 const setup = async ({ capabilities = APP, awake = true, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-broker-nap-')) } = {}) => {
   const voice = new Voice();
@@ -148,7 +150,7 @@ const setup = async ({ capabilities = APP, awake = true, dir = fs.mkdtempSync(pa
   const event = (type, data = {}) => hub({ type, data: { sessionID: 'ses_b', ...data } });
   const napping = async () => {
     client.say({ type: 'utterance', id: 'uyu', text: 'Vega uyu.', final: true, startedAgoMs: 500 });
-    await vi.waitFor(() => expect(voice.spoken).toContain('Tamam, uyuyorum.'));
+    await vi.waitFor(() => expect(voice.spoken).toContain(SLEEP));
     expect(client.of('state').at(-1).nap).toEqual({ since: expect.any(Number) });
   };
   /** Gives the brain work that is still running. */
@@ -168,8 +170,8 @@ describe('nap', () => {
     const { client, voice, turns, brain, napping, lines } = await setup();
     await napping();
     await settle();
-    expect(voice.spoken).toEqual(['Tamam, uyuyorum.']);
-    expect(lines()).toEqual(['user: Vega uyu.', 'vega: Tamam, uyuyorum.']);
+    expect(voice.spoken).toEqual([SLEEP]);
+    expect(lines()).toEqual(['user: Vega uyu.', `vega: ${SLEEP}`]);
     expect(turns).toHaveLength(0);
     expect(brain.sent).toEqual([]);
     expect(client.of('state').at(-1).state).not.toBe('asleep');
@@ -261,20 +263,19 @@ describe('nap', () => {
     expect(lines()).toContain('user: Vega uyan, dediklerimi yap');
   });
 
-  it('tells the finished work first and then reads the notes', async () => {
-    const { client, note, brain, voice, event, startWork, napping } = await setup().then((all) => ({ ...all, note: async (id, text) => {
-      all.client.say({ type: 'utterance', id, text, final: true, nap: true });
-      await settle();
-    } }));
+  it('reads only the notes on waking when the finished work was told during it', async () => {
+    const all = await setup();
+    const { client, brain, voice, event, startWork, napping } = all;
     await startWork();
     await napping();
     event('session.execution.succeeded');
-    await vi.waitFor(() => expect(client.of('work.card').at(-1)?.card.status).toBe('done'), { timeout: 3000 });
-    await note('n1', 'Yarın süt alacağım');
+    await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe('Diskte iki yüz gigabayt boş.'), { timeout: 3000 });
+    client.say({ type: 'utterance', id: 'n1', text: 'Yarın süt alacağım', final: true, nap: true });
+    await settle();
     const sent = brain.sent.length;
     client.say({ type: 'nap', on: false });
     await vi.waitFor(() => expect(brain.sent).toHaveLength(sent + 1));
-    expect(voice.spoken.at(-1)).toMatch(/işi bitti\. Şimdi söylediklerini okuyorum\.$/);
+    expect(voice.spoken.at(-1)).toBe('Buradayım, söylediklerini okuyorum.');
   });
 
   it('keeps the notes when the brain fails, and says so', async () => {
@@ -340,7 +341,7 @@ describe('nap', () => {
       client.say({ type: 'utterance', id: 'u1', text: 'Tamam, bir uyu artık. Ben film izliyorum. Film bitince konuşuruz.', final: true });
       await asleep(client);
       expect(turns).toHaveLength(0);
-      await vi.waitFor(() => expect(voice.spoken).toEqual(['Tamam, uyuyorum.']));
+      await vi.waitFor(() => expect(voice.spoken).toEqual([SLEEP]));
       const { notes } = JSON.parse(fs.readFileSync(path.join(dir, 'nap-notes.json'), 'utf8'));
       expect(notes.map(({ text }) => text)).toEqual(['Ben film izliyorum. Film bitince konuşuruz.']);
     });
@@ -352,7 +353,7 @@ describe('nap', () => {
       turn.onSentence('Saat dokuz.');
       turn.resolve({ status: 'done', text: 'Saat dokuz.', handoff: null });
       await asleep(client);
-      await vi.waitFor(() => expect(voice.spoken).toEqual(['Saat dokuz. Tamam, uyuyorum.']));
+      await vi.waitFor(() => expect(voice.spoken).toEqual([`Saat dokuz. ${SLEEP}`]));
       expect(lines()).toContain('user: Saat kaç? Sonra bir şey sormam. Uyu.');
     });
 
@@ -380,7 +381,7 @@ describe('nap', () => {
       turn.onSentence('Tamam, susuyorum.');
       turn.resolve({ status: 'done', text: 'Tamam, susuyorum.', handoff: null });
       await asleep(client);
-      await vi.waitFor(() => expect(voice.spoken).toEqual(['Tamam, uyuyorum.']));
+      await vi.waitFor(() => expect(voice.spoken).toEqual([SLEEP]));
     });
 
     it('sleeps when the brain says so, but not over newer words', async () => {
@@ -403,7 +404,7 @@ describe('nap', () => {
       await ask('u3', 'Biraz kendi haline kal');
       event('session.execution.succeeded');
       await asleep(client);
-      await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe('Tamam, uyuyorum.'));
+      await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe(SLEEP));
     });
   });
 
@@ -415,33 +416,87 @@ describe('nap', () => {
     await vi.waitFor(() => expect(later.of('history').at(-1).lines.at(-1)).toMatchObject({ text: 'Yarın süt al', napping: true }));
   });
 
-  it('lets running work go on and tells it only on waking', async () => {
+  it('lets running work go on, tells it when it is done and not again on waking', async () => {
     const { client, voice, brain, hosts, event, napping, startWork, lines } = await setup();
     await startWork();
     await napping();
     const before = voice.spoken.length;
     event('session.execution.succeeded');
-    await vi.waitFor(() => expect(client.of('work.card').at(-1)?.card.status).toBe('done'), { timeout: 3000 });
+    await vi.waitFor(() => expect(voice.spoken).toHaveLength(before + 1), { timeout: 3000 });
+    expect(voice.spoken.at(-1)).toBe('Diskte iki yüz gigabayt boş.');
     await settle();
+    expect(lines()).toContain('vega: Diskte iki yüz gigabayt boş.');
+    expect(client.of('state').at(-1).nap).not.toBeNull();
     expect(brain.close).not.toHaveBeenCalled();
     expect(hosts.interruptSession).not.toHaveBeenCalled();
-    expect(voice.spoken).toHaveLength(before);
-    expect(lines().join()).not.toContain('iki yüz');
 
     client.say({ type: 'nap', on: false });
-    await vi.waitFor(() => expect(voice.spoken.at(-1)).toMatch(/işi bitti\.$/));
-    expect(voice.spoken).toHaveLength(before + 1);
-    expect(lines()).toContain('vega: Diskte iki yüz gigabayt boş.');
+    await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe(NOTHING_NEW_LINE));
+    expect(voice.spoken).toHaveLength(before + 2);
+    expect(lines().filter((line) => line.includes('iki yüz'))).toHaveLength(1);
   });
 
-  it('tells failed work as failed', async () => {
+  it('keeps what ends with the call closed and tells it on waking', async () => {
+    const { client, voice, event, napping, startWork, lines } = await setup();
+    await startWork();
+    await napping();
+    client.say({ type: 'sleep' });
+    await vi.waitFor(() => expect(client.of('state').at(-1).state).toBe('asleep'));
+    const before = voice.spoken.length;
+    event('session.execution.succeeded');
+    await vi.waitFor(() => expect(client.of('work.card').at(-1)?.card.status).toBe('done'), { timeout: 3000 });
+    await settle();
+    expect(voice.spoken).toHaveLength(before);
+    expect(lines().join()).not.toContain('iki yüz');
+    client.say({ type: 'nap', on: false });
+    await vi.waitFor(() => expect(lines()).toContain('vega: Diskte iki yüz gigabayt boş.'), { timeout: 4000 });
+    await vi.waitFor(() => expect(lines().join()).toMatch(/işi bitti\./), { timeout: 4000 });
+  });
+
+  it('finishes the answer it was giving when the button starts it', async () => {
+    const { client, voice, hear, lines } = await setup();
+    const turn = await hear('u1', 'Hava nasıl?');
+    turn.onSentence('Bugün hava açık.');
+    client.say({ type: 'nap', on: true });
+    turn.resolve({ status: 'done', text: 'Bugün hava açık.', handoff: null });
+    await vi.waitFor(() => expect(voice.spoken).toContain(SLEEP));
+    await settle();
+    expect(voice.stopped).toBe(0);
+    expect(voice.spoken.join(' ')).toContain('Bugün hava açık.');
+    expect(lines().join()).toContain('Bugün hava açık.');
+  });
+
+  it('remembers over a restart what it told', async () => {
+    const first = await setup();
+    await first.startWork();
+    await first.napping();
+    first.event('session.execution.succeeded');
+    await vi.waitFor(() => expect(first.voice.spoken.at(-1)).toContain('iki yüz'), { timeout: 3000 });
+    await settle();
+    await first.broker.stop();
+    const second = await setup({ dir: first.dir, awake: false });
+    second.client.say({ type: 'nap', on: false });
+    await vi.waitFor(() => expect(second.voice.spoken.at(-1)).toBe(NOTHING_NEW_LINE), { timeout: 4000 });
+  });
+
+  it.each(['Vex uyan', 'Vega uyan'])('answers to both names: "%s"', async (text) => {
+    const { client, voice } = await setup();
+    client.say({ type: 'utterance', id: 'u1', text: text.replace('uyan', 'uyu'), final: true });
+    await vi.waitFor(() => expect(voice.spoken).toEqual([SLEEP]));
+    client.say({ type: 'utterance', id: 'u2', text, final: true });
+    await vi.waitFor(() => expect(client.of('state').at(-1).nap).toBeNull());
+  });
+
+  it('tells failed work during it, once', async () => {
     const { client, voice, event, napping, startWork } = await setup();
     await startWork();
     await napping();
+    const before = voice.spoken.length;
     event('session.execution.failed', { error: { message: 'boom' } });
-    await vi.waitFor(() => expect(client.of('work.card').at(-1)?.card.status).toBe('error'), { timeout: 3000 });
+    await vi.waitFor(() => expect(voice.spoken).toHaveLength(before + 1), { timeout: 3000 });
+    await settle();
     client.say({ type: 'nap', on: false });
-    await vi.waitFor(() => expect(voice.spoken.at(-1)).toMatch(/hata verdi\.$/));
+    await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe(NOTHING_NEW_LINE));
   });
 
   it('goes on when the connection drops and when the app comes back', async () => {
@@ -489,7 +544,7 @@ describe('nap', () => {
     client.say({ type: 'text', text: 'Bir saat uyu' });
     await vi.advanceTimersByTimeAsync(100);
     expect(client.of('state').at(-1).nap.until).toBeGreaterThan(Date.now());
-    expect(voice.spoken.at(-1)).toMatch(/^Tamam, uyuyorum, uyanma saatim \d\d:\d\d\.$/);
+    expect(voice.spoken.at(-1)).toMatch(/^Tamam, uyuyorum, uyanma saatim \d\d:\d\d\. Seni dinlemiyorum/);
     await vi.advanceTimersByTimeAsync(59 * 60_000);
     expect(client.of('state').at(-1).nap).not.toBeNull();
     await vi.advanceTimersByTimeAsync(61_000);
@@ -510,7 +565,7 @@ describe('nap', () => {
   it('starts and ends with the button', async () => {
     const { client, voice } = await setup();
     client.say({ type: 'nap', on: true });
-    await vi.waitFor(() => expect(voice.spoken).toEqual(['Tamam, uyuyorum.']));
+    await vi.waitFor(() => expect(voice.spoken).toEqual([SLEEP]));
     client.say({ type: 'nap', on: false });
     await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe(NOTHING_NEW_LINE));
   });
@@ -537,23 +592,38 @@ describe('nap', () => {
     await vi.waitFor(() => expect(second.voice.spoken.at(-1)).toMatch(/yarıda kaldı\.$/), { timeout: 4000 });
   });
 
-  it('shows a permission without a word and does not take a sentence as the answer', async () => {
+  it('reads a permission aloud and takes only a touch as the answer', async () => {
     const { client, jobs, hosts, voice, event, napping } = await setup();
     jobs.add({ hostId: 'local', hostLabel: 'Mac', sessionId: 'ses_job', title: 'Eski derlemeyi sil', directory: '/tmp' });
     await napping();
     event('permission.asked', { sessionID: 'ses_job', id: 'p-1', action: 'bash', metadata: { input: { command: 'ls' } }, message: 'bash: ls' });
     await vi.waitFor(() => expect(client.of('pending').at(-1)?.item?.id).toBe('p-1'));
+    await vi.waitFor(() => expect(voice.spoken).toHaveLength(2));
+    expect(voice.spoken.at(-1).endsWith(TOUCH)).toBe(true);
+    client.say({ type: 'utterance', id: 'n1', text: 'evet', final: true, nap: true });
     client.say({ type: 'text', text: 'evet' });
     await settle();
-    expect(voice.spoken).toHaveLength(1);
+    expect(voice.spoken).toHaveLength(2);
     client.say({ type: 'nap', on: false });
     await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe('Eski derlemeyi sil işi seni bekliyor. Şimdi söylediklerini okuyorum.'));
-    // The summary names the work; what it asks for was never read aloud, so only its card decides.
+    client.say({ type: 'utterance', id: 'u2', text: 'evet', final: true });
+    await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe(TOUCH));
     client.say({ type: 'text', text: 'evet' });
     await settle();
     expect(hosts.replyPermission).not.toHaveBeenCalled();
     client.say({ type: 'approve', jobId: jobs.list()[0].id, itemId: 'p-1', decision: 'approve' });
     await vi.waitFor(() => expect(hosts.replyPermission).toHaveBeenCalledOnce());
+  });
+
+  it('lets a touch decide during it', async () => {
+    const { client, jobs, hosts, voice, event, napping } = await setup();
+    const job = jobs.add({ hostId: 'local', hostLabel: 'Mac', sessionId: 'ses_job', title: 'Eski derlemeyi sil', directory: '/tmp' });
+    await napping();
+    event('permission.asked', { sessionID: 'ses_job', id: 'p-1', action: 'bash', metadata: { input: { command: 'ls' } }, message: 'bash: ls' });
+    await vi.waitFor(() => expect(voice.spoken.at(-1)).toContain(TOUCH));
+    client.say({ type: 'approve', jobId: job.id, itemId: 'p-1', decision: 'approve' });
+    await vi.waitFor(() => expect(hosts.replyPermission).toHaveBeenCalledOnce());
+    expect(client.of('state').at(-1).nap).not.toBeNull();
   });
 
   it('keeps a guarded call waiting when the call is left, and names it on waking', async () => {
@@ -598,7 +668,7 @@ describe('nap', () => {
     await vi.waitFor(() => expect(voice.spoken.at(-1)).toContain('bekliyor'));
   });
 
-  it('holds what the brain of an ended call finishes until waking', async () => {
+  it('shows what the brain of an ended call finishes, without a voice', async () => {
     const { client, brain, voice, event, napping, startWork, lines } = await setup();
     await startWork();
     brain.isBrain = () => false;
@@ -609,24 +679,29 @@ describe('nap', () => {
     await napping();
     const said = voice.spoken.length;
     event('session.execution.succeeded');
-    await settle();
-    expect(lines().join()).not.toContain('iki yüz');
-    expect(voice.spoken).toHaveLength(said);
-    client.say({ type: 'nap', on: false });
     await vi.waitFor(() => expect(lines()).toContain('vega: Diskte iki yüz gigabayt boş.'));
+    expect(voice.spoken).toHaveLength(said);
   });
 
-  it('has no model summarize a job that ends during it', async () => {
+  it('tells a job that ends during it, and has no model summarize one that ends with the call closed', async () => {
     const { client, jobs, manager, voice, event, napping } = await setup();
-    const job = jobs.add({ hostId: 'local', hostLabel: 'Mac', sessionId: 'ses_job', title: 'Rapor yaz', directory: '/tmp' });
+    const add = (title, sessionId) => jobs.add({ hostId: 'local', hostLabel: 'Mac', sessionId, title, directory: '/tmp' });
+    const heard = add('Rapor yaz', 'ses_job');
+    const later = add('Yedeği al', 'ses_job2');
     await napping();
     event('session.execution.succeeded', { sessionID: 'ses_job' });
-    await vi.waitFor(() => expect(jobs.get(job.id).status).toBe('done'));
+    await vi.waitFor(() => expect(jobs.get(heard.id).status).toBe('done'));
+    await vi.waitFor(() => expect(voice.spoken.at(-1)).toContain('Rapor yaz'));
+    expect(manager.summarize).toHaveBeenCalledOnce();
     await settle();
-    expect(manager.summarize).not.toHaveBeenCalled();
-    expect(client.of('show')).toHaveLength(0);
+    client.say({ type: 'sleep' });
+    await vi.waitFor(() => expect(client.of('state').at(-1).state).toBe('asleep'));
+    event('session.execution.succeeded', { sessionID: 'ses_job2' });
+    await vi.waitFor(() => expect(jobs.get(later.id).status).toBe('done'));
+    await settle();
+    expect(manager.summarize).toHaveBeenCalledOnce();
     client.say({ type: 'nap', on: false });
-    await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe('Rapor yaz işi bitti.'));
+    await vi.waitFor(() => expect(voice.spoken.at(-1)).toBe('Yedeği al işi bitti.'), { timeout: 4000 });
   });
 });
 

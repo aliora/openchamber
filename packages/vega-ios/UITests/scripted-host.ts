@@ -673,7 +673,7 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
     }
     case 'nap':
       setNap(message.on === false ? null : { since: Date.now() });
-      return say('vega', nap ? 'Tamam, uyuyorum.' : 'Pi5 yedeğini kontrol et işi bitti.', { source: 'system' });
+      return say('vega', nap ? 'Tamam, uyuyorum. Seni dinlemiyorum ama gerekirse konuşurum.' : 'Pi5 yedeğini kontrol et işi bitti.', { source: 'system' });
     case 'utterance':
       if (!message.nap) return;
       napNoteIds.push(`said-${message.id}`);

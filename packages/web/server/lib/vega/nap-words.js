@@ -4,12 +4,15 @@ const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
-/** How speech recognition writes the name when it mishears it. */
-const NAMES = new Set(['vega', 'vegaa', 'vegas', 'veka', 'weka', 'wega', 'vego', 'vegan', 'bega', 'beka', 'vegam', 'vegacim', 'mega']);
+/** Both names Vega answers to, and how speech recognition writes them when it mishears them. No everyday word is among them. */
+const NAMES = new Set([
+  'vega', 'vegaa', 'vegas', 'veka', 'weka', 'wega', 'vego', 'vegan', 'bega', 'beka', 'vegam', 'vegacim', 'mega',
+  'vex', 'vexx', 'veks', 'vecks', 'vek', 'wex', 'weks', 'wek', 'bex', 'beks', 'fex', 'feks', 'vexim', 'veksim', 'vexcim', 'vexcigim',
+]);
 const FILLERS = new Set(['hey', 'hadi', 'haydi', 'tamam', 'peki', 'ok', 'okay', 'lutfen', 'artik', 'simdi', 'sen', 'biraz', 'bakalim', 'canim', 'ya', 'hemen', 've']);
 
 /** What Turkish puts behind the name, joined to it or left loose by an apostrophe. */
-const NAME_SUFFIXES = ['yi', 'ya', 'ye', 'nin', 'da', 'dan', 'yla'];
+const NAME_SUFFIXES = ['yi', 'ya', 'ye', 'nin', 'da', 'dan', 'yla', 'i', 'e', 'in', 'te', 'ten', 'le'];
 
 const SLEEP_PHRASES = new Set([
   'uyu', 'uyuu', 'uyuuu', 'u yu', 'uyuy', 'git uyu', 'uyu uyu', 'uyusana', 'uyuyabilirsin', 'uyuya bilirsin', 'uyuyabilir misin', 'uyumaya basla', 'uyumaya gec', 'uyku modu',

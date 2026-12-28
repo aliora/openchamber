@@ -14,6 +14,8 @@ describe('order to sleep', () => {
     'Veka uyu', 'Vegas uyu', 'Bega, uyu', 'U yu', 'Uyuu', 'Vega oyu.', 'Vega uyo', 'Vega uyur', 'Vega huyu', 'Mega uyu', 'Vega uy artık', 'Okay Vega uyuya bilirsin',
     // The name with a suffix, and "bir" as a small word.
     "Vega'ya uyu", "Vega'yı uyu.", 'Vegayı uyu', "Vega'yı uyut", 'Bir uyu', 'Hadi bir uyu artık',
+    // The other name.
+    'Vex uyu', 'Vex, uyu.', 'Uyu Vex.', 'Hey Vex, uyu artık.', 'Veks uyu', 'Bex uyu', 'Vek uyu', "Vex'e uyu", 'Vex uyku moduna geç', 'Vex git uyu',
   ])('is heard in "%s"', (sentence) => expect(sleepOrder(sentence, FROM)).toEqual({}));
 
   it.each([
@@ -23,6 +25,7 @@ describe('order to sleep', () => {
     'Mavi saat uyu', 'Yüz saat uyu', 'Otuz beşe kadar uyu',
     'Çocuk uyudu', 'Çocuk uyudu. Ses yapma.', 'Uyku modunu anlat', 'Bugün erken uyuyacağım', 'Bugün erken uyuyacağım. Yarın konuşuruz.', 'Vega uyu, dersem ne olur?', 'Vega uyu dedim. Neden uyumadın?',
     'Uykum geldi. Bana uyu deme.', 'Uyku modu. Nasıl çalışıyor?', 'Bebeği uyut', 'Vega bebeği uyut', "Vega'nın uyku modunu anlat",
+    'Vex uyuma', 'Vex uyudu mu?', 'Vex uyu dedim. Neden uyumadın?', 'Bekle uyu dedim', 'Vekil uyu', 'Refleks uyu',
   ])('is not heard in "%s"', (sentence) => expect(sleepOrder(sentence, FROM)).toBeNull());
 
   it.each([
@@ -68,10 +71,12 @@ describe('order to wake', () => {
     'Vega uyanabilirsin artık', 'Vega uyansana', 'Vega uyanır mısın?', 'Vega uyku modundan çık', 'Vega uyku modunu kapat',
     'Veka uyan', 'Vegas uyan', 'Vega u yan', 'Vega uyar', 'Vega oyan', 'Wega, uyan', 'Mega uyan', 'Veka oyan', 'Okay Vega uyan bilirsin',
     'Vega uyan ve dediklerimi oku', 'Vega uyan, dediklerimi oku.', 'Vega uyan dediklerimi oku', 'Vega uyan. Neler söyledim?', 'Yarın ekmek al. Vega uyan.', 'yarın ekmek al vega uyan',
+    // The other name.
+    'Vex uyan', 'Vex, uyan.', 'Uyan Vex', 'Hey Vex uyan', 'Hadi uyan artık Vex', 'VEX UYAN!', "Vex'i uyan", 'Vex bir uyan', 'Veks uyan', 'Vecks uyan', 'Wex, uyan', 'Vek uyan', 'Bex uyan', 'Beks uyan', 'Feks oyan', 'Vexciğim uyan', 'Vex uyan ve dediklerimi oku', 'Vex uyan, dediklerimi oku.', 'Yarın ekmek al. Vex uyan.', 'yarın ekmek al vex uyan',
   ])('is heard in "%s"', (sentence) => expect(wakeOrder(sentence)).toEqual({ doIt: false }));
 
   it.each([
-    'Vega uyan ve dediklerimi yap', 'Vega uyan, dediklerimi yap.', 'Vega uyan. Söylediklerimin hepsini yap.', 'Vega uyan söylediklerimi hallet', 'Vega uyan ve notlarımı uygula',
+    'Vex uyan, dediklerimi yap.', 'Vega uyan ve dediklerimi yap', 'Vega uyan, dediklerimi yap.', 'Vega uyan. Söylediklerimin hepsini yap.', 'Vega uyan söylediklerimi hallet', 'Vega uyan ve notlarımı uygula',
   ])('gives leave to do what was said in "%s"', (sentence) => expect(wakeOrder(sentence)).toEqual({ doIt: true }));
 
   it.each([
@@ -84,6 +89,8 @@ describe('order to wake', () => {
     'Sabah erken uyandım.', 'Çocuk uyandı mı?', 'Uyanma', 'Vega uyanma', 'Uyanınca beni ara', 'Yarın yedide uyan dedi', 'Annem uyan diye bağırdı', 'Uyan deyince cevap verecek', 'Vega uyan deyince uyanıyor', 'Vega uyan, deyince uyanıyor', 'Vega uyuyor',
     'Vega uyan dersem uyanır', 'Vega uyan diye bağırdım', 'Vega uyan komutu çalışmıyor', 'Vega uyan ve uyu komutları nasıl?', 'Vega. Çocuk, uyan artık dedi.', 'Vega nerede? Uyan artık!',
     'Uyanık ol', 'Uyar', 'Beni uyar', 'Vega beni uyar', 'Uyarı geldi', 'Oyan', 'Duyan var mı?', 'Vega', 'Vega orada mısın?', 'Uyu', 'Vega uyu', 'Saat kaç?', 'Telefon uyandı mı?', 'Beni yedide uyandır', '', 'Uyku modu',
+    // Everyday words near the other name.
+    'Vex', 'Vex uyuyor', 'Vex uyanma', 'Vex uyan deyince uyanıyor', 'Vex uyan diye bağırdım', 'Bekle uyan', 'Tek uyan', 'Pek uyan', 'Peki uyan', 'Vekil uyan', 'Refleks uyan', 'Faks uyan', 'Verse uyan',
   ])('is not heard in "%s"', (sentence) => expect(wakeOrder(sentence)).toBeNull());
 });
 

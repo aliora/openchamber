@@ -78,6 +78,7 @@ const PERMISSION_DENIED_LINE = 'Reddettim.';
 const PAGE_FAILED_LINE = 'Sayfa çizilemedi.';
 const PAGE_QUESTION_STEP = 'Cevabını bekliyor';
 const PAGE_QUESTION_LINE = 'Ekrana bir sayfa koydum, cevabını söyle ya da yaz.';
+const PAGE_QUESTION_NAPPING_LINE = 'Ekrana bir sayfa koydum, cevabını beni uyandırınca alırım.';
 // An action card is no job's question; the client lists it like any pending item without a job.
 const ACTION_CARD_JOB_ID = 'vega';
 const WORK_ENDINGS = { 'session.execution.succeeded': 'done', 'session.execution.failed': 'error', 'session.execution.interrupted': 'stopped' };
@@ -172,6 +173,8 @@ const fileOpenedBy = (toolName, input = {}) => {
 const NO_ALWAYS_APPROVALS = { covers: () => false };
 const NO_TODAY_APPROVALS = { covers: () => false };
 const ASK_ON_SCREEN_LINE = 'Bunu ekrandan onaylaman gerekiyor.';
+const TOUCH_LINE = 'Karar için ekrana dokun.';
+const PENDING_LINE_KINDS = new Set(['permission', 'form', 'question']);
 const ASK_WITH_FACE_LINE = 'Onaylamak için telefona bak.';
 
 /**
@@ -307,6 +310,10 @@ export function createBroker({
   let sleepToolTimer = null;
   let approvalWindow = null;
   let actionCard = null;
+  /** The work the line being said tells of. */
+  let turnTells;
+  /** True from waking until Vega has said something new of its own. */
+  let napDecisionsOpen = false;
   const handledPermissions = new Set();
   const mediaByTool = new Map();
   const shownMedia = new Set();
@@ -314,7 +321,7 @@ export function createBroker({
   const napNotes = createNapNotes({ file: napNotesPath, now, logger });
   /** The notes the brain is reading, until it has answered. */
   let reading = null;
-  /** Files and pages that came during the nap, shown when it ends. */
+  /** Files and pages that came during a nap with the call closed, shown when it ends. */
   const heldShows = [];
   const audit = createApprovalAudit({ logPath: auditLogPath, now, logger });
 
@@ -397,7 +404,7 @@ export function createBroker({
 
   const todayHolds = (scope) => Boolean(scope) && isConversationGrantAllowed() && todayApprovals.covers(scope);
 
-  const ownerAsks = createOwnerAsks({ publish: () => publishJobs(), now, timers });
+  const ownerAsks = createOwnerAsks({ publish: () => publishJobs(), byTouch: () => isHeardNapping(), now, timers });
 
   const actionCardItem = () =>
     actionCard && {
@@ -454,9 +461,9 @@ export function createBroker({
     save: (chatId, question) => conversationLog.write('question', { question, chatId }),
     publish: () => publishQuestion(),
   });
-  // Nothing is asked during a nap; the card comes back on waking.
+  // With the call closed nothing is asked during a nap; the card comes back on waking.
   const questionMessage = () => {
-    const asked = nap.current() ? null : openQuestions.current(chats?.activeId);
+    const asked = nap.current() && state === 'asleep' ? null : openQuestions.current(chats?.activeId);
     return { type: 'question', item: asked ? questionItem(asked.id, asked.question) : null };
   };
   const publishQuestion = () => {
@@ -579,7 +586,7 @@ export function createBroker({
   // Lines appear in the order they were asked for, though a file on another machine takes longer to look at.
   let showing = Promise.resolve();
   const inOrder = (work) => {
-    if (nap.current()) {
+    if (napKeeps()) {
       const chatId = chats?.here;
       heldShows.push(() => desk.run(chatId, work));
       return Promise.resolve();
@@ -764,6 +771,9 @@ export function createBroker({
   };
 
   const voiceLive = () => Boolean(voice) && state !== 'asleep' && state !== 'connecting';
+  /** A nap closes the ears only: while the owner is in the call Vega still says what it would say awake. */
+  const isHeardNapping = () => Boolean(nap.current() && owner && (voiceLive() || connecting));
+  const napKeeps = () => Boolean(nap.current()) && !isHeardNapping();
   const isQuiet = () => !modelSpeaking && injectQueue.length === 0 && now() - lastUserSpeechAt > USER_SPEECH_QUIET_MS;
 
   const armSleep = () => {
@@ -782,7 +792,7 @@ export function createBroker({
 
   let flushTimer = null;
   const flushInjections = () => {
-    if (!voiceLive() || modelSpeaking || injectQueue.length === 0) return;
+    if (!voiceLive() || modelSpeaking || injectQueue.length === 0 || (nap.current() && !owner)) return;
     if (unheardUtterances.length > 0 && injectQueue[0].source !== 'ack') return;
     const sinceUserSpoke = now() - lastUserSpeechAt;
     // A delegate call means Gemini already heard the end of the request; waiting more only delays the start line.
@@ -796,7 +806,8 @@ export function createBroker({
     if (next) speakLine(next);
   };
 
-  const speakLine = ({ text, role, kind, source, screen, asks, turn }) => {
+  const speakLine = ({ text, role, kind, source, screen, asks, turn, tells }) => {
+    turnTells = tells;
     turnRole = role;
     turnScreen = screen;
     turnAsks = asks;
@@ -815,26 +826,35 @@ export function createBroker({
     else voice.sendText(narratorLine(text), injectMode === 'realtime' ? { mode: 'realtime' } : {});
   };
 
-  /** Puts a line on the screen without saying it; during a nap it is kept until the end. */
+  /** Puts a line on the screen without saying it; a nap with the call closed keeps it until the end. */
   const showOrKeep = (role, text, labels) => {
-    if (nap.current()) nap.hold({ role, text, ...labels, chatId: chats?.here });
+    if (napKeeps()) nap.hold({ role, text, ...labels, chatId: chats?.here });
     else transcript(role, text, true, undefined, { flags: [], ...labels });
   };
 
-  /** During a nap answers and results are kept; the narrator's lines are not, as the summary on waking tells the outcome. */
-  const keepForWaking = ({ text, role, source, screen, asks, turn }) => {
-    if (role === 'vega' && source !== 'ack') showOrKeep(role, text, { source, screen, asks });
+  /** Answers, results and news nobody could hear are kept; the narrator's lines are not, as the summary on waking tells the outcome. */
+  const keepForWaking = ({ text, role, source, screen, asks, turn, tells, news }) => {
+    if ((role === 'vega' && source !== 'ack') || news) nap.hold({ role, text, source, screen, asks, tells, news, chatId: chats?.here });
     if (turn) soundBegan(turn, source);
   };
 
+  /** The work of this chat that ended during the nap, which a line about a result tells; waking does not tell it again. */
+  const endedInNap = () => {
+    const { since } = nap.current();
+    return desk.cards.list().filter(({ id, endedAt }) => endedAt >= since && !nap.keeps(id)).map(({ id }) => id);
+  };
+
   /** The one way a spoken line reaches the user: Gemini reads it when voice is live, the transcript shows it otherwise. */
-  const injectText = (rawText, { role = 'narrator', wakes = true, kind, source = role === 'narrator' ? 'narrator' : 'manager', screen, asks, turn } = {}) => {
+  const injectText = (rawText, { role = 'narrator', wakes = true, kind, source = role === 'narrator' ? 'narrator' : 'manager', screen, asks, turn, news } = {}) => {
     if (!rawText) return;
-    const text = maskSecrets(rawText);
-    if (nap.current()) {
-      keepForWaking({ text, role, source, screen, asks, turn });
+    const decides = PENDING_LINE_KINDS.has(kind) || (Boolean(asks) && source === 'brain');
+    const text = `${maskSecrets(rawText)}${decides && isHeardNapping() && desk.isShown() ? ` ${TOUCH_LINE}` : ''}`;
+    const tells = nap.current() && source !== 'ack' && !decides && kind !== 'approval' && kind !== 'watch' ? endedInNap() : undefined;
+    if (napKeeps()) {
+      keepForWaking({ text, role, source, screen, asks, turn, tells, news });
       return;
     }
+    if (!nap.current() && (source === 'brain' || source === 'talker')) napDecisionsOpen = false;
     conversationLog.write('inject', { text, source });
     if (!desk.isShown()) {
       transcript(role, text, true, undefined, { source, flags: [], screen: screen || undefined, asks });
@@ -844,7 +864,7 @@ export function createBroker({
     if (kind === 'chat' && !voiceLive()) return;
     if (wakes && voiceAvailable && owner && state === 'asleep') void desk.outside(wake);
     if (voiceLive() || connecting) {
-      injectQueue.push({ text, role, kind, source, screen, asks, turn });
+      injectQueue.push({ text, role, kind, source, screen, asks, turn, tells, news });
       if (engine === 'fallback' && voiceLive()) voice.prepare?.(text);
       flushInjections();
       return;
@@ -857,7 +877,11 @@ export function createBroker({
     now,
     setTimeout: (fn, ms) => timers.setTimeout(fn, ms),
     clearTimeout: (timer) => timers.clearTimeout(timer),
-    say: (text, { kind } = {}) => injectText(sanitizeSpeech(text).text, { role: 'narrator', wakes: !BACKGROUND_LINE_KINDS.has(kind), kind, asks: kind === 'question' && lastRead?.kind === 'form' ? lastRead.itemId : undefined }),
+    say: (text, { kind } = {}) => {
+      // These fill the wait of somebody who listens for an answer.
+      if (nap.current() && BACKGROUND_LINE_KINDS.has(kind)) return;
+      injectText(sanitizeSpeech(text).text, { role: 'narrator', wakes: !BACKGROUND_LINE_KINDS.has(kind), kind, asks: kind === 'question' && lastRead?.kind === 'form' ? lastRead.itemId : undefined });
+    },
     isQuiet: () => isQuiet() && (!ownerHears() || (voiceLive() && !pendingTurn && !heldTurn && !currentPending())),
   });
 
@@ -943,6 +967,10 @@ export function createBroker({
     if (retryLater) voiceRetryAt = now() + VOICE_RETRY_AFTER_MS;
     for (const queued of injectQueue.splice(0)) {
       if (queued.kind === 'chat') continue;
+      if (nap.current()) {
+        keepForWaking(queued);
+        continue;
+      }
       transcript(queued.role, queued.text, true, undefined, { source: queued.source, flags: [], asks: queued.asks });
       if (queued.turn) soundBegan(queued.turn, queued.source);
     }
@@ -1053,6 +1081,8 @@ export function createBroker({
       const armsSleep = turnArmsSleep;
       if (turnInjected && lastRead?.saidAt === null && (turnKind === lastRead.kind || (turnKind === 'question' && lastRead.kind === 'form'))) lastRead.saidAt = now();
       turnKind = null;
+      if (turnTells && nap.current() && owner) nap.tell(turnTells);
+      turnTells = undefined;
       checkSpokenLine();
       if (turnUtterance) soundBegan(turnUtterance, turnSource);
       finishTurnTranscripts([...groundingFlags(), ...readingFlags()]);
@@ -1072,6 +1102,7 @@ export function createBroker({
       const sentence = text.trim();
       if (nap.current()) {
         wakesWith(sentence, () => {});
+        flushInjections();
         return;
       }
       const order = sleepOrder(sentence, now());
@@ -1250,7 +1281,8 @@ export function createBroker({
     if (ownerHears()) warmTalker();
     warmAckLines();
     setState(restingState());
-    if (!nap.current()) sessionWatch.wake();
+    sessionWatch.wake();
+    if (nap.current()) publishQuestion();
     if (announcementPending && !nap.current() && engine === 'fallback') {
       announcementPending = false;
       speakLine({ text: fallbackLine, role: 'narrator', source: 'system' });
@@ -1475,42 +1507,46 @@ export function createBroker({
     voice?.discardInput?.();
   };
 
-  /** Vega stays in the call and its work goes on; from here on nothing reaches a model and nothing is said. */
+  /** Vega stays in the call, its work goes on and it still speaks; from here on nothing the user says reaches a model. */
   const startNap = ({ until, after, said = '' } = {}) => {
     if (nap.current()) return;
     timers.clearTimeout(sleepToolTimer);
-    stopTalking();
-    const unsaid = injectQueue.splice(0);
+    const unsaid = injectQueue.splice(0).filter(({ source, kind }) => source !== 'ack' && !BACKGROUND_LINE_KINDS.has(kind));
     discardOpenSentence();
     for (const { hearing } of clients.values()) hearing?.drop();
-    if (lastRead) lastRead.voiceAnswerOpen = false;
+    if (lastRead) Object.assign(lastRead, { voiceAnswerOpen: false, byTouch: lastRead.saidAt === null });
     if (latestUtterance) latestUtterance.answered = true;
     injectText([said, napLine(until)].filter(Boolean).join(' '), { role: 'vega', source: 'system', kind: 'start', wakes: false });
     nap.start(until);
     // Said in one breath with the order, so it is for later too; its words are on the screen already.
     if (after) napNotes.add({ id: nextId('after'), text: after, at: now() });
-    unsaid.forEach(keepForWaking);
+    const open = openQuestions.current(chats?.activeId);
+    if (open && isHeardNapping() && unsaid.some(({ asks }) => asks === open.id)) openQuestions.open(chats?.activeId, { ...open, byTouch: true });
+    for (const { text, ...line } of unsaid) injectText(text, line);
     startHeldTask();
-    releaseBrain();
+    if (!isHeardNapping()) releaseBrain();
     if (brainRequestId && ownerHears()) narrator.cancel(brainRequestId);
-    sessionWatch.sleep();
+    if (!isHeardNapping()) sessionWatch.sleep();
     bufferedAudio = [];
     unansweredUserText = '';
     publishState();
     publishQuestion();
   };
 
-  /** The call ends during the nap: the microphone and the voice stop, the brain and its work do not. */
+  /** The call ends during the nap: the microphone and the voice stop, the brain and its work do not. What was not said yet waits for waking. */
   const leaveCallNapping = () => {
+    releaseBrain();
+    sessionWatch.sleep();
     endConversation('nap');
     timers.clearTimeout(sleepTimer);
     timers.clearTimeout(reconnectTimer);
     reconnectAttempt = 0;
     closeVoice();
-    injectQueue.length = 0;
+    injectQueue.splice(0).forEach(keepForWaking);
     finishTurnTranscripts();
     conversationLog.end();
     setState('asleep');
+    publishQuestion();
   };
 
   /** Writes down what was said during a nap. The line it becomes tells the phone that the words arrived. */
@@ -1577,6 +1613,9 @@ export function createBroker({
   const endNap = ({ said, doIt = false } = {}) => desk.outside(async () => {
     const ended = nap.end();
     if (!ended) return;
+    napDecisionsOpen = true;
+    // Still to be said, or being said right now.
+    const told = [...ended.told, ...injectQueue.flatMap(({ tells }) => tells ?? []), ...((modelSpeaking && turnTells) || [])];
     publishState();
     publishQuestion();
     const gathering = sessionWatch.wakeForNews();
@@ -1584,8 +1623,13 @@ export function createBroker({
     const news = await Promise.race([gathering, new Promise((resolve) => (late = timers.setTimeout(resolve, WAKE_NEWS_TIMEOUT_MS, null)))]);
     timers.clearTimeout(late);
     for (const show of heldShows.splice(0)) void inOrder(show);
-    for (const { role, text, chatId, ...labels } of ended.held) desk.run(chatId, () => showOrKeep(role, text, labels));
-    const summary = wakeSummary(ended, { cards: desk.allCards(), news: news ?? [], approvalOpen: Boolean(actionCard ?? ownerAsks.current()) });
+    for (const { role, text, chatId, tells, news: isNews, ...labels } of ended.held) if (!isNews) desk.run(chatId, () => showOrKeep(role, text, labels));
+    const summary = wakeSummary(ended, {
+      cards: desk.allCards().filter(({ id }) => !told.includes(id)),
+      news: news ?? [],
+      approvalOpen: Boolean(actionCard ?? ownerAsks.current()),
+      questionOpen: Boolean(openQuestions.current(chats?.activeId)),
+    });
     userTurnEndedAt = now();
     const count = unreadNotes().length;
     // The notes are read to the user, so somebody has to be in the call.
@@ -2056,8 +2100,12 @@ export function createBroker({
   /** A yes or no begun after the card came, unless a job's question was read aloud later than that. */
   const answersOwnerAsk = (startedAt) => {
     const ask = shownAsk();
-    return Boolean(ask) && !actionCard && startedAt >= ask.openedAt && !(readPermissionOpen(startedAt) && lastRead.saidAt > ask.openedAt);
+    return Boolean(ask) && !ask.byTouch && !actionCard && startedAt >= ask.openedAt && !(readPermissionOpen(startedAt) && lastRead.saidAt > ask.openedAt);
   };
+
+  /** Right after waking a yes or no may be meant for what was read during the nap, which only a touch decides. */
+  const meantForTouch = (startedAt) =>
+    napDecisionsOpen && !readPermissionOpen(startedAt) && Boolean(shownAsk()?.byTouch || lastRead?.byTouch || openQuestions.current(chats?.activeId)?.byTouch);
 
   /** A spoken no is enough. A spoken yes only brings up the owner check on the phone, and its result comes as `approve`. */
   const answerOwnerAskByVoice = (decision) => {
@@ -2078,6 +2126,11 @@ export function createBroker({
     if (decision && answersOwnerAsk(startedAt)) {
       if (latestUtterance) latestUtterance.answered = true;
       answerOwnerAskByVoice(decision);
+      return;
+    }
+    if (decision && meantForTouch(startedAt)) {
+      if (latestUtterance) latestUtterance.answered = true;
+      injectText(TOUCH_LINE, { role: 'vega', source: 'system' });
       return;
     }
     // Only the first sentence after a permission is read answers it; a later "evet" may answer the brain instead.
@@ -2104,7 +2157,7 @@ export function createBroker({
       return;
     }
     // The call stays open until the user's next sentence, so the page cannot wait for its result.
-    void inOrder(() => showPage(page)).then(() => injectText(PAGE_QUESTION_LINE, { role: 'vega', source: 'system' }));
+    void inOrder(() => showPage(page)).then(() => injectText(nap.current() ? PAGE_QUESTION_NAPPING_LINE : PAGE_QUESTION_LINE, { role: 'vega', source: 'system' }));
   };
 
   const onRenderDone = (sessionKey, toolKey, succeeded) => {
@@ -2140,14 +2193,14 @@ export function createBroker({
     const line = sanitizeSpeech(question.text).text;
     if (aloud) injectText(line, { role: 'vega', source: 'brain', wakes, asks: id });
     else showOrKeep('vega', line, { source: 'brain', asks: id });
-    openQuestions.open(chats?.here, { id, source: 'brain', question, form });
+    openQuestions.open(chats?.here, { id, source: 'brain', question, form, ...(isHeardNapping() && { byTouch: true }) });
   };
 
   const formStep = ({ hostId, sessionId, form }) => `${workKey(hostId, sessionId)}:form:${form.id}`;
 
   const askBrainForm = (asking) => {
     const questions = questionsOfForm(asking.form);
-    const waits = questions.length > 0 && brain.isBrain(asking.hostId, asking.sessionId) && !nap.current() && state !== 'asleep';
+    const waits = questions.length > 0 && brain.isBrain(asking.hostId, asking.sessionId) && !napKeeps() && state !== 'asleep';
     if (waits) {
       const { form: before } = openQuestions.current(chats?.here) ?? {};
       if (before) void hosts.cancelForm(before.hostId, before.sessionId, before.form.id).catch(() => {});
@@ -2606,7 +2659,7 @@ export function createBroker({
   const sessionWatch = createSessionWatch({
     hosts,
     isVegaSession: (hostId, sessionId) => vegaHome.isHome(hostId, sessionId) || vegaSessionsOn(hostId).includes(sessionId) || Boolean(brainChat(hostId, sessionId)),
-    say: (text) => injectText(sanitizeSpeech(text).text, { role: 'narrator', wakes: false, kind: 'watch' }),
+    say: (text, news) => injectText(sanitizeSpeech(text).text, { role: 'narrator', wakes: false, kind: 'watch', news }),
     now,
     timers,
     logger,
@@ -3026,7 +3079,7 @@ export function createBroker({
       desk.notice('approval', pending.title);
       return;
     }
-    lastRead = { jobId: job.id, itemId: pending.id, kind: pending.kind, userSpoke: false, voiceAnswerOpen: true, saidAt: null };
+    lastRead = { jobId: job.id, itemId: pending.id, kind: pending.kind, userSpoke: false, voiceAnswerOpen: !nap.current(), byTouch: isHeardNapping(), saidAt: null };
     const requestId = requestByJob.get(job.id);
     if (requestId) narrator.observe(requestId, { type: pending.kind, title: pending.title, hostLabel: job.hostLabel, ...spoken });
     else injectText(line, { kind: pending.kind, asks: pending.kind === 'form' ? pending.id : undefined });
@@ -3114,8 +3167,8 @@ export function createBroker({
     }
     if (!resultText) return;
     void showJobFiles(job, resultText);
-    // The summary is a model's, and during a nap the work card tells the outcome.
-    if (nap.current()) return;
+    // The summary is a model's, and with nobody to hear it the work card tells the outcome on waking.
+    if (napKeeps()) return;
     void offerMediaIn(job, resultText);
     try {
       const summary = await manager.summarize(job, resultText);
@@ -3599,6 +3652,7 @@ export function createBroker({
       if (state !== 'asleep') startConversation();
     }
     publishState();
+    if (nap.current()) flushInjections();
   };
 
   /** A yes or no begun after a question or a permission was read answers that, and is not the rest of an earlier sentence. */
@@ -3663,6 +3717,7 @@ export function createBroker({
       conversationLog.write('user', { text });
       transcript('user', text, true, line);
       resumeTurn();
+      stopTalking();
       startNap(order);
       return;
     }
@@ -3752,7 +3807,7 @@ export function createBroker({
         };
       }
     }
-    if (!asked) return {};
+    if (!asked || (asked.byTouch && !typed && spokenDecision(text))) return {};
     const { questions } = questionItem(asked.id, asked.question);
     const option = questions.length === 1 ? matchOption(questions[0], text) : null;
     const unsaid = injectQueue.some(({ asks }) => asks === asked.id);
@@ -3790,7 +3845,7 @@ export function createBroker({
     const chatId = chats?.activeId;
     const refuse = (reason) => refuseReply(ws, message, reason);
     if (speakingElsewhere(ws)) return refuse('Soruyu yalnız konuşan cihaz cevaplayabilir.');
-    if (nap.current()) return refuse('Vega uyuyor, uyanınca cevaplayabilirsin.');
+    if (nap.current() && state === 'asleep') return refuse('Vega uyuyor, uyanınca cevaplayabilirsin.');
     const { questions } = questionItem(asked.id, asked.question);
     const answers = givenAnswers(message, questions);
     const pairs = answeredPairs(questions, answers);
