@@ -421,7 +421,7 @@ export const createApnsRuntime = (deps) => {
     });
   };
 
-  /** Resolves true only when Apple accepted the push for this phone. */
+  /** Resolves to null when Apple accepted the push for this phone, else to why not. */
   const sendOne = (client, deviceToken, body, jwt, config) =>
     new Promise((resolve) => {
       const headers = {
@@ -441,7 +441,7 @@ export const createApnsRuntime = (deps) => {
         req = client.request(headers);
       } catch (error) {
         console.warn('[APNs] request open failed:', error?.message ?? error);
-        resolve(false);
+        resolve('request failed');
         return;
       }
 
@@ -456,7 +456,7 @@ export const createApnsRuntime = (deps) => {
       });
       req.on('end', async () => {
         if (status === 200) {
-          resolve(true);
+          resolve(null);
           return;
         }
         let reason = '';
@@ -465,16 +465,14 @@ export const createApnsRuntime = (deps) => {
         } catch {
           // non-JSON error body
         }
-        if (status === 410 || DEAD_TOKEN_REASONS.has(reason)) {
-          await removeApnsTokenFromAllSessions(deviceToken);
-        } else {
-          console.warn(`[APNs] push failed status=${status} reason=${reason || 'unknown'}`);
-        }
-        resolve(false);
+        const isDead = status === 410 || DEAD_TOKEN_REASONS.has(reason);
+        console.warn(`[APNs] push refused status=${status} reason=${reason || 'unknown'} environment=${config.environment}${isDead ? '; phone forgotten' : ''}`);
+        if (isDead) await removeApnsTokenFromAllSessions(deviceToken);
+        resolve(`${status} ${reason || 'unknown'}`);
       });
       req.on('error', (error) => {
         console.warn('[APNs] request error:', error?.message ?? error);
-        resolve(false);
+        resolve('request failed');
       });
       req.end(body);
     });
@@ -551,9 +549,10 @@ export const createApnsRuntime = (deps) => {
     }
   };
 
-  /** Resolves to the number of phones Apple accepted the push for. */
+  /** Resolves to the number of phones Apple accepted the push for, and why it did not take the others. */
   const sendViaDirectApns = async (tokenGroups, payload, config) => {
     let accepted = 0;
+    const refusals = [];
     const jwt = getJwt(config);
     const body = buildBody(payload);
     const sendConfig = { ...config, tag: typeof payload?.tag === 'string' ? payload.tag : undefined };
@@ -569,6 +568,7 @@ export const createApnsRuntime = (deps) => {
         client = http2.connect(host);
       } catch (error) {
         console.warn('[APNs] connect failed:', error?.message ?? error);
+        refusals.push('Apple unreachable');
         continue;
       }
 
@@ -587,21 +587,26 @@ export const createApnsRuntime = (deps) => {
         };
         const timeout = setTimeout(() => {
           console.warn('[APNs] no answer from Apple in time');
+          refusals.push('no answer in time');
           finish();
           client.destroy();
         }, APNS_TIMEOUT_MS);
         client.on('error', (error) => {
           console.warn('[APNs] session error:', error?.message ?? error);
+          if (!settled) refusals.push('Apple unreachable');
           finish();
         });
         Promise.all(
           deviceTokens.map(async (token) => {
-            if (await sendOne(client, token, body, jwt, sendConfig)) accepted += 1;
+            const refusal = await sendOne(client, token, body, jwt, { ...sendConfig, environment: effectiveEnvironment });
+            if (settled) return;
+            if (refusal) refusals.push(refusal);
+            else accepted += 1;
           }),
         ).finally(finish);
       });
     }
-    return accepted;
+    return { accepted, refusals };
   };
 
   // NOT gated on UI visibility (unlike web push). A backgrounded WKWebView can't reliably
@@ -659,7 +664,7 @@ export const createApnsRuntime = (deps) => {
   /**
    * One notice to every phone with the Vega app. `payload` is what Apple may read; `sealed`
    * (`{ title, body, data }`) goes only to phones that gave a key. Needs this server's own APNs key.
-   * Resolves to the number of phones Apple accepted it for.
+   * Resolves to `{ accepted, refusals }`: the number of phones Apple accepted it for, and why each other one got none.
    */
   const sendApnsToVegaApps = async ({ sealed, ...payload }) => {
     const store = await readTokensFromDisk();
@@ -669,21 +674,24 @@ export const createApnsRuntime = (deps) => {
         if (entry.app === VEGA_APP && !devices.has(entry.deviceToken)) devices.set(entry.deviceToken, entry);
       }
     }
-    if (devices.size === 0) return 0;
+    if (devices.size === 0) return { accepted: 0, refusals: [] };
     const config = await resolveApnsConfig();
     if (!config) {
       if (!warnedVegaUnconfigured) {
         warnedVegaUnconfigured = true;
         console.warn(`[APNs] Vega notices need an APNs key in ${APNS_KEY_DIR || 'the OpenChamber config apns/ directory'}; the push relay cannot reach the Vega app.`);
       }
-      return 0;
+      return { accepted: 0, refusals: ['no APNs key'] };
     }
-    const accepted = await Promise.all([...devices.values()].map((entry) => sendViaDirectApns(
+    const results = await Promise.all([...devices.values()].map((entry) => sendViaDirectApns(
       new Map([[entry.environment, [entry.deviceToken]]]),
       entry.pushKey ? { ...payload, data: { enc: sealPushContent(entry.pushKey, sealed) } } : payload,
       config,
     )));
-    return accepted.reduce((total, count) => total + count, 0);
+    return {
+      accepted: results.reduce((total, { accepted }) => total + accepted, 0),
+      refusals: results.flatMap(({ refusals }) => refusals),
+    };
   };
 
   // What the relay and the push service see for a device with a key: the

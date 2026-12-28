@@ -27,6 +27,7 @@ const emitBodySchema = z.object({
  * input, 429 rate limited (with `retryAfter` seconds). A 200 body says which
  * way the notice went: `desktop` and `window` are booleans, `phones` counts the
  * phones Apple accepted it for, and `delivered` is true when any of them is.
+ * `phoneRefusals` is there only when a phone got none, and says why.
  *
  * `toPhones` is the agent tool's alone: Vega and the quota notice post here too,
  * and the phone already hears about those from `lib/vega/phone-notices.js`.
@@ -36,7 +37,7 @@ export const createPluginNotificationEmitter = (dependencies) => {
     readSettingsFromDiskMigrated,
     emitDesktopNotification,
     broadcastUiNotification,
-    sendToPhones = async () => 0,
+    sendToPhones = async () => ({ accepted: 0, refusals: [] }),
     now = Date.now,
   } = dependencies;
 
@@ -56,12 +57,12 @@ export const createPluginNotificationEmitter = (dependencies) => {
     return 0;
   };
 
-  const countPhones = async (payload) => {
+  const notifyPhones = async (payload) => {
     try {
       return await sendToPhones(payload);
     } catch (error) {
       console.warn('[notifications] phone notice could not be sent:', error?.message ?? error);
-      return 0;
+      return { accepted: 0, refusals: ['send failed'] };
     }
   };
 
@@ -93,9 +94,10 @@ export const createPluginNotificationEmitter = (dependencies) => {
     };
     const desktop = emitDesktopNotification(payload) === true;
     const window = broadcastUiNotification(payload, { desktopNotificationDelivered: desktop }) === true;
-    const phones = toPhones ? await countPhones(payload) : 0;
+    const { accepted: phones, refusals } = toPhones ? await notifyPhones(payload) : { accepted: 0, refusals: [] };
     const body = { delivered: desktop || window || phones > 0, desktop, window, phones };
     if (!body.delivered) body.reason = 'no-receiver';
+    if (refusals.length > 0) body.phoneRefusals = refusals;
     return { status: 200, body };
   };
 

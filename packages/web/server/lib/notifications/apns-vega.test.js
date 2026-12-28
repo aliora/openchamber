@@ -38,6 +38,7 @@ const memoryFs = () => {
 const startFakeApple = async () => {
   const received = [];
   const gone = new Set();
+  const malformed = new Set();
   const server = http2.createServer();
   server.on('stream', (stream, headers) => {
     let body = '';
@@ -45,13 +46,14 @@ const startFakeApple = async () => {
     stream.on('end', () => {
       const token = headers[':path'].split('/').pop();
       received.push({ token, headers, body, payload: JSON.parse(body) });
-      stream.respond({ ':status': gone.has(token) ? 410 : 200 });
-      stream.end(gone.has(token) ? JSON.stringify({ reason: 'Unregistered' }) : undefined);
+      const [status, reason] = gone.has(token) ? [410, 'Unregistered'] : malformed.has(token) ? [400, 'BadDeviceToken'] : [200];
+      stream.respond({ ':status': status });
+      stream.end(reason && JSON.stringify({ reason }));
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
-  return { received, gone, connect: () => http2.connect(`http://127.0.0.1:${port}`), close: () => server.close() };
+  return { received, gone, malformed, connect: () => http2.connect(`http://127.0.0.1:${port}`), close: () => server.close() };
 };
 
 const createRuntime = (apple, { config = CONFIG } = {}) => createApnsRuntime({
@@ -158,7 +160,20 @@ describe('sendApnsToVegaApps', () => {
     expect(apple.received).toHaveLength(1);
   });
 
+  it.each([['gone', '410 Unregistered'], ['malformed', '400 BadDeviceToken']])('says why Apple refused a %s phone, never which one', async (refused, refusal) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const runtime = createRuntime(apple);
+    await register(runtime, 'phone-address', { pushKey: PUSH_KEY });
+    apple[refused].add('phone-address');
+
+    expect(await runtime.sendApnsToVegaApps(NOTICE)).toEqual({ accepted: 0, refusals: [refusal] });
+
+    const [status, reason] = refusal.split(' ');
+    expect(warn.mock.calls).toEqual([[`[APNs] push refused status=${status} reason=${reason} environment=sandbox; phone forgotten`]]);
+  });
+
   it('forgets a phone Apple no longer knows', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     const runtime = createRuntime(apple);
     await register(runtime, 'phone', { pushKey: PUSH_KEY });
     apple.gone.add('phone');
@@ -183,24 +198,25 @@ describe('sendApnsToVegaApps', () => {
   });
 
   it('counts only the phones Apple accepted the notice for', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     const runtime = createRuntime(apple);
-    expect(await runtime.sendApnsToVegaApps(NOTICE)).toBe(0);
+    expect(await runtime.sendApnsToVegaApps(NOTICE)).toEqual({ accepted: 0, refusals: [] });
     await register(runtime, 'phone', { pushKey: PUSH_KEY });
     await register(runtime, 'old-vega', { pushKey: PUSH_KEY });
     apple.gone.add('old-vega');
 
-    expect(await runtime.sendApnsToVegaApps(NOTICE)).toBe(1);
+    expect(await runtime.sendApnsToVegaApps(NOTICE)).toEqual({ accepted: 1, refusals: ['410 Unregistered'] });
   });
 
   it('counts no phone without a key or when Apple cannot be reached', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const unconfigured = createRuntime(apple, { config: null });
     await register(unconfigured, 'phone', { pushKey: PUSH_KEY });
-    expect(await unconfigured.sendApnsToVegaApps(NOTICE)).toBe(0);
+    expect(await unconfigured.sendApnsToVegaApps(NOTICE)).toEqual({ accepted: 0, refusals: ['no APNs key'] });
 
     const offline = createRuntime({ connect: () => http2.connect('http://127.0.0.1:1') });
     await register(offline, 'phone', { pushKey: PUSH_KEY });
-    expect(await offline.sendApnsToVegaApps(NOTICE)).toBe(0);
+    expect(await offline.sendApnsToVegaApps(NOTICE)).toEqual({ accepted: 0, refusals: ['Apple unreachable'] });
   });
 
   it('gives up on an Apple that never answers', async () => {
@@ -219,7 +235,7 @@ describe('sendApnsToVegaApps', () => {
       const sent = runtime.sendApnsToVegaApps(NOTICE);
       await asked;
       vi.advanceTimersByTime(10_000);
-      expect(await sent).toBe(0);
+      expect(await sent).toEqual({ accepted: 0, refusals: ['no answer in time'] });
     } finally {
       vi.useRealTimers();
       silent.close();

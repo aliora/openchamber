@@ -122,7 +122,7 @@ describe('what the emitter reports', () => {
   const NOTICE = { title: 'Build done', body: 'Ready', sessionId: 'ses_1' };
 
   it('says nothing received it when no window is open and no phone accepts it', async () => {
-    const { emitter } = createApp({ hasWindow: false, sendToPhones: async () => 0 });
+    const { emitter } = createApp({ hasWindow: false, sendToPhones: async () => ({ accepted: 0, refusals: [] }) });
     expect(await emitter.emit(NOTICE, { toPhones: true })).toEqual({
       status: 200,
       body: { delivered: false, reason: 'no-receiver', desktop: false, window: false, phones: 0 },
@@ -130,30 +130,36 @@ describe('what the emitter reports', () => {
   });
 
   it('counts the phones that accepted it, with no window open', async () => {
-    const sendToPhones = vi.fn(async () => 2);
+    const sendToPhones = vi.fn(async () => ({ accepted: 2, refusals: [] }));
     const { emitter } = createApp({ hasWindow: false, sendToPhones });
     const { body } = await emitter.emit(NOTICE, { toPhones: true });
     expect(body).toEqual({ delivered: true, desktop: false, window: false, phones: 2 });
     expect(sendToPhones).toHaveBeenCalledWith(expect.objectContaining(NOTICE));
   });
 
+  it('passes on why a phone got none', async () => {
+    const { emitter } = createApp({ hasWindow: false, sendToPhones: async () => ({ accepted: 0, refusals: ['410 Unregistered'] }) });
+    const { body } = await emitter.emit(NOTICE, { toPhones: true });
+    expect(body).toEqual({ delivered: false, reason: 'no-receiver', desktop: false, window: false, phones: 0, phoneRefusals: ['410 Unregistered'] });
+  });
+
   it('still reports the window when the phone send fails', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { emitter } = createApp({ sendToPhones: async () => { throw new Error('no store'); } });
     const { body } = await emitter.emit(NOTICE, { toPhones: true });
-    expect(body).toEqual({ delivered: true, desktop: false, window: true, phones: 0 });
+    expect(body).toEqual({ delivered: true, desktop: false, window: true, phones: 0, phoneRefusals: ['send failed'] });
     warn.mockRestore();
   });
 
   it('keeps the phone out of a notice posted to the route', async () => {
-    const sendToPhones = vi.fn(async () => 1);
+    const sendToPhones = vi.fn(async () => ({ accepted: 1, refusals: [] }));
     const { app } = createApp({ sendToPhones });
     await request(app).post('/api/notifications/emit').set('Authorization', PLUGIN_TOKEN).send({ ...NOTICE, toPhones: true }).expect(200);
     expect(sendToPhones).not.toHaveBeenCalled();
   });
 
   it('sends no phone anything while notifications are off', async () => {
-    const sendToPhones = vi.fn(async () => 1);
+    const sendToPhones = vi.fn(async () => ({ accepted: 1, refusals: [] }));
     const { emitter } = createApp({ settings: { nativeNotificationsEnabled: false }, sendToPhones });
     await emitter.emit(NOTICE, { toPhones: true });
     expect(sendToPhones).not.toHaveBeenCalled();
