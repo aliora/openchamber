@@ -382,6 +382,8 @@ Measured with a fake connector on Claude Code 2.1.357 in `auto`: a mail, an even
 
 **Paging.** The list honours `limit`, `order` and `cursor`, and `type` as a filter. Messages are ordered by creation time, a tie in the stored order. The default is newest first. `cursor.next` continues after the page's last message in the same order and is null once nothing remains; `cursor.previous` is always null, because no client walks back. A cursor names its order, so combining it with `order` answers 400 `InvalidRequestError`, as OpenCode does. A cursor that names no message of the history answers 400 `InvalidCursorError`, and a malformed query 400 `InvalidRequestError`. A missing message on the single-message route answers 404 `MessageNotFoundError`.
 
+The route first orders the history from an outline (`outlineHistory`: id, type and time of each message, with an assistant's parts left unread) and then converts only the messages of the page. Why not convert the history once and cut the page out of it: a client that reads a long chat back to its start asks for it page by page, every page then copied every tool output of the chat, and reading 1,000 messages raised a Node server's memory by 377 MB where the outline raises it by 51 MB. Why no cache of the converted history: it would hold a second copy of the chat in memory, and the outline of 1,000 messages is cheap enough to make for each page.
+
 **Contract test.** `history.test.js` records a page in `test/history-page.json` (rewrite it with `vitest -u` after a deliberate change). `packages/ui/src/lib/opencode/client.test.ts` feeds that file through the real client and projection and checks the parts the live stream would have drawn.
 
 ## Catalog

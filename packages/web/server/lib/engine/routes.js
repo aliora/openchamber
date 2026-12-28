@@ -16,7 +16,7 @@ import { ENGINE_ACTIONS } from './cli-installer.js';
 import { AUTO_UPDATE_INTERVALS, createEngineAutoUpdater, nextCheckAt, readAutoUpdateEntry } from './auto-update.js';
 import { createSessionSummary, streamSessionSummary } from './session-summary.js';
 import { describeLocation, describeProjects, readVcs, requestDirectory } from './location.js';
-import { historyQuerySchema, readHistoryPage, toWireHistory } from './wire-messages.js';
+import { historyQuerySchema, outlineHistory, readHistoryPage } from './wire-messages.js';
 import { createLoginSessions } from './login-session.js';
 import { createSessionTitler } from './session-title.js';
 import { inheritPermissionMode } from './permission-tiers.js';
@@ -1351,7 +1351,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
   // The OpenCode 2.x message routes (wire-messages.js): stored messages and
   // the answers of turns still running, so a reload mid-turn keeps the turn,
   // a page waiting for the user included.
-  const readHistory = async ({ session, adapter }) => toWireHistory({
+  const readHistory = async ({ session, adapter }) => outlineHistory({
     stored: await store.getMessages(session.id),
     running: runtime.openMessages(session.id),
     session,
@@ -1372,7 +1372,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
       if (!loaded) return;
       const page = readHistoryPage(await readHistory(loaded), query.data);
       if (!page) return res.status(400).json({ _tag: 'InvalidCursorError', message: 'The cursor names no message of this session' });
-      res.json({ data: page.data, cursor: { previous: null, next: page.next } });
+      res.json({ data: page.data.map((entry) => entry.read()), cursor: { previous: null, next: page.next } });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -1387,7 +1387,7 @@ export const registerEngineRoutes = (app, { registry, ...dependencies }) => {
       if (!message) {
         return res.status(404).json({ _tag: 'MessageNotFoundError', sessionID, messageID, message: 'Message not found' });
       }
-      res.json({ data: message });
+      res.json({ data: message.read() });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

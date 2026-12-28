@@ -103,6 +103,10 @@ const storedMessage = z.object({
   files: z.array(storedFile.nullable().catch(null)).catch([]),
 });
 
+// What the place of an assistant message in the history depends on. The parts
+// are left out: they hold every tool output of the turn.
+const storedOutline = storedMessage.pick({ id: true, role: true, createdAt: true, completedAt: true, outcome: true, error: true });
+
 const textOf = (part) => part.text ?? part.content ?? '';
 
 const toolText = (text) => [{ type: 'text', text }];
@@ -212,8 +216,6 @@ const toWireAssistant = (record, { session, adapter }, running) => {
   };
 };
 
-const turnStart = new WeakMap();
-
 const toWireIdle = (record) => {
   const outcome = record.outcome ?? 'succeeded';
   const idle = { id: `${record.id}_idle`, time: { created: record.completedAt ?? record.createdAt }, type: 'idle', outcome };
@@ -226,32 +228,35 @@ const isContextOnlyPrompt = (record) => record.context.length > 0
   && record.files.length === 0
   && !record.parts.some((part) => part?.type === 'text' && textOf(part).trim());
 
-const toWireMessages = (records, context, running) => records.flatMap((record) => {
-  const parsed = storedMessage.safeParse(record);
+const outlineOf = (message) => ({ id: message.id, type: message.type, at: message.time.created, read: () => message });
+
+const outlineRecords = (records, context, running) => records.flatMap((record) => {
+  const parsed = storedOutline.safeParse(record);
   if (!parsed.success) return [];
-  const message = parsed.data;
-  if (message.role === 'user') {
-    const synthetic = toWireSynthetic(message);
-    return isContextOnlyPrompt(message) ? synthetic : [...synthetic, toWireUser(message)];
+  const outline = parsed.data;
+  if (outline.role === 'user') {
+    const message = storedMessage.parse(record);
+    const synthetic = toWireSynthetic(message).map(outlineOf);
+    return isContextOnlyPrompt(message) ? synthetic : [...synthetic, outlineOf(toWireUser(message))];
   }
-  const assistant = toWireAssistant(message, context, running);
-  if (running || message.outcome === 'continued') return [assistant];
-  const idle = toWireIdle(message);
-  turnStart.set(idle, assistant.time.created);
-  return [assistant, idle];
+  const at = outline.createdAt;
+  const assistant = { id: outline.id, type: 'assistant', at, read: () => toWireAssistant(storedMessage.parse(record), context, running) };
+  if (running || outline.outcome === 'continued') return [assistant];
+  return [assistant, { ...outlineOf(toWireIdle(outline)), at }];
 });
 
 /**
- * A session's whole history as wire messages, oldest first: the `stored`
- * records, then the assistant messages of turns still `running`. Creation
- * time orders the transcript, as in the UI; a tie keeps the stored order.
- * Fields left undefined are absent once serialized.
+ * The order of a session's history, oldest first: the `stored` records, then
+ * the assistant messages of turns still `running`. Creation time orders the
+ * transcript, as in the UI; a tie keeps the stored order. Each entry has the
+ * `id` and `type` of its message, and `read()` gives the wire message itself,
+ * so a page converts only the messages it serves. Fields left undefined are
+ * absent once serialized.
  */
-export const toWireHistory = ({ stored, running, session, adapter }) => {
+export const outlineHistory = ({ stored, running, session, adapter }) => {
   const context = { session, adapter };
-  const messages = [...toWireMessages(stored, context, false), ...toWireMessages(running, context, true)];
-  const sortTime = (message) => turnStart.get(message) ?? message.time.created;
-  return messages.sort((left, right) => sortTime(left) - sortTime(right));
+  return [...outlineRecords(stored, context, false), ...outlineRecords(running, context, true)]
+    .sort((left, right) => left.at - right.at);
 };
 
 // --- Paging ---------------------------------------------------------------
@@ -283,7 +288,7 @@ const decodeCursor = (cursor) => {
 };
 
 /**
- * One page of `messages` (oldest first) for a `message.list` query: newest
+ * One page of `messages` (oldest first; an outline or wire messages) for a `message.list` query: newest
  * first unless `order` is `asc`, and only messages of `type` when one is
  * named. `next` continues after the page's last message in the same order
  * and is null when nothing remains. Returns null for a cursor that names no

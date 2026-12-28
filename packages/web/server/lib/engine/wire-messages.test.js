@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'bun:test';
-import { readHistoryPage, toWireFinish, toWireHistory } from './wire-messages.js';
+import { outlineHistory, readHistoryPage, toWireFinish } from './wire-messages.js';
 
 const adapter = { id: 'claude', providerID: 'anthropic', modelCatalog: () => ({ models: [{ id: 'sonnet', name: 'Claude Sonnet' }], defaultModel: 'sonnet' }) };
 const session = { id: 'ses_1', model: 'opus' };
-const history = (stored, running = []) => toWireHistory({ stored, running, session, adapter });
+const history = (stored, running = []) => outlineHistory({ stored, running, session, adapter }).map((entry) => entry.read());
 
-describe('toWireHistory', () => {
+describe('outlineHistory', () => {
   it('reads records stored before outcomes, times and tool ids were kept', () => {
     // What the runtime stored before this format: no completion, outcome,
     // tokens or part times, and text under `content` from the plural routes.
@@ -191,6 +191,18 @@ describe('toWireHistory', () => {
     ]);
     expect(contextOnly.map((message) => message.type)).toEqual(['synthetic']);
     expect(contextOnly[0].text).toBe('terminal block');
+  });
+
+  it('reads the parts of the messages a page serves and of no other', () => {
+    const opened = [];
+    const turn = (n) => ({
+      id: `msg_a${n}`, role: 'assistant', createdAt: n * 10, completedAt: n * 10 + 5, outcome: 'succeeded',
+      get parts() { opened.push(n); return [{ type: 'text', text: `answer ${n}` }]; },
+    });
+    const outline = outlineHistory({ stored: [1, 2, 3, 4].map(turn), running: [], session, adapter });
+    const page = readHistoryPage(outline, { limit: 2 });
+    expect(page.data.map((entry) => entry.read().id)).toEqual(['msg_a4_idle', 'msg_a4']);
+    expect(opened).toEqual([4]);
   });
 
   it('maps every turn outcome to a finish the client knows', () => {
