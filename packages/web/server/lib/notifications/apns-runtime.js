@@ -262,17 +262,22 @@ export const createApnsRuntime = (deps) => {
     });
   };
 
-  const removeApnsTokenFromAllSessions = async (deviceToken) => {
-    if (!deviceToken) return;
+  /** With `refusedAt`, a phone that registered after that moment is kept. Resolves to whether a record was removed. */
+  const removeApnsTokenFromAllSessions = async (deviceToken, refusedAt = Infinity) => {
+    if (!deviceToken) return false;
+    let isRemoved = false;
     await persistTokenUpdate((current) => {
       const tokensBySession = { ...(current.tokensBySession || {}) };
       for (const [session, entries] of Object.entries(tokensBySession)) {
-        const filtered = normalizeTokens(entries).filter((entry) => entry.deviceToken !== deviceToken);
+        const known = normalizeTokens(entries);
+        const filtered = known.filter((entry) => entry.deviceToken !== deviceToken || entry.createdAt > refusedAt);
+        if (filtered.length < known.length) isRemoved = true;
         if (filtered.length === 0) delete tokensBySession[session];
         else tokensBySession[session] = filtered;
       }
       return { version: APNS_TOKENS_VERSION, tokensBySession };
     });
+    return isRemoved;
   };
 
   // ---------------------------------------------------------------------------
@@ -460,14 +465,19 @@ export const createApnsRuntime = (deps) => {
           return;
         }
         let reason = '';
+        let refusedAt;
         try {
-          reason = JSON.parse(responseBody)?.reason || '';
+          const answer = JSON.parse(responseBody);
+          reason = answer?.reason || '';
+          // iOS gives the same address back when notices are allowed again; Apple's date is then the older one.
+          if (Number.isFinite(answer?.timestamp)) refusedAt = answer.timestamp;
         } catch {
           // non-JSON error body
         }
         const isDead = status === 410 || DEAD_TOKEN_REASONS.has(reason);
-        console.warn(`[APNs] push refused status=${status} reason=${reason || 'unknown'} environment=${config.environment}${isDead ? '; phone forgotten' : ''}`);
-        if (isDead) await removeApnsTokenFromAllSessions(deviceToken);
+        const isForgotten = isDead && await removeApnsTokenFromAllSessions(deviceToken, refusedAt);
+        const since = refusedAt === undefined ? '' : ` since=${new Date(refusedAt).toISOString()}`;
+        console.warn(`[APNs] push refused status=${status} reason=${reason || 'unknown'} environment=${config.environment}${since}${isForgotten ? '; phone forgotten' : ''}`);
         resolve(`${status} ${reason || 'unknown'}`);
       });
       req.on('error', (error) => {

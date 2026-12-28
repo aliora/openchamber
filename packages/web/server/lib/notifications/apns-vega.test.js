@@ -37,7 +37,8 @@ const memoryFs = () => {
 /** Apple's push service: answers over real HTTP/2 and keeps what it was sent. */
 const startFakeApple = async () => {
   const received = [];
-  const gone = new Set();
+  /** The refused tokens, each with the moment Apple names or none. */
+  const gone = new Map();
   const malformed = new Set();
   const server = http2.createServer();
   server.on('stream', (stream, headers) => {
@@ -48,7 +49,7 @@ const startFakeApple = async () => {
       received.push({ token, headers, body, payload: JSON.parse(body) });
       const [status, reason] = gone.has(token) ? [410, 'Unregistered'] : malformed.has(token) ? [400, 'BadDeviceToken'] : [200];
       stream.respond({ ':status': status });
-      stream.end(reason && JSON.stringify({ reason }));
+      stream.end(reason && JSON.stringify({ reason, timestamp: gone.get(token) }));
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -160,11 +161,12 @@ describe('sendApnsToVegaApps', () => {
     expect(apple.received).toHaveLength(1);
   });
 
-  it.each([['gone', '410 Unregistered'], ['malformed', '400 BadDeviceToken']])('says why Apple refused a %s phone, never which one', async (refused, refusal) => {
+  it.each([['410 Unregistered', 'gone'], ['400 BadDeviceToken', 'malformed']])('says that Apple answered %s, never for which phone', async (refusal, refused) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const runtime = createRuntime(apple);
     await register(runtime, 'phone-address', { pushKey: PUSH_KEY });
-    apple[refused].add('phone-address');
+    if (refused === 'gone') apple.gone.set('phone-address');
+    else apple.malformed.add('phone-address');
 
     expect(await runtime.sendApnsToVegaApps(NOTICE)).toEqual({ accepted: 0, refusals: [refusal] });
 
@@ -176,12 +178,25 @@ describe('sendApnsToVegaApps', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const runtime = createRuntime(apple);
     await register(runtime, 'phone', { pushKey: PUSH_KEY });
-    apple.gone.add('phone');
+    apple.gone.set('phone', Date.now() + 60_000);
 
     await runtime.sendApnsToVegaApps(NOTICE);
     await runtime.sendApnsToVegaApps(NOTICE);
 
     expect(apple.received).toHaveLength(1);
+  });
+
+  it('keeps a phone that registered after the moment Apple names, and reaches it once Apple accepts', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const runtime = createRuntime(apple);
+    await register(runtime, 'phone', { pushKey: PUSH_KEY });
+    apple.gone.set('phone', Date.UTC(2026, 11, 9));
+
+    expect(await runtime.sendApnsToVegaApps(NOTICE)).toEqual({ accepted: 0, refusals: ['410 Unregistered'] });
+    expect(warn.mock.calls).toEqual([['[APNs] push refused status=410 reason=Unregistered environment=sandbox since=2026-12-09T00:00:00.000Z']]);
+
+    apple.gone.clear();
+    expect(await runtime.sendApnsToVegaApps(NOTICE)).toEqual({ accepted: 1, refusals: [] });
   });
 
   it('without a key warns once and never falls back to the relay', async () => {
@@ -203,7 +218,7 @@ describe('sendApnsToVegaApps', () => {
     expect(await runtime.sendApnsToVegaApps(NOTICE)).toEqual({ accepted: 0, refusals: [] });
     await register(runtime, 'phone', { pushKey: PUSH_KEY });
     await register(runtime, 'old-vega', { pushKey: PUSH_KEY });
-    apple.gone.add('old-vega');
+    apple.gone.set('old-vega');
 
     expect(await runtime.sendApnsToVegaApps(NOTICE)).toEqual({ accepted: 1, refusals: ['410 Unregistered'] });
   });
