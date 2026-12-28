@@ -1311,8 +1311,20 @@ final class VegaUITests: XCTestCase {
         XCTAssert(again.waitForExistence(timeout: 5))
         for _ in 0..<10 where !again.isHittable { chat.swipeDown(velocity: .slow) }
         shoot("\(name)-bin-okunamadi")
+        let last = try XCTUnwrap(messagesOnScreen(chat).max())
         again.tap()
-        let first = line("Mesaj 1.")
+        XCTAssert(again.waitForNonExistence(timeout: 5))
+        sleep(1)
+        // Pages come in at rest and in a fling; neither may carry the screen a page further.
+        var seen = try messagesOnScreen(chat)
+        XCTAssert(seen.contains(last), "\(last) left the screen, which shows \(seen)")
+        for _ in 0..<12 {
+            chat.swipeDown(velocity: .fast)
+            let next = try messagesOnScreen(chat)
+            XCTAssertLessThan(try XCTUnwrap(seen.first) - XCTUnwrap(next.first), 25, "a fling went from \(seen) to \(next)")
+            seen = next
+        }
+        let first = line("Sen: Mesaj 1.")
         for _ in 0..<400 where !(first.exists && first.isHittable) { chat.swipeDown(velocity: XCUIGestureVelocity(6000)) }
         XCTAssert(first.isHittable)
         XCTAssertFalse(line("Daha eski mesajlar").exists)
@@ -1640,6 +1652,17 @@ final class VegaUITests: XCTestCase {
 
     private func line(_ start: String) -> XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+    }
+
+    /// The numbers of the messages of the scene `thousand` that are seen now.
+    private func messagesOnScreen(_ list: XCUIElement) throws -> [Int] {
+        let frame = list.frame
+        func numbers(_ part: any XCUIElementSnapshot) -> [Int] {
+            let name = part.label.replacing("Sen: ", with: "", maxReplacements: 1)
+            let own = part.frame.intersects(frame) && name.hasPrefix("Mesaj ") ? Int(name.dropFirst(6).prefix { $0.isNumber }) : nil
+            return [own].compactMap { $0 } + part.children.flatMap(numbers)
+        }
+        return Set(numbers(try list.snapshot())).sorted()
     }
 
     private func shoot(_ name: String) {

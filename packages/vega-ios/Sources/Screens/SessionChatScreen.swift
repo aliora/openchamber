@@ -13,8 +13,6 @@ struct SessionChatScreen: View {
     @State private var isFollowing = true
     @State private var isNearEnd = true
     @State private var isNearStart = false
-    /// The first chunk whose height the scroll place already allows for.
-    @State private var settledChunk: String?
 
     private static let endZone: CGFloat = 60
 
@@ -26,9 +24,6 @@ struct SessionChatScreen: View {
         let canLoad: Bool
         let isLoading: Bool
     }
-
-    /// What comes in above what is read has to leave that where it is.
-    private var isPrepending: Bool { chat.older.first?.id != settledChunk }
 
     private var isOnline: Bool { conversation.isOnline }
     private var detail: SessionDetail? { chat.panel.detail }
@@ -60,10 +55,11 @@ struct SessionChatScreen: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+            .background { PlaceKeeper(chat: chat) }
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .defaultScrollAnchor(isFollowing || isPrepending ? .bottom : nil, for: .sizeChanges)
+        .defaultScrollAnchor(isFollowing ? .bottom : nil, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.visibleRect.maxY + $0.contentInsets.bottom } action: { _, distance in
             isNearEnd = distance < Self.endZone
@@ -74,10 +70,6 @@ struct SessionChatScreen: View {
             // An opening chat is at its start for a moment, before it is at its end.
             guard (try? await Task.sleep(for: .milliseconds(100))) != nil, isNearStart, isOnline, chat.olderProblem == nil else { return }
             chat.loadOlder()
-        }
-        .task(id: chat.older.first?.id) {
-            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
-            settledChunk = chat.older.first?.id
         }
         .onChange(of: chat.mail.last?.id) { _, id in if id != nil { follow() } }
         .overlay { if chat.messages == nil, chat.mail.isEmpty, isOnline, detail?.failed == nil { ProgressView() } }
@@ -196,6 +188,46 @@ struct SessionChatScreen: View {
 
     private func note(_ text: String, symbol: String) -> some View {
         Label(text, systemImage: symbol).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Leaves what is read where it is when older messages come in above it.
+private struct PlaceKeeper: UIViewRepresentable {
+    let chat: SessionChat
+
+    func makeUIView(context: Context) -> Keeper { Keeper(chat: chat) }
+    func updateUIView(_ view: Keeper, context: Context) { view.follow(chat) }
+
+    final class Keeper: UIView {
+        private var chat: SessionChat
+        private var allowedFor: Int
+        private var watch: NSKeyValueObservation?
+
+        init(chat: SessionChat) {
+            (self.chat, allowedFor) = (chat, chat.olderReads)
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+        func follow(_ next: SessionChat) {
+            if next !== chat { (chat, allowedFor) = (next, next.olderReads) }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var above = superview
+            while let view = above, !(view is UIScrollView) { above = view.superview }
+            guard window != nil, let list = above as? UIScrollView else { return watch = nil }
+            watch = list.observe(\.contentSize, options: [.old, .new]) { [weak self] list, change in
+                MainActor.assumeIsolated {
+                    guard let self, let old = change.oldValue, let new = change.newValue, old.height != new.height, self.allowedFor != self.chat.olderReads else { return }
+                    self.allowedFor = self.chat.olderReads
+                    list.contentOffset.y += new.height - old.height
+                }
+            }
+        }
     }
 }
 

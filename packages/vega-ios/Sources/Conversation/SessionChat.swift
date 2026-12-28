@@ -159,6 +159,8 @@ final class SessionChat {
     private(set) var older: [ChatChunk] = []
     private(set) var isLoadingOlder = false
     private(set) var olderProblem: String?
+    /// Grows whenever an answer changes what stands above the messages shown.
+    private(set) var olderReads = 0
     /// Where the messages before all of these begin.
     private var olderFrom: String?
     private(set) var project: String?
@@ -270,8 +272,8 @@ final class SessionChat {
         let messages = answer.messages?.items ?? []
         older.insert(contentsOf: ChatChunk.split(messages), at: 0)
         (olderFrom, hasOlder) = (answer.older, answer.older != nil)
-        // A stretch of the history that shows nothing.
-        if messages.isEmpty { loadOlder() }
+        // A stretch of the history that shows nothing changes nothing, unless it was the last.
+        if messages.isEmpty, canLoadOlder { loadOlder() } else { olderReads += 1 }
     }
 
     /// The end of the session as its machine tells it now. What it no longer brings stays above it when the two meet;
