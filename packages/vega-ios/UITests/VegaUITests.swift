@@ -1147,6 +1147,9 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
         try show("newServer")
         try show("sessions")
+        XCTAssert(tab("Vega").isSelected)
+        XCTAssertLessThan(tab("Oturumlar").frame.midX, tab("Vega").frame.midX)
+        XCTAssertLessThan(tab("Vega").frame.midX, tab("Ayarlar").frame.midX)
         shoot("\(name)-menu-vega")
         openSessions()
         XCTAssert(row("Ödeme ekranı düzeni").waitForExistence(timeout: 10))
@@ -1235,7 +1238,7 @@ final class VegaUITests: XCTestCase {
         scroll(to: elsewhere)
         elsewhere.tap()
         XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["Bütün sohbetler"].exists)
+        XCTAssertFalse(app.staticTexts["Son oturumlar"].exists)
         sleep(1)
         shoot("\(name)-menu-gecis")
 
@@ -1283,7 +1286,7 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
         try show("newServer")
         try show("sub")
-        let menu = app.buttons["Bütün sohbetler"]
+        let menu = app.staticTexts["Son oturumlar"]
         pull(from: 0.0)
         XCTAssert(menu.waitForExistence(timeout: 3))
         app.collectionViews.firstMatch.swipeLeft()
@@ -1376,6 +1379,56 @@ final class VegaUITests: XCTestCase {
         shoot("\(name)-uzun-liste-eski")
         for _ in 0..<30 where !row("Ödeme ekranı düzeni").exists { list.swipeDown(velocity: .fast) }
         XCTAssert(row("Ödeme ekranı düzeni").waitForExistence(timeout: 5))
+    }
+
+    /// A session of 1,000 messages, read back to its first one and forward again.
+    func testLongSession() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "acik"
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
+        continueAfterFailure = false
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        try show("newServer")
+        try show("thousand")
+        openFinishedSession()
+        XCTAssert(line("Mesaj 1000.").waitForExistence(timeout: 10))
+        sleep(1)
+        shoot("\(name)-bin-son")
+        let chat = app.scrollViews.firstMatch
+        try show("olderFails")
+        let again = app.buttons["Eski mesajları yeniden dene"]
+        for _ in 0..<30 where !again.exists { chat.swipeDown(velocity: .fast) }
+        XCTAssert(again.waitForExistence(timeout: 5))
+        for _ in 0..<10 where !again.isHittable { chat.swipeDown(velocity: .slow) }
+        shoot("\(name)-bin-okunamadi")
+        let last = try XCTUnwrap(messagesOnScreen(chat).max())
+        again.tap()
+        XCTAssert(again.waitForNonExistence(timeout: 5))
+        sleep(1)
+        // Pages come in at rest and in a fling; neither may carry the screen a page further.
+        var seen = try messagesOnScreen(chat)
+        XCTAssert(seen.contains(last), "\(last) left the screen, which shows \(seen)")
+        for _ in 0..<12 {
+            chat.swipeDown(velocity: .fast)
+            let next = try messagesOnScreen(chat)
+            XCTAssertLessThan(try XCTUnwrap(seen.first) - XCTUnwrap(next.first), 25, "a fling went from \(seen) to \(next)")
+            seen = next
+        }
+        let first = line("Sen: Mesaj 1.")
+        for _ in 0..<400 where !(first.exists && first.isHittable) { chat.swipeDown(velocity: XCUIGestureVelocity(6000)) }
+        XCTAssert(first.isHittable)
+        XCTAssertFalse(line("Daha eski mesajlar").exists)
+        sleep(1)
+        shoot("\(name)-bin-bas")
+        app.buttons["En son mesaja in"].tap()
+        XCTAssert(line("Mesaj 1000.").waitForExistence(timeout: 10))
+        sleep(1)
+        XCTAssert(line("Mesaj 1000.").isHittable)
+        shoot("\(name)-bin-geri")
     }
 
     private func pull(from x: CGFloat) {
@@ -1652,7 +1705,7 @@ final class VegaUITests: XCTestCase {
 
     private func openMenu() {
         app.buttons["Menü"].firstMatch.tap()
-        XCTAssert(app.buttons["Bütün sohbetler"].waitForExistence(timeout: 5))
+        XCTAssert(app.staticTexts["Son oturumlar"].waitForExistence(timeout: 5))
         sleep(1)
     }
 
@@ -1695,6 +1748,17 @@ final class VegaUITests: XCTestCase {
 
     private func line(_ start: String) -> XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+    }
+
+    /// The numbers of the messages of the scene `thousand` that are seen now.
+    private func messagesOnScreen(_ list: XCUIElement) throws -> [Int] {
+        let frame = list.frame
+        func numbers(_ part: any XCUIElementSnapshot) -> [Int] {
+            let name = part.label.replacing("Sen: ", with: "", maxReplacements: 1)
+            let own = part.frame.intersects(frame) && name.hasPrefix("Mesaj ") ? Int(name.dropFirst(6).prefix { $0.isNumber }) : nil
+            return [own].compactMap { $0 } + part.children.flatMap(numbers)
+        }
+        return Set(numbers(try list.snapshot())).sorted()
     }
 
     private func shoot(_ name: String) {

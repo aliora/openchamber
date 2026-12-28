@@ -503,3 +503,96 @@ struct SessionStackTests {
         #expect(store.load(place("a")) == nil)
     }
 }
+
+/// The messages before the ones a session opens with.
+extension SessionChatTests {
+    private func said(_ numbers: ClosedRange<Int>) -> String {
+        "[" + numbers.map { #"{"id":"m\#($0)","role":"user","text":"\#($0)"}"# }.joined(separator: ",") + "]"
+    }
+
+    private func answer(_ json: String) throws -> OlderAnswer {
+        guard case .sessionOlder(let answer)? = ServerMessage(#"{"type":"session.older","hostId":"h","sessionId":"s",\#(json)}"#) else { throw CancellationError() }
+        return answer
+    }
+
+    private func shown(_ chat: SessionChat) -> [String] { (chat.older.flatMap(\.messages) + (chat.messages ?? [])).map(\.id) }
+    private func ids(_ numbers: ClosedRange<Int>) -> [String] { numbers.map { "m\($0)" } }
+    private var asked: [String] { line.sent.filter { $0["type"] as? String == "session.older" }.compactMap { $0["from"] as? String } }
+
+    @Test func readsTheHistoryBackwardsPageByPage() throws {
+        let chat = chat()
+        chat.receive(try detail(said(61...90), #","hasOlder":true,"older":"a""#))
+        #expect(chat.hasOlder && chat.canLoadOlder)
+        chat.loadOlder()
+        chat.loadOlder()
+        #expect(asked == ["a"] && chat.isLoadingOlder)
+        for _ in 0..<2 { chat.receive(try answer(#""from":"a","ok":true,"messages":\#(said(36...60)),"hasOlder":true,"older":"b""#)) }
+        #expect(shown(chat) == ids(36...90) && chat.older.map(\.messages.count) == [5, 10, 10] && !chat.isLoadingOlder)
+        chat.loadOlder()
+        // A stretch without messages is passed over.
+        chat.receive(try answer(#""from":"b","ok":true,"messages":[],"hasOlder":true,"older":"c""#))
+        #expect(asked == ["a", "b", "c"] && chat.isLoadingOlder)
+        chat.receive(try answer(#""from":"c","ok":true,"messages":\#(said(1...35)),"hasOlder":false"#))
+        #expect(shown(chat) == ids(1...90) && !chat.hasOlder && !chat.canLoadOlder)
+        chat.loadOlder()
+        #expect(asked.count == 3 && Set(chat.older.map(\.id)).count == chat.older.count)
+    }
+
+    @Test func anEndThatMovesOnLeavesNoGap() throws {
+        let chat = chat()
+        chat.receive(try detail(said(31...60), #","hasOlder":true,"older":"a""#))
+        chat.loadOlder()
+        chat.receive(try detail(said(33...62), #","hasOlder":true,"older":"later""#))
+        #expect(shown(chat) == ids(31...62) && chat.isLoadingOlder)
+        chat.receive(try answer(#""from":"a","ok":true,"messages":\#(said(1...30)),"hasOlder":false"#))
+        #expect(shown(chat) == ids(1...62))
+        // The machine tells more than before, into what was read since.
+        chat.receive(try detail(said(25...64), #","hasOlder":true,"older":"x""#))
+        #expect(shown(chat) == ids(1...64) && !chat.hasOlder)
+        // Nothing in common: what is between is not known, so the history begins anew.
+        chat.receive(try detail(said(200...229), #","hasOlder":true,"older":"z""#))
+        #expect(shown(chat) == ids(200...229) && chat.hasOlder)
+        chat.loadOlder()
+        #expect(asked == ["a", "z"])
+    }
+
+    @Test func aFailedPageWaitsForTheUserAndALostOneIsAskedForAgain() throws {
+        let chat = chat()
+        chat.receive(try detail(said(31...60), #","hasOlder":true,"older":"a""#))
+        chat.loadOlder()
+        chat.receive(try answer(#""from":"a","ok":false,"message":"Yok""#))
+        #expect(chat.olderProblem == "Yok" && !chat.isLoadingOlder && shown(chat) == ids(31...60))
+        chat.loadOlder()
+        #expect(chat.olderProblem == nil && asked == ["a", "a"])
+        chat.lineCameBack()
+        #expect(!chat.isLoadingOlder)
+        chat.loadOlder()
+        #expect(asked.count == 3)
+        line.isUp = false
+        chat.lineCameBack()
+        chat.loadOlder()
+        #expect(!chat.isLoadingOlder && chat.canLoadOlder)
+    }
+
+    @Test func thePhoneKeepsOnlyTheEndAndGetsAPlaceFromTheMachine() throws {
+        let first = chat()
+        first.receive(try detail(said(31...60), #","hasOlder":true,"older":"a""#))
+        first.loadOlder()
+        first.receive(try answer(#""from":"a","ok":true,"messages":\#(said(1...30)),"hasOlder":false"#))
+        first.receive(try detail(said(31...60), #","hasOlder":true,"older":"a""#))
+        #expect(!first.hasOlder)
+        let kept = try #require(store.load(place))
+        #expect(kept.messages.count == 30 && kept.hasOlder)
+        let later = chat()
+        #expect(later.hasOlder && !later.canLoadOlder)
+        later.receive(try detail(said(32...61), #","hasOlder":true,"older":"b""#))
+        #expect(later.canLoadOlder && shown(later) == ids(32...61))
+    }
+
+    @Test func anOlderServerOnlyTellsThatThereIsMore() throws {
+        let chat = chat()
+        chat.receive(try detail(said(1...30), #","hasOlder":true"#))
+        chat.loadOlder()
+        #expect(chat.hasOlder && !chat.canLoadOlder && asked.isEmpty)
+    }
+}

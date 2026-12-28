@@ -24,13 +24,13 @@ struct HomeScreen: View {
     var body: some View {
         NavigationStack(path: $path) {
             TabView(selection: $conversation.page) {
-                Tab("Vega", systemImage: "waveform", value: HomePage.vega) {
-                    ChatScreen(conversation: conversation, onMenu: openMenu, onChats: { sheet = .chats }, onUnpair: onUnpair)
-                }
                 Tab("Oturumlar", systemImage: "rectangle.stack", value: HomePage.sessions) {
                     SessionsPage(conversation: conversation, onMenu: openMenu)
                 }
                 .badge(conversation.workCount.waiting)
+                Tab("Vega", systemImage: "waveform", value: HomePage.vega) {
+                    ChatScreen(conversation: conversation, onMenu: openMenu, onChats: { sheet = .chats }, onUnpair: onUnpair)
+                }
                 Tab("Ayarlar", systemImage: "gearshape", value: HomePage.settings) {
                     SettingsPage(conversation: conversation, onMenu: openMenu, onUnpair: onUnpair)
                 }
