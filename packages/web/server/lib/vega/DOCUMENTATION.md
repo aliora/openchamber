@@ -294,6 +294,10 @@ gets the following; one that does not gets what is above, unchanged.
   file, from}` is answered with the same keys and `ok`, `text`, `next` (where the
   next page starts, or null) and `command` or `path`; or `ok: false` and
   `message`. An answer is at most 64 KB.
+- With `hasOlder`, a session tells `older`: the place where its history goes on.
+  `session.older {hostId, sessionId, from}`, with such a place, is answered with
+  the messages before it (at most 30 and 512 KB), `hasOlder` and the next
+  `older`; or with `ok: false` and `message`.
 - `session.image {hostId, sessionId, messageId, n}` is answered with `item`, a
   file as in `media`, or `ok: false` and `message`.
 
@@ -1362,3 +1366,11 @@ new reading. The phone never sees raw events, only what `livePatch` finds
 different from the last thing it was sent. The price is that MAIN keeps the open
 answer of each watched session, and the open sentence of every running one, in
 memory.
+
+### Why the place of older messages is opaque and not a message id
+
+A turn is drawn as one message but is many in the engine, so the first message a phone shows
+is not where the page before it ends. `older` therefore carries the server's own place, and
+the phone only hands it back. The server keeps nothing per client, and a new engine or page
+size needs no new app. Without the token (an older server) the phone says that the earlier
+messages are not shown here.

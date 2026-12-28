@@ -187,6 +187,21 @@ describe('a session opened as a chat', () => {
       expect(await panel.readStep({ ...step, sessionId: 'ses_9' })).toMatchObject({ ok: false });
     });
 
+    it('sends the messages before the ones the phone has', async () => {
+      const { panel, hosts } = withWords();
+      const rest = hosts.getJson.getMockImplementation();
+      const said = (n) => ({ id: `msg_${n}`, type: 'user', time: { created: n }, text: `söz ${n}` });
+      hosts.getJson.mockImplementation(async (host, route) => (route.includes('/message?') ? { data: route.includes('cursor=') ? [said(1)] : Array.from({ length: 31 }, (_, n) => said(32 - n)), cursor: { next: route.includes('cursor=') ? null : 'c2' } } : rest(host, route)));
+      const chat = await panel.readChat(HERE, { live: true });
+      expect(chat).toMatchObject({ hasOlder: true });
+      expect(chat.messages[0].id).toBe('msg_3');
+      const page = await panel.readOlder({ ...HERE, from: chat.older });
+      expect(page).toMatchObject({ type: 'session.older', ...HERE, from: chat.older, ok: true, hasOlder: false, messages: [{ id: 'msg_1' }, { id: 'msg_2' }] });
+      expect(page.older).toBeUndefined();
+      expect(await panel.readOlder({ ...HERE, from: 'x' })).toMatchObject({ ok: false, message: expect.stringContaining('Eski mesajlar') });
+      expect(await panel.readOlder({ ...HERE, sessionId: 'ses_9', from: chat.older })).toMatchObject({ ok: false });
+    });
+
     it('opens the picture at its place', async () => {
       const asked = { ...HERE, messageId: 'msg_2', n: 0 };
       const answer = withRecord({ type: 'assistant', content: [{ type: 'text', text: '![şema](/iş/şema.png)' }] });

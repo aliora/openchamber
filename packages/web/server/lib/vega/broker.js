@@ -3511,6 +3511,9 @@ export function createBroker({
       case 'session.step':
         void panelFor(ws).readStep(message).then((detail) => send(ws, detail));
         return;
+      case 'session.older':
+        void panelFor(ws).readOlder(message).then((page) => send(ws, page));
+        return;
       case 'session.image':
         void panelFor(ws).readImage(message).then((image) => send(ws, image));
         return;

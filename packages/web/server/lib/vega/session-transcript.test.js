@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { readTranscript, settledText, toTranscript } from './session-transcript.js';
+import { readOlder, readTranscript, settledText, toTranscript } from './session-transcript.js';
 
 const plain = { text: (text) => text, prompt: (text) => text };
 const user = (id, text, more) => ({ id, type: 'user', time: { created: 1 }, text, ...more });
@@ -65,6 +65,49 @@ describe('a session as a chat', () => {
     const { messages, hasOlder } = await readTranscript(machine([user('msg_1', 'eski'), said('msg_2', [text(huge)])]), 'msi', 'ses_1', plain);
     expect(messages).toEqual([expect.objectContaining({ id: 'msg_2', parts: [text(huge)] })]);
     expect(hasOlder).toBe(true);
+  });
+
+  describe('read backwards', () => {
+    const drawn = { ...plain, step: (name) => name, files: () => [] };
+    const turns = (count, steps = 2) =>
+      Array.from({ length: count }, (_, turn) => [user(`msg_u${turn}`, `soru ${turn}`), ...Array.from({ length: steps }, (__, part) => said(`msg_a${turn}x${part}`, [step(1)])), said(`msg_z${turn}`, [text(`cevap ${turn}`)])]).flat();
+    const readAll = async (hosts) => {
+      const pages = [await readTranscript(hosts, 'msi', 'ses_1', drawn, undefined, { rich: true })];
+      while (pages[0].older) pages.unshift(await readOlder(hosts, 'msi', 'ses_1', drawn, undefined, pages[0].older));
+      return pages;
+    };
+
+    it.each([
+      ['of steps stored apart', turns(500, 2)],
+      ['of long turns', turns(60, 9)],
+      ['of short words', turns(500, 0)],
+      ['of large texts', Array.from({ length: 80 }, (_, n) => (n % 2 ? said(`msg_${n}`, [text('c'.repeat(100_000))]) : user(`msg_${n}`, 'soru')))],
+    ])('gives every message of a session %s once and in order', async (_name, records) => {
+      const pages = await readAll(machine(records));
+      const all = pages.flatMap(({ messages }) => messages);
+      const whole = toTranscript(records, drawn, undefined, { rich: true });
+      expect(all.map(({ id }) => id)).toEqual(whole.map(({ id }) => id));
+      expect(all).toEqual(whole);
+      expect(pages.every(({ messages }) => messages.length <= 30)).toBe(true);
+      expect(pages[0].hasOlder).toBe(false);
+    });
+
+    it('finds its place after new messages came', async () => {
+      const records = turns(40, 0);
+      const { messages, older } = await readTranscript(machine(records), 'msi', 'ses_1', drawn, undefined, { rich: true });
+      const grown = machine([...records, ...Array.from({ length: 70 }, (_, n) => user(`msg_n${n}`, 'yeni'))]);
+      const page = await readOlder(grown, 'msi', 'ses_1', drawn, undefined, older);
+      expect(page.messages.at(-1).id).toBe('msg_z24');
+      expect(messages[0].id).toBe('msg_u25');
+    });
+
+    it('says that a place is gone', async () => {
+      const { older } = await readTranscript(machine(turns(40, 0)), 'msi', 'ses_1', drawn);
+      await expect(readOlder(machine(turns(3, 0)), 'msi', 'ses_1', drawn, undefined, older)).rejects.toMatchObject({ isLost: true });
+      for (const wrong of [undefined, 'x', Buffer.from('{"cursor":5}').toString('base64url'), Buffer.from('null').toString('base64url')]) {
+        await expect(readOlder(machine([]), 'msi', 'ses_1', drawn, undefined, wrong)).rejects.toMatchObject({ isLost: true });
+      }
+    });
   });
 
   describe('for a client that draws its steps', () => {
