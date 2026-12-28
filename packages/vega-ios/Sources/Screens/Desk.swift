@@ -81,6 +81,9 @@ private struct DeskView: View {
         .foregroundStyle(.primary)
         .background { Color.black.ignoresSafeArea() }
         .persistentSystemOverlays(.hidden)
+        // Hiding the page alone leaves its tabs and cards within VoiceOver's reach.
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
         .task(id: conversation.isInCall) { await followCall() }
     }
 
@@ -96,6 +99,8 @@ private struct DeskView: View {
                     .lineLimit(2)
                     .minimumScaleFactor(0.6)
                     .contentTransition(.identity)
+                    // Any larger, and a single word is broken over two lines.
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             }
             .contentShape(.rect)
         }
