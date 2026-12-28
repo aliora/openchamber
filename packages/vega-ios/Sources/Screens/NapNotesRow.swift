@@ -18,7 +18,7 @@ struct NapNotesRow: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .buttonStyle(.plain)
-                    .frame(width: 44, height: 44)
+                    .symbolPlace()
                     .contentShape(.rect)
             }
             .frame(height: 24)

@@ -82,7 +82,7 @@ private struct CodeBlock: View {
                     Image(systemName: isCopied ? "checkmark" : "square.on.square")
                         .font(.footnote)
                         .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 44, height: 36)
+                        .symbolPlace(height: 36)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

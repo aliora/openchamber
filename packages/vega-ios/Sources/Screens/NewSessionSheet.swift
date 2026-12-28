@@ -136,7 +136,7 @@ struct NewSessionSheet: View {
                 HStack(alignment: .bottom, spacing: 4) {
                     if conversation.canSendFiles {
                         AttachMenu(conversation: conversation, outbox: start.files, onText: { start.text += $0 }) {
-                            Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Color.primary).frame(width: 44, height: 44).contentShape(.circle)
+                            Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Color.primary).symbolPlace().contentShape(.circle)
                         }
                     }
                     TextField("İlk mesaj", text: $start.text, axis: .vertical)

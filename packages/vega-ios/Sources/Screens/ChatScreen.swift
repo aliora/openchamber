@@ -38,7 +38,7 @@ struct ChatScreen: View {
                 if let chat = conversation.activeChat {
                     Button("Yeni sohbet", systemImage: "square.and.pencil", action: conversation.startChat)
                         .labelStyle(.iconOnly)
-                        .frame(width: 44, height: 44)
+                        .symbolPlace()
                         .contentShape(.rect)
                         .disabled(chat.empty)
                 }
@@ -71,7 +71,7 @@ struct ChatScreen: View {
             }
         }
         .labelStyle(.iconOnly)
-        .frame(width: 44, height: 44)
+        .symbolPlace()
         .contentShape(.rect)
     }
 
@@ -186,7 +186,7 @@ private struct CallFiles: View {
             Spacer()
             AttachMenu(conversation: conversation, outbox: conversation.outbox) {
                 Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Color.primary)
-                    .frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
+                    .symbolPlace().glassEffect(.regular.interactive(), in: .circle)
             }
             .disabled(isSending)
             if !conversation.outbox.isEmpty {
