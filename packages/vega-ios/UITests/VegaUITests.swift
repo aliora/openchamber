@@ -425,6 +425,20 @@ final class VegaUITests: XCTestCase {
         try show("timedNap")
         XCTAssert(wake.waitForExistence(timeout: 10))
         shoot("uyuyor-gorusme")
+        // Only the ears are closed: Vega speaks, and what waits is decided on its card.
+        try show("longSpeech")
+        XCTAssert(wake.waitForNonExistence(timeout: 5))
+        shoot("uyurken-konusuyor")
+        try show("listening")
+        XCTAssert(wake.waitForExistence(timeout: 60))
+        XCTAssertFalse(heading.exists)
+        try show("mail")
+        XCTAssert(app.buttons["Reddet"].waitForExistence(timeout: 5))
+        XCTAssert(wake.exists)
+        shoot("uyurken-izin")
+        app.buttons["Reddet"].tap()
+        XCTAssert(line("Vega: Reddettin").waitForExistence(timeout: 5))
+        try show("work")
         XCUIDevice.shared.press(.home)
         sleep(2)
         shoot("uyuyor-ada")
@@ -439,6 +453,89 @@ final class VegaUITests: XCTestCase {
         XCTAssertFalse(wake.exists)
         app.buttons["Görüşmeyi bitir"].tap()
         // The next test starts from the jobs, not from this work.
+        try show("talk")
+    }
+
+    /// The phone on its side: the desk view with and without a call, and the pages that stay upright.
+    func testDesk() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "masa"
+        continueAfterFailure = false
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.launch()
+        pair(link)
+        let desk = app.buttons["desk-status"]
+        let composer = app.textFields["composer"]
+        XCTAssert(composer.waitForExistence(timeout: 20))
+        func turn(_ orientation: UIDeviceOrientation) {
+            XCUIDevice.shared.orientation = orientation
+            sleep(2)
+        }
+        func shows(_ status: String) {
+            let shown = app.buttons.matching(NSPredicate(format: "identifier == 'desk-status' AND label == %@", "Vega: \(status)")).firstMatch
+            XCTAssert(shown.waitForExistence(timeout: 30), "\(status), not \(desk.exists ? desk.label : "nothing")")
+            XCTAssert(app.frame.contains(shown.frame))
+        }
+
+        composer.tap()
+        composer.typeText("Yarım kalan")
+        try show("talk")
+        turn(.landscapeLeft)
+        shows("Görüşme kapalı")
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        shoot("\(name)-kapali")
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 300, dy: 0)))
+        shows("Görüşme kapalı")
+        try show("work")
+        shows("Çalışıyor")
+        turn(.landscapeRight)
+        shows("Çalışıyor")
+        turn(.portrait)
+        XCTAssert(desk.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(composer.value as? String, "Yarım kalan")
+
+        tab("Ayarlar").tap()
+        turn(.landscapeLeft)
+        XCTAssertLessThan(app.frame.width, app.frame.height)
+        XCTAssertFalse(desk.exists)
+        shoot("\(name)-ayarlar-dikey")
+        turn(.portrait)
+        tab("Vega").tap()
+        composer.tap()
+        composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
+        app.swipeDown()
+
+        try show("talk")
+        call()
+        turn(.landscapeLeft)
+        shows("Dinliyor")
+        try show("done")
+        shoot("\(name)-dinliyor")
+        try show("longSpeech")
+        shows("Anlatıyor")
+        shoot("\(name)-anlatiyor")
+        try show("listening")
+        try show("timedNap")
+        shows("Uyuyor")
+        shoot("\(name)-uyuyor")
+        try show("mail")
+        let refuse = app.buttons["Reddet"]
+        XCTAssert(refuse.waitForExistence(timeout: 5))
+        shoot("\(name)-izin")
+        for _ in 0..<6 where !refuse.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        shoot("\(name)-izin-dugmeler")
+        refuse.tap()
+        XCTAssert(refuse.waitForNonExistence(timeout: 5))
+        try show("choice")
+        sleep(1)
+        shoot("\(name)-soru")
+        turn(.portrait)
+        XCTAssert(app.buttons["Görüşmeyi bitir"].waitForExistence(timeout: 10))
+        app.buttons["Görüşmeyi bitir"].tap()
+        try show("awake")
         try show("talk")
     }
 

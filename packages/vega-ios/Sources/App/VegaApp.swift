@@ -50,7 +50,7 @@ struct VegaApp: App {
     }
 }
 
-/// Only Apple's answers about the notices come this way.
+/// Apple's answers about the notices and its question which way the app may turn come this way.
 private final class PhoneDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         PhoneNotices.shared.received(deviceToken)
@@ -58,5 +58,9 @@ private final class PhoneDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         PhoneNotices.shared.registrationFailed()
+    }
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        DeskTurn.orientations(in: window)
     }
 }

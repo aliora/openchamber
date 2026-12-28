@@ -44,6 +44,7 @@ struct HomeScreen: View {
         .sideMenu(isOpen: $isMenuOpen, canBePulled: conversation.sessions.count < 2) {
             SideMenu(conversation: conversation, onChats: { sheet = .chats }) { isMenuOpen = false }
         }
+        .desk(for: conversation, isAllowed: conversation.page == .vega && conversation.sessions.isEmpty && !isMenuOpen && shownSheet.wrappedValue == nil)
         .sheet(item: shownSheet) { sheet in
             switch sheet {
             case .chats: ChatsSheet(conversation: conversation)

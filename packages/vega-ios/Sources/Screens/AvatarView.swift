@@ -113,11 +113,12 @@ struct AvatarView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isCovered) private var isCovered
     @State private var clock = AvatarClock()
 
     var body: some View {
         // A nap may last for hours, and its breath is slow.
-        TimelineView(.animation(minimumInterval: state == .napping ? 1 / 12 : 1 / 30)) { timeline in
+        TimelineView(.animation(minimumInterval: state == .napping ? 1 / 12 : 1 / 30, paused: isCovered)) { timeline in
             Canvas { context, size in
                 let now = timeline.date
                 let loudness = min(Double(level) * 8, 1)

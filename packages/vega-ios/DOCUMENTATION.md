@@ -41,6 +41,8 @@ with the same prefix.
 `testSessionSteps` opens what a session did, its pictures and a sub-session, and follows an answer while it is written.
 Every test starts the scripted computer anew with the scene `fresh`, so they can share one.
 
+`testDesk` turns the phone on its side, at the largest text with `buyuk` in the prefix.
+
 `testQuestionCards` shows every kind of question card and what is left of it, dark or large with the same prefix.
 
 `testApprovalCard` also answers Face ID when the scripted computer runs with `VEGA_SIMULATOR=<device id>` and the test with
@@ -156,11 +158,12 @@ when those change.
 - A picked file is copied, turned into JPEG when it is HEIC or RAW, and sent in 256 KB parts at once. Sending waits for
   all of them. A dropped upload goes on from what the computer has. With an older server the button is not shown.
 - In a call the camera takes only photos, because recording a video would take the microphone.
-- The app sends the `nap` capability. While Vega naps, dictation goes on in a call, and a sentence that began or ended
+- The app sends the `nap` capability. A nap closes only Vega's ears: Vega still says what comes up, and the awake cube shows
+  while Vega speaks. While Vega naps, dictation goes on in a call, and a sentence that began or ended
   during the nap becomes a note (`NapEar`): its text goes to the server marked `nap`, which writes it down and answers
   nothing. `NapNotes` keeps a note on the disk until its line comes back, so neither a dropped connection nor a restarted
   app loses or doubles one. A server that leaves `napNotes` out of its state gets no notes, and the sentence stays here.
-  The order to wake needs the name ("Vega uyan"), with the same words as `nap-words.js`. The order, the button on the
+  The order to wake needs one of the two names ("Vega uyan", "Vex uyan"), with the same words as `nap-words.js`. The order, the button on the
   island and the button of the live notification all send `nap` off; the order takes its sentence along, because
   "dediklerimi yap" may stand in it. Outside a call the microphone is closed: nothing is written down and only a button
   or the hour the owner named wakes Vega.
@@ -169,6 +172,14 @@ when those change.
   and on the server.
   No service hears a sound during a nap, from the tap on "Uyut" and before the host confirms it: dictation alone listens
   for the order. After a reconnect the services wait until the host has said whether Vega naps.
+  What keeps Vega's own voice out of the microphone (`TurnTaking`, `EchoWatch`) works in a nap as in any call, so it becomes
+  no note and wakes nobody.
+- On its side the phone shows the desk view (`Desk.swift`) over Vega's page: the cube, what Vega does, the last words, or the
+  cards of what waits for a decision. It is always dark, and a tap on the cube silences Vega. The other pages, a session, the
+  menu, a sheet and a picture stay upright. With the iPhone's own orientation lock on, the phone does not turn at all.
+- The screen stays on while the app is in front and a call is open, also in a nap, or the desk view shows. It goes dark as
+  usual once the call ends, the app leaves the screen or the phone is unpaired. StandBy, which iOS shows on a locked phone
+  that charges, is not the app's: its display follows the iPhone's settings.
 - `HomeScreen` holds the three pages, Vega, Oturumlar and Ayarlar. A session is pushed over them, so the tab bar is away inside it.
   The menu lies over everything, also over a session. It holds Vega's chats, what waits, the last five sessions and the ways
   to all of them.
@@ -231,7 +242,7 @@ when those change.
 - A nap belongs to the server, so it outlives a dropped connection and a restarted app. With a server that leaves `nap`
   out of its state the app does not offer one.
 - A nap in a call keeps the microphone on, and dictation runs whenever somebody near it talks, so
-  it uses the battery like a quiet call. Only the network, Vega's voice and most of the drawing rest: the cube is drawn
+  it uses the battery like a quiet call. Only the network and most of the drawing rest: the cube is drawn
   12 times a second instead of 30. A nap outside a call uses no microphone.
 - The share extension reads the paired computer from the shared Keychain group and opens a line of its own. The server
   does not give it the call (`share: true`).
@@ -254,6 +265,9 @@ when those change.
 
 ## Why X and not Y
 
+- **Why the desk view lies over the chat and does not replace it:** the chat would lose a half-written message and its place
+  at every turn. Its cube rests meanwhile.
+- **Why the delegate allows the turn and `Info.plist` stays portrait:** only Vega's page has something to show sideways.
 - **Why one list and not one per machine:** a machine with hundreds of sessions pushed the next one out of reach, and the
   user looks for a session, not for a machine.
 - **Why OpenChamber's drawings and not SF Symbols:** the user chose the picture there and looks for the same one here.
