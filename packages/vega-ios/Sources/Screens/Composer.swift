@@ -12,7 +12,7 @@ struct Composer: View {
             if conversation.canSendFiles {
                 AttachMenu(conversation: conversation, outbox: conversation.outbox, onText: { text += $0 }) {
                     Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Color.primary)
-                        .frame(width: 44, height: 44).contentShape(.circle)
+                        .symbolPlace().contentShape(.circle)
                 }
                 .disabled(isSending)
             }
@@ -79,10 +79,17 @@ struct RoundButton: View {
                 .font(.body.weight(.semibold))
                 .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(ink)
-                .frame(width: 44, height: 44)
+                .symbolPlace()
                 .background(fill, in: .circle)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+    }
+}
+
+extension View {
+    /// The place of a button's symbol. It keeps its size in every text size, so the symbol may not outgrow it.
+    func symbolPlace(width: CGFloat = 44, height: CGFloat = 44) -> some View {
+        dynamicTypeSize(...DynamicTypeSize.xxLarge).frame(width: width, height: height)
     }
 }

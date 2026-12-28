@@ -149,7 +149,7 @@ struct SessionsPage: View {
 
 extension View {
     fileprivate func headerButton() -> some View {
-        labelStyle(.iconOnly).font(.title3.weight(.medium)).frame(width: 44, height: 44).contentShape(.rect)
+        labelStyle(.iconOnly).font(.title3.weight(.medium)).symbolPlace().contentShape(.rect)
     }
 }
 
@@ -160,7 +160,7 @@ struct MenuButton: View {
         Button("Menü", systemImage: "line.3.horizontal", action: action)
             .labelStyle(.iconOnly)
             .font(.body.weight(.medium))
-            .frame(width: 44, height: 44)
+            .symbolPlace()
             .contentShape(.rect)
     }
 }

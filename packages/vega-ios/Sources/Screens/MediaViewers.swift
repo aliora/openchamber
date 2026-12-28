@@ -192,7 +192,7 @@ private struct BarButton: ButtonStyle {
         configuration.label
             .labelStyle(.iconOnly)
             .font(.body.weight(.medium))
-            .frame(width: 44, height: 44)
+            .symbolPlace()
             .contentShape(.rect)
             .opacity(configuration.isPressed ? 0.5 : 1)
     }

@@ -320,7 +320,7 @@ private struct AudioRow: View {
                     .font(.body)
                     .contentTransition(.symbolEffect(.replace))
                     .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
+                    .symbolPlace()
                     .background(Color.accentColor, in: .circle)
             }
             .buttonStyle(.plain)
@@ -372,7 +372,7 @@ private struct FileRow: View {
                 Image(systemName: item.symbol)
                     .font(.title3)
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 40, height: 40)
+                    .symbolPlace(width: 40, height: 40)
                     .background(Color.accentColor.opacity(0.12), in: .rect(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name).font(.subheadline.weight(.medium)).lineLimit(2).truncationMode(.middle)

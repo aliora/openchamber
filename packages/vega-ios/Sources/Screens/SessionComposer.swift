@@ -44,7 +44,7 @@ struct SessionComposer: View {
         HStack(alignment: .bottom, spacing: takesFiles ? 4 : 8) {
             if takesFiles, let files = chat.files {
                 AttachMenu(conversation: conversation, outbox: files, onText: { chat.draft += $0 }) {
-                    Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Color.primary).frame(width: 44, height: 44).contentShape(.circle)
+                    Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Color.primary).symbolPlace().contentShape(.circle)
                 }
             }
             TextField(placeholder, text: $chat.draft, axis: .vertical)
@@ -114,7 +114,7 @@ private struct QueueList: View {
             .labelStyle(.iconOnly)
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .frame(width: 44, height: 44)
+            .symbolPlace()
             .contentShape(.rect)
     }
 }
