@@ -860,5 +860,5 @@ final class Conversation {
 }
 
 enum HomePage {
-    case vega, sessions, settings
+    case sessions, vega, settings
 }

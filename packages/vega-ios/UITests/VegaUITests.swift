@@ -1050,6 +1050,9 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
         try show("newServer")
         try show("sessions")
+        XCTAssert(tab("Vega").isSelected)
+        XCTAssertLessThan(tab("Oturumlar").frame.midX, tab("Vega").frame.midX)
+        XCTAssertLessThan(tab("Vega").frame.midX, tab("Ayarlar").frame.midX)
         shoot("\(name)-menu-vega")
         openSessions()
         XCTAssert(row("Ödeme ekranı düzeni").waitForExistence(timeout: 10))
@@ -1138,7 +1141,7 @@ final class VegaUITests: XCTestCase {
         scroll(to: elsewhere)
         elsewhere.tap()
         XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["Bütün sohbetler"].exists)
+        XCTAssertFalse(app.staticTexts["Son oturumlar"].exists)
         sleep(1)
         shoot("\(name)-menu-gecis")
 
@@ -1186,7 +1189,7 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
         try show("newServer")
         try show("sub")
-        let menu = app.buttons["Bütün sohbetler"]
+        let menu = app.staticTexts["Son oturumlar"]
         pull(from: 0.0)
         XCTAssert(menu.waitForExistence(timeout: 3))
         app.collectionViews.firstMatch.swipeLeft()
@@ -1555,7 +1558,7 @@ final class VegaUITests: XCTestCase {
 
     private func openMenu() {
         app.buttons["Menü"].firstMatch.tap()
-        XCTAssert(app.buttons["Bütün sohbetler"].waitForExistence(timeout: 5))
+        XCTAssert(app.staticTexts["Son oturumlar"].waitForExistence(timeout: 5))
         sleep(1)
     }
 

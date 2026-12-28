@@ -169,7 +169,7 @@ when those change.
   and on the server.
   No service hears a sound during a nap, from the tap on "Uyut" and before the host confirms it: dictation alone listens
   for the order. After a reconnect the services wait until the host has said whether Vega naps.
-- `HomeScreen` holds the three pages, Vega, Oturumlar and Ayarlar. A session is pushed over them, so the tab bar is away inside it.
+- `HomeScreen` holds the three pages, Oturumlar, Vega and Ayarlar from left to right, and opens on Vega. A session is pushed over them, so the tab bar is away inside it.
   The menu lies over everything, also over a session. It holds Vega's chats, what waits, the last five sessions and the ways
   to all of them.
 - The menu is pulled only from the very edge, by a recognizer that the scroll views wait for, so a wide table or a code
