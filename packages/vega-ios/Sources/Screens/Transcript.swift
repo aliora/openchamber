@@ -217,18 +217,27 @@ private struct JobRow: View {
     let job: Job
     let onOpen: (SessionPlace) -> Bool
     @State private var elsewhere: String?
+    @ScaledMetric(relativeTo: .footnote) private var symbolWidth = 18
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        // The largest texts have no room for both on one line, so what it does goes under its name.
+        let isLarge = typeSize.isAccessibilitySize
+        let line = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
         Button(action: open) {
-            HStack(spacing: 8) {
-                symbol.frame(width: 18)
-                Text(job.title).lineLimit(1).layoutPriority(1)
-                Text(status).foregroundStyle(.secondary).lineLimit(1)
+            HStack(alignment: isLarge ? .firstTextBaseline : .center, spacing: 8) {
+                symbol.frame(width: symbolWidth)
+                line {
+                    Text(job.title).lineLimit(isLarge ? 2 : 1).layoutPriority(1)
+                    Text(status).foregroundStyle(.secondary).lineLimit(isLarge ? 3 : 1)
+                }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
             }
             .font(.footnote)
+            .multilineTextAlignment(.leading)
             .padding(.horizontal, 14)
+            .padding(.vertical, isLarge ? 6 : 0)
             .frame(minHeight: 44)
             .contentShape(.rect)
         }
