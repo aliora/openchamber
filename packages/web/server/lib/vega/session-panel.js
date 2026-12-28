@@ -41,10 +41,13 @@ export function createSessionPanel({ hosts, rowOf, describe, reply, device, show
   };
 
   const labelOf = (hostId) => (hosts.has(hostId) ? hosts.labelOf(hostId) : '');
+  const baseOf = ({ hostId, sessionId }) => ({ type: 'session', hostId, sessionId, hostLabel: labelOf(hostId), pending: null, lines: [] });
+  /** What a session whose machine does not answer says until it does. */
+  const away = (place) => failed(baseOf(place), new Error('unreachable'));
   const findRow = async ({ hostId, sessionId }) => (hosts.has(hostId) ? rowOf(hostId, sessionId) : null);
 
   const readWith = (readWords) => async ({ hostId, sessionId }) => {
-    const base = { type: 'session', hostId, sessionId, hostLabel: labelOf(hostId), pending: null, lines: [] };
+    const base = baseOf({ hostId, sessionId });
     try {
       const row = await findRow({ hostId, sessionId });
       if (!row) return { ...base, failed: 'missing', message: MISSING_LINE };
@@ -166,6 +169,7 @@ export function createSessionPanel({ hosts, rowOf, describe, reply, device, show
   return {
     read,
     readChat,
+    away,
     readStep,
     readImage,
     send: (message) => act('send', message, send),

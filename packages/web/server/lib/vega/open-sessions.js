@@ -3,6 +3,11 @@ import { createLiveTurn, createOpenRuns, livePatch } from './session-live.js';
 const GROUP_MS = 300;
 const LIVE_MS = 100;
 const REREAD_MS = 1000;
+// As in the list of sessions: a machine that says nothing for this long counts as away.
+const SLOW_MS = 5000;
+const AWAY_REREAD_MS = 10_000;
+// A request to a machine that lost its network can hang for minutes, also after the machine is back.
+const GIVE_UP_MS = 30_000;
 // More than this still on its way to a client means a slow line: the next words wait and go together.
 const MAX_WAITING_BYTES = 256 * 1024;
 // A message that arrived, a turn that began or ended, a question or a permission.
@@ -11,16 +16,29 @@ const CHANGES = /^(?:session\.(?:execution|inbox)|form|permission)\./;
 /**
  * Keeps the one session each client has open up to date. `read` runs again when that session changes; for a client
  * that asked for `live`, what is written in between is sent as it comes. `onSeen` is told a session's place when a
- * client opens it and when it leaves it.
+ * client opens it and when it leaves it. `away` makes what a client is told of a machine that does not answer.
  */
-export function createOpenSessions({ read, send, describe, onSeen = () => {}, timers = globalThis, now = Date.now, logger = console }) {
+export function createOpenSessions({ read, away, send, describe, onSeen = () => {}, timers = globalThis, now = Date.now, logger = console }) {
   const watched = new Map();
   const openRuns = createOpenRuns();
 
-  const readOnce = async (ws, watch) => {
+  const readOnce = async (ws, watch, reading) => {
     watch.live?.beginRead();
-    const { turn, isStopped, ...session } = await read(ws, watch.place, { live: Boolean(watch.live) });
-    if (watched.get(ws) !== watch) return;
+    // The reading goes on: a machine that is only slow is shown as soon as it answers.
+    const isCurrent = () => watched.get(ws) === watch && watch.reading === reading;
+    const slow = timers.setTimeout(() => {
+      if (isCurrent()) send(ws, away(ws, watch.place));
+    }, SLOW_MS);
+    const giveUp = timers.setTimeout(() => {
+      if (!isCurrent()) return;
+      watch.reading = null;
+      void refresh(ws, watch);
+    }, GIVE_UP_MS);
+    const { turn, isStopped, ...session } = await read(ws, watch.place, { live: Boolean(watch.live) }).finally(() => {
+      timers.clearTimeout(slow);
+      timers.clearTimeout(giveUp);
+    });
+    if (!isCurrent()) return;
     if (watch.live && turn) {
       watch.live.read(turn, !watch.isStale && !watch.timer);
       watch.isStopped = isStopped;
@@ -32,23 +50,25 @@ export function createOpenSessions({ read, send, describe, onSeen = () => {}, ti
       watch.isRead = true;
     }
     send(ws, session);
+    if (session.failed === 'unreachable') readSoon(ws, watch, AWAY_REREAD_MS);
   };
 
   const refresh = async (ws, watch) => {
-    if (watch.isReading) {
+    if (watch.reading) {
       watch.isStale = true;
       return;
     }
-    watch.isReading = true;
+    const reading = Symbol('reading');
+    watch.reading = reading;
     try {
       do {
         watch.isStale = false;
-        await readOnce(ws, watch);
-      } while (watch.isStale && watched.get(ws) === watch);
+        await readOnce(ws, watch, reading);
+      } while (watch.isStale && watched.get(ws) === watch && watch.reading === reading);
     } catch (error) {
       logger.warn('[vega] open session was not read:', error.message);
     } finally {
-      watch.isReading = false;
+      if (watch.reading === reading) watch.reading = null;
     }
   };
 
@@ -110,7 +130,7 @@ export function createOpenSessions({ read, send, describe, onSeen = () => {}, ti
         timer: null,
         liveTimer: null,
         isRead: false,
-        isReading: false,
+        reading: null,
         isStale: false,
       };
       watched.set(ws, watch);
@@ -137,6 +157,8 @@ export function createOpenSessions({ read, send, describe, onSeen = () => {}, ti
       openRuns.forget(hostId);
       for (const [ws, watch] of each(hostId)) {
         watch.live?.forget();
+        // What was asked before may hang until a proxy gives up on it.
+        watch.reading = null;
         readSoon(ws, watch, GROUP_MS);
       }
     },

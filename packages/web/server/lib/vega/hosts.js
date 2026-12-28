@@ -17,7 +17,13 @@ const ALLOWED_ACTIONS = new Set([
   'schedule.toggle',
 ]);
 
+// A proxy in front of a machine that is away answers in its place, with a page of its own.
+const GATEWAY_STATUSES = new Set([502, 503, 504]);
 const RECONNECT_DELAYS_MS = [1000, 2000, 5000, 10000];
+// A proxy holds a request to a vanished machine for a minute or more before it gives up.
+const CONNECT_MS = 10_000;
+// The engine writes a comment line every 10 s; two missed ones mean nobody is there.
+const SILENT_MS = 25_000;
 const ASK_TIER = 'ask';
 // Same tier as "ask", but these modes answer every request themselves instead of asking anyone.
 const NON_ASKING_MODES = new Set(['dontAsk']);
@@ -84,6 +90,14 @@ const parseSseBlock = (block) => {
   }
 };
 
+const parseJson = (text) => {
+  try {
+    return { data: text ? JSON.parse(text) : null };
+  } catch {
+    return { isUnreadable: true };
+  }
+};
+
 /**
  * OpenChamber servers Vega can give work to. Every host, this one included, is reached over its HTTP
  * API: the local host through loopback with the server's internal credential, remote hosts with their
@@ -116,16 +130,17 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
       host.online = false;
       throw new Error(`${host.label} is unreachable: ${error.message}`);
     }
-    host.online = true;
     const text = await response.text();
-    const data = text ? JSON.parse(text) : null;
-    if (!response.ok) {
-      const error = new Error(`${host.label}: ${data?.error ?? data?.message ?? `HTTP ${response.status}`}`);
-      error.tag = data?._tag;
-      error.status = response.status;
-      throw error;
-    }
-    return data;
+    const { data, isUnreadable } = parseJson(text);
+    const isAway = isUnreadable === true && GATEWAY_STATUSES.has(response.status);
+    host.online = !isAway;
+    if (response.ok && !isUnreadable) return data;
+    // The page itself is not repeated: it can be long, and it says nothing about the machine.
+    const said = isUnreadable ? `HTTP ${response.status}${response.ok ? ', not JSON' : ''}` : (data?.error ?? data?.message ?? `HTTP ${response.status}`);
+    const error = new Error(isAway ? `${host.label} is unreachable: ${said}` : `${host.label}: ${said}`);
+    error.tag = data?._tag;
+    error.status = response.status;
+    throw error;
   };
 
   const openResponse = async (host, route, headers) => {
@@ -136,7 +151,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
       host.online = false;
       throw new Error(`${host.label} is unreachable: ${error.message}`);
     }
-    host.online = true;
+    if (!GATEWAY_STATUSES.has(response.status)) host.online = true;
     return response;
   };
 
@@ -144,12 +159,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     const response = await openResponse(host, route, headers);
     if (response.ok) return response;
     const text = await response.text();
-    let message;
-    try {
-      message = JSON.parse(text)?.error;
-    } catch {
-      message = undefined;
-    }
+    const message = parseJson(text).data?.error;
     throw new Error(`${host.label}: ${message ?? `HTTP ${response.status}`}`);
   };
 
@@ -223,7 +233,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
   };
 
   const startStream = (host) => {
-    const stream = { controller: null, attempt: 0, stopped: false, timer: null, connectedOnce: false };
+    const stream = { controller: null, attempt: 0, stopped: false, timer: null, silenceTimer: null, connectedOnce: false };
     host.stream = stream;
 
     const scheduleReconnect = () => {
@@ -233,15 +243,24 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
       stream.timer = timers.setTimeout(connect, delay);
     };
 
+    const giveUpAfter = (ms) => {
+      const { controller } = stream;
+      timers.clearTimeout(stream.silenceTimer);
+      stream.silenceTimer = timers.setTimeout(() => controller.abort(), ms);
+    };
+
     const connect = async () => {
       if (stream.stopped) return;
       stream.controller = new AbortController();
       let connected = false;
+      let hasHeartbeat = false;
+      giveUpAfter(CONNECT_MS);
       try {
         const response = await fetchImpl(`${host.url}/api/global/event`, {
           headers: headersFor(host, { Accept: 'text/event-stream' }),
           signal: stream.controller.signal,
         });
+        timers.clearTimeout(stream.silenceTimer);
         if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
         host.online = true;
         stream.attempt = 0;
@@ -252,7 +271,10 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
         const decoder = new TextDecoder();
         let buffer = '';
         for await (const chunk of response.body) {
-          buffer += decoder.decode(chunk, { stream: true }).replace(/\r\n/g, '\n');
+          const text = decoder.decode(chunk, { stream: true }).replace(/\r\n/g, '\n');
+          hasHeartbeat ||= /^:/m.test(text);
+          if (hasHeartbeat) giveUpAfter(SILENT_MS);
+          buffer += text;
           let boundary = buffer.indexOf('\n\n');
           while (boundary !== -1) {
             const event = parseSseBlock(buffer.slice(0, boundary));
@@ -264,8 +286,11 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
       } catch {
         // Reconnect below; an abort from stop() ends the loop there.
       }
+      timers.clearTimeout(stream.silenceTimer);
+      // A request may have found the machine back before this stream did; its loss is news again.
+      const isLost = connected || host.online;
       host.online = false;
-      if (connected && !stream.stopped) onDisconnect(host.id);
+      if (isLost && !stream.stopped) onDisconnect(host.id);
       scheduleReconnect();
     };
 
@@ -277,6 +302,7 @@ export function createHostRegistry({ hosts, fetchImpl = fetch, timers = globalTh
     if (!stream) return;
     stream.stopped = true;
     timers.clearTimeout(stream.timer);
+    timers.clearTimeout(stream.silenceTimer);
     stream.controller?.abort();
     host.stream = null;
   };

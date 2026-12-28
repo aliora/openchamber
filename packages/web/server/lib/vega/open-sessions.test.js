@@ -55,6 +55,45 @@ describe('a session on a phone screen', () => {
     expect(send.mock.calls.map(([, { reading }]) => reading)).toEqual([1, 2]);
   });
 
+  const AWAY = { failed: 'unreachable' };
+  const setupAway = () => {
+    const { read, send } = setup();
+    return { read, send, sent: () => send.mock.calls.map(([, message]) => message), open: createOpenSessions({ read, send, away: () => AWAY, logger: { warn: () => {} } }) };
+  };
+
+  it('tells of a silent machine after five seconds, and still shows what comes late', async () => {
+    const { read, sent, open } = setupAway();
+    let finish;
+    read.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    void open.open('phone', HERE);
+    await vi.advanceTimersByTimeAsync(4900);
+    expect(sent()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sent()).toEqual([AWAY]);
+    finish({ reading: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent()).toEqual([AWAY, { reading: 1 }]);
+  });
+
+  it('is asked for again by itself while its machine is away, and at once when the machine is back', async () => {
+    const { read, sent, open } = setupAway();
+    read.mockResolvedValueOnce(AWAY).mockImplementationOnce(() => new Promise(() => {}));
+    await open.open('phone', HERE);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    open.hostChanged('msi');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(sent()).toEqual([AWAY, { ...HERE, reading: 3 }]);
+  });
+
+  it('gives up a question that hangs, though nobody tells that the machine is back', async () => {
+    const { read, sent, open } = setupAway();
+    read.mockImplementationOnce(() => new Promise(() => {}));
+    void open.open('phone', HERE);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(sent()).toEqual([AWAY, { ...HERE, reading: 2 }]);
+  });
+
   it('is read again after a reading that failed', async () => {
     const { read, send, open } = setup();
     read.mockRejectedValueOnce(new Error('no'));

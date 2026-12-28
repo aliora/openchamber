@@ -263,7 +263,8 @@ A server where a session can also be read as a chat and written to says
   `failure {text}` and `stopped`. Its `id` is that of its first record, so it
   stays while the turn grows. A client skips a part it does not know.
 - With `failed`, and in the answer to `session.reply`, `messages` is absent and
-  the client keeps what it shows.
+  the client keeps what it shows. An unreachable machine says so within 5 seconds, and
+  its open session is tried again every 10 seconds until it answers.
 - `session.send {hostId, sessionId, messageId, text}` writes to the session and
   `session.stop {hostId, sessionId}` ends its turn. Each is answered by
   `session.done {hostId, sessionId, action, messageId?, ok, message?}`. The client
@@ -1318,6 +1319,22 @@ never asks and sees what it saw before.
 A machine sends `session.archived` and `session.unarchived`, and an older one sends
 neither. Reading again shows its archives up to a minute later. It also closes any gap
 a dropped event line leaves.
+
+### Why a gateway's error page means away and not a broken answer
+
+MAIN reaches the other machines through nginx, which answers 502, 503 or 504 with an HTML
+page when a machine is gone. Read as JSON that was `Unexpected token '<'`, and the machine
+still counted as online, because something had answered. Such a status with a body that is
+not JSON now marks the machine away, and the log line names the machine and the status. A
+503 with JSON comes from the machine itself, so it stays online with its own message.
+
+### Why the event stream has a silence limit and not only a reconnect
+
+A machine that drops off the network closes nothing, and a proxy keeps the line open for
+minutes. The engine writes a comment line every 10 seconds, so 25 seconds of silence end the
+stream, and a connection attempt gets 10 seconds. The limit starts with the first comment
+line, so an engine that sends none is never cut off. A loss is also told when only a request
+had found the machine back, otherwise an open session would stay fresh on the phone.
 
 ### Why a watched session is read again next to its events
 

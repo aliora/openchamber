@@ -257,6 +257,23 @@ describe('createHostRegistry', () => {
     expect(registry.list()).toEqual([{ id: 'msi', label: 'MSI', online: false }]);
   });
 
+  it('says which machine and which status when a proxy answers for a machine that is away', async () => {
+    const page = '<html><head><title>504 Gateway Time-out</title></head></html>';
+    const answers = [[504, page], [503, '{"error":"busy"}'], [200, '<html></html>'], [200, '{"data":[]}']];
+    const fetchImpl = async () => {
+      const [status, body] = answers.shift();
+      return new Response(body, { status });
+    };
+    const registry = createHostRegistry({ hosts: [{ id: 'msi', label: 'MSI', url: 'http://msi' }], fetchImpl });
+    const isOnline = () => registry.list()[0].online;
+    await expect(registry.getJson('msi', '/api/session')).rejects.toMatchObject({ message: 'MSI is unreachable: HTTP 504', status: 504 });
+    expect(isOnline()).toBe(false);
+    await expect(registry.getJson('msi', '/api/session')).rejects.toThrow('MSI: busy');
+    expect(isOnline()).toBe(true);
+    await expect(registry.getJson('msi', '/api/session')).rejects.toThrow('MSI: HTTP 200, not JSON');
+    await expect(registry.getJson('msi', '/api/session')).resolves.toEqual({ data: [] });
+  });
+
   it('streams global events and reconnects after a drop, telling the caller', async () => {
     const host = await startHost();
     const connects = [];
@@ -281,6 +298,57 @@ describe('createHostRegistry', () => {
     expect(reconnects).toEqual(['pi5']);
     expect(disconnects).toEqual(['pi5']);
     expect(connects).toEqual(['pi5', 'pi5']);
+  });
+
+  // A hundred times as fast: 10 s to connect are 100 ms, 25 s of silence are 250 ms.
+  const quickTimers = { setTimeout: (run, ms) => setTimeout(run, ms / 100), clearTimeout };
+  const eventStream = (signal, text) =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(text));
+          signal.addEventListener('abort', () => controller.error(new Error('aborted')));
+        },
+      }),
+    );
+  const hanging = (signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+
+  it('takes a stream without its heartbeat for a lost machine, and does not wait for a hanging reconnect', async () => {
+    const said = [];
+    const answers = [(signal) => eventStream(signal, ': keep-alive\n\n'), hanging];
+    const registry = makeRegistry({
+      hosts: [{ id: 'pi5', label: 'Pi5', url: 'http://pi5' }],
+      timers: quickTimers,
+      fetchImpl: async (_url, { signal }) => (answers.shift() ?? ((later) => eventStream(later, 'event: message\n\n')))(signal),
+      onConnect: () => said.push('connected'),
+      onDisconnect: () => said.push('lost'),
+    });
+    registry.subscribe('pi5', () => {});
+    await waitFor(() => said.length === 3, 4000);
+    expect(said).toEqual(['connected', 'lost', 'connected']);
+    // An engine that writes no heartbeat may stay silent.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(said).toHaveLength(3);
+    expect(registry.list()[0].online).toBe(true);
+  });
+
+  it('tells of a loss again when only a request had found the machine back', async () => {
+    const lost = [];
+    let isUp = true;
+    const registry = makeRegistry({
+      hosts: [{ id: 'pi5', label: 'Pi5', url: 'http://pi5' }],
+      timers: quickTimers,
+      fetchImpl: async (url) => (isUp && !url.endsWith('/event') ? Response.json({}) : new Response('<html>', { status: 504 })),
+      onDisconnect: (hostId) => lost.push(hostId),
+    });
+    registry.subscribe('pi5', () => {});
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(lost).toEqual([]);
+    await registry.getJson('pi5', '/api/session');
+    isUp = false;
+    await waitFor(() => lost.length === 1, 4000);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(lost).toEqual(['pi5']);
   });
 });
 

@@ -2879,6 +2879,7 @@ export function createBroker({
   const sessionMarks = createSessionMarks({ file: sessionMarksFile, now, logger });
   const openSessions = createOpenSessions({
     read: (ws, place, options) => panelFor(ws).readChat(place, options),
+    away: (ws, place) => panelFor(ws).away(place),
     send,
     describe: describePanel,
     onSeen: ({ hostId, sessionId }) => {
@@ -4102,6 +4103,7 @@ export function createBroker({
     hostLost(hostId) {
       sessionList.hostChanged(hostId);
       sessionCatalog.hostChanged(hostId);
+      openSessions.hostChanged(hostId);
       phoneNotices?.disconnected(hostId);
     },
     injectText,
