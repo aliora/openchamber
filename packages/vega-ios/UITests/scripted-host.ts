@@ -39,7 +39,8 @@ type Outgoing =
   | { type: 'sessions'; hosts: SessionHost[] }
   | { type: 'sessions.machines'; machines: { id: string; label: string; logo?: string }[] }
   | { type: 'sessions.page'; hostId: string; label: string; online: boolean; readAt: number; revision: string; from: number; total: number; sessions: CatalogRow[] }
-  | { type: 'session'; hostId: string; sessionId: string; hostLabel?: string; title?: string; status?: string; pending: Item | null; lines: string[]; failed?: string; message?: string; answer?: { itemId: string; result: string }; project?: string; hasOlder?: boolean; messages?: Said[] }
+  | { type: 'session'; hostId: string; sessionId: string; hostLabel?: string; title?: string; status?: string; pending: Item | null; lines: string[]; failed?: string; message?: string; answer?: { itemId: string; result: string }; project?: string; hasOlder?: boolean; older?: string; messages?: Said[] }
+  | { type: 'session.older'; hostId: string; sessionId: string; from: string; ok: boolean; messages?: Said[]; hasOlder?: boolean; older?: string; message?: string }
   | { type: 'session.done'; hostId: string; sessionId: string; action: string; messageId?: string; ok: boolean; message?: string; isQueued?: boolean }
   | ({ type: 'session.live'; hostId: string; sessionId: string; messageId: string; at: number } & Patch)
   | { type: 'session.step'; hostId: string; sessionId: string; messageId: string; stepId: string; part: string; file?: number; from: number; ok: true; text: string; next: number | null; command?: string; path?: string }
@@ -56,7 +57,7 @@ type Outgoing =
   | { type: 'notices'; settings: typeof noticeSettings; muted: Muted[] }
   | ({ type: 'transcript' } & Line);
 type Nap = { since: number; until?: number };
-type Incoming = { type: string; waits?: boolean; attachments?: string[]; model?: Setup['model']; effort?: string; permissionMode?: string; accountId?: string; engine?: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; nap?: boolean; startedAt?: number; itemId?: string; directory?: string; isSeparate?: boolean; name?: string; archived?: boolean; hostId?: string; sessionId?: string; messageId?: string; stepId?: string; part?: string; file?: number; from?: number; n?: number; settings?: Partial<typeof noticeSettings>; muted?: boolean; title?: string; confirmed?: boolean };
+type Incoming = { type: string; waits?: boolean; attachments?: string[]; model?: Setup['model']; effort?: string; permissionMode?: string; accountId?: string; engine?: string; text: string; decision: string; scope?: string; method?: string; answer: string; answers?: Record<string, string | string[]>; files?: string[]; on?: boolean; id?: string; nap?: boolean; startedAt?: number; itemId?: string; directory?: string; isSeparate?: boolean; name?: string; archived?: boolean; hostId?: string; sessionId?: string; messageId?: string; stepId?: string; part?: string; file?: number; from?: number | string; n?: number; settings?: Partial<typeof noticeSettings>; muted?: boolean; title?: string; confirmed?: boolean };
 
 const port = Number(process.argv[2] ?? 3104);
 const LABEL = 'Deneme bilgisayarı';
@@ -253,7 +254,7 @@ const waitsFor = (items: Item[], others: Session[] = []) => {
   waiting.forEach(({ id }, index) => opened.set(id, { lines: ['Ekranı küçük telefonda ölçtüm.', 'Düğme iki renkte de okunuyor, seçimi sana bırakıyorum.'], pending: items[index] }));
   showSessions([{ ...sessionHosts()[0], sessions: [...waiting, ...others] }, ...sessionHosts().slice(1)]);
 };
-const sessionMessage = (hostId: string, sessionId: string, answer?: { itemId: string; result: string }, chat?: { project: string; hasOlder: boolean; messages: Said[] }): Outgoing => {
+const sessionMessage = (hostId: string, sessionId: string, answer?: { itemId: string; result: string }, chat?: { project: string; hasOlder: boolean; older?: string; messages: Said[] }): Outgoing => {
   const host = hosts.find(({ id }) => id === hostId);
   const row = host?.sessions.find(({ id }) => id === sessionId);
   const { pending: item = null, ...rest } = opened.get(sessionId) ?? { lines: ['Üç dosya değişti, testlerin hepsi geçti.'] };
@@ -290,6 +291,27 @@ const saidIn = (sessionId: string) => {
   sessionTalk.set(sessionId, messages);
   return messages;
 };
+// As a computer tells a history: its last messages, and from a place the ones before it.
+const WINDOW = 30;
+const before = (sessionId: string, end: number) => {
+  const start = Math.max(0, end - WINDOW);
+  return { messages: saidIn(sessionId).slice(start, end), hasOlder: start > 0, ...(start && { older: String(start) }) };
+};
+// A short one says that there is more without telling where, as an older computer does.
+const endOf = (sessionId: string) => {
+  const { length } = saidIn(sessionId);
+  return length > WINDOW ? before(sessionId, length) : { messages: saidIn(sessionId), hasOlder: true };
+};
+// How many more answers with older messages fail.
+let olderFailures = 0;
+const thousand = (): Said[] => Array.from({ length: 1000 }, (_, index) => {
+  const [id, at, name] = [`t${index + 1}`, Date.now() - (1000 - index) * 60_000, `Mesaj ${index + 1}.`];
+  if (index % 2 === 0) return { id, role: 'user', at, text: `${name} ${'Bunu da düzelt. '.repeat(index % 5)}`.trim(), files: [] };
+  const parts: Part[] = [{ type: 'text', text: index % 10 === 1 ? `${name}\n\n${RICH}` : `${name} ${'Uzun bir cevap. '.repeat(index % 9)}`.trim() }];
+  if (index % 4 === 1) parts.unshift({ type: 'steps', count: 12, seconds: 48, steps: didIn(id) });
+  if (index % 20 === 3) parts.push({ type: 'image', name: 'sonuc.png', messageId: id, n: 0 });
+  return { id, role: 'assistant', at, parts };
+});
 // What a session is written with. The computer tells it only after the scene `composer`, as one before it does not know it.
 const modes: Mode[] = [
   { id: 'default', label: 'Her adımda sor', detail: 'Dosya ve komut için izin ister.', isRisky: false },
@@ -344,7 +366,7 @@ const endTurn = async (sessionId: string) => {
   }
 };
 const showWatched = () => {
-  if (watched) show(sessionMessage(watched.hostId, watched.sessionId, undefined, { project: 'magaza', hasOlder: true, messages: saidIn(watched.sessionId) }));
+  if (watched) show(sessionMessage(watched.hostId, watched.sessionId, undefined, { project: 'magaza', ...endOf(watched.sessionId) }));
 };
 const setStatus = (sessionId: string, status: string) => {
   showSessions(hosts.map((host) => ({ ...host, sessions: host.sessions.map((row) => (row.id === sessionId ? { ...row, status, step: undefined, updatedAt: Date.now() } : row)) })));
@@ -500,6 +522,7 @@ const scenes = {
     [chats, opened, sessionTalk, changed, goneSessions].forEach((known) => known.clear());
     hasComposer = false;
     canCreate = false;
+    olderFailures = 0;
     setups.clear();
     [olderCount, olderOfFirst] = [OLDER.length, 3];
     napNoteIds = [];
@@ -516,6 +539,8 @@ const scenes = {
     waitsFor([item]);
     return notify({ title: 'Ödeme ekranı düzeni', body: item.title, data: { kind: 'question', hostId: 'a', sessionId: 'wait_0', itemId: item.id, canReply: true } });
   },
+  thousand: () => { reset(); show({ type: 'work', cards: [] }); sessionTalk.set('ses_4', thousand()); showSessions(sessionHosts()); },
+  olderFails: () => { olderFailures = 1; },
   oldServer: () => { hasChats = false; setState('asleep'); },
   newServer: () => { hasChats = true; sessionTalk.clear(); setState('asleep'); },
   // The computer goes for a while; the phone keeps knocking.
@@ -700,6 +725,16 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
         showSetup();
       }, watchDelay);
       return;
+    case 'session.older': {
+      const { hostId = '', sessionId = '', from = '' } = message;
+      const asked = { type: 'session.older' as const, hostId, sessionId, from: String(from) };
+      if (olderFailures > 0) {
+        olderFailures -= 1;
+        return send({ ...asked, ok: false, message: 'Eski mesajlar okunamadı.' });
+      }
+      setTimeout(() => send({ ...asked, ok: true, ...before(sessionId, Number(from)) }), 200);
+      return;
+    }
     case 'session.options':
       return send({ type: 'session.options', hostId: message.hostId ?? '', ok: true, engines, ...(message.directory && { directory: message.directory, isRepository: message.directory === projects[0].path }) });
     case 'session.places':
@@ -738,7 +773,8 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
       return send({ type: 'session.done', hostId, sessionId, action: type.slice('session.'.length), messageId, ok });
     }
     case 'session.step': {
-      const { hostId = '', sessionId = '', messageId = '', stepId = '', part = 'output', file, from = 0 } = message;
+      const { hostId = '', sessionId = '', messageId = '', stepId = '', part = 'output', file } = message;
+      const from = Number(message.from ?? 0);
       const whole = part === 'diff' ? diffLines.join('\n') : OUTPUT;
       const next = from + PAGE < whole.length ? from + PAGE : null;
       return send({ type: 'session.step', hostId, sessionId, messageId, stepId, part, file, from, ok: true, text: whole.slice(from, from + PAGE), next, ...(part === 'diff' ? { path: 'Sources/OdemeEkrani.swift' } : { command: 'swift test --filter Odeme' }) });

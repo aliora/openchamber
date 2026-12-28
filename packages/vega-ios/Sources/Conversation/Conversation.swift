@@ -740,6 +740,8 @@ final class Conversation {
             for session in sessions { session.receive(done) }
         case .sessionLive(let patch):
             session?.receive(patch)
+        case .sessionOlder(let answer):
+            for session in sessions { session.receive(answer) }
         case .sessionStep(let answer):
             for session in sessions { session.receive(answer) }
         case .sessionImage(let answer):

@@ -155,6 +155,14 @@ final class SessionChat {
     let panel: SessionPanel
     /// Stays through a drop and an unreachable machine.
     private(set) var messages: [SessionMessage]?
+    /// What the user scrolled up to, and what has left `messages` since. The phone does not keep it.
+    private(set) var older: [ChatChunk] = []
+    private(set) var isLoadingOlder = false
+    private(set) var olderProblem: String?
+    /// Grows whenever an answer changes what stands above the messages shown.
+    private(set) var olderReads = 0
+    /// Where the messages before all of these begin.
+    private var olderFrom: String?
     private(set) var project: String?
     private(set) var hasOlder = false
     private(set) var readAt: Date?
@@ -195,6 +203,7 @@ final class SessionChat {
     var isGone: Bool { panel.detail?.failed == "missing" }
     var mail: [SessionMail] { outbox.mail.filter { $0.place == place } }
     var isChoosing: Bool { !choices.isEmpty }
+    var canLoadOlder: Bool { olderFrom != nil }
     var isLoadingFiles: Bool { outbox.loading.contains(place) }
     /// The files of the next message; nil until the machine has told its choices.
     var files: Outbox? { outbox.files(for: place) }
@@ -249,9 +258,43 @@ final class SessionChat {
         isStopping = send(.stopSession(place))
     }
 
+    /// The messages before the first one shown.
+    func loadOlder() {
+        guard let olderFrom, !isLoadingOlder else { return }
+        olderProblem = nil
+        isLoadingOlder = send(.readOlder(place, from: olderFrom))
+    }
+
+    func receive(_ answer: OlderAnswer) {
+        guard isLoadingOlder, answer.hostId == place.hostId, answer.sessionId == place.sessionId, answer.from == olderFrom else { return }
+        isLoadingOlder = false
+        guard answer.ok else { return olderProblem = answer.message ?? "Eski mesajlar okunamadı." }
+        let messages = answer.messages?.items ?? []
+        older.insert(contentsOf: ChatChunk.split(messages), at: 0)
+        (olderFrom, hasOlder) = (answer.older, answer.older != nil)
+        // A stretch of the history that shows nothing changes nothing, unless it was the last.
+        if messages.isEmpty, canLoadOlder { loadOlder() } else { olderReads += 1 }
+    }
+
+    /// The end of the session as its machine tells it now. What it no longer brings stays above it when the two meet;
+    /// otherwise nobody knows what is between them, and the history is read again from here.
+    private func show(_ next: [SessionMessage], hasOlder: Bool, from: String?) {
+        let before = older.flatMap(\.messages).count
+        let shown = older.flatMap(\.messages) + (messages ?? [])
+        // A server or a copy without a place cannot tell what is before the first one shown.
+        let isRooted = olderFrom != nil || !self.hasOlder
+        if isRooted, let first = next.first, let meets = shown.firstIndex(where: { $0.id == first.id }) {
+            if meets > before { older += ChatChunk.split(Array(shown[before..<meets])) }
+            if meets < before { older = ChatChunk.split(Array(shown[..<meets])) }
+        } else {
+            (older, olderFrom, self.hasOlder, isLoadingOlder, olderProblem) = ([], from, hasOlder, false, nil)
+        }
+        messages = next
+    }
+
     func lineCameBack() {
         // Whether these arrived is seen in what the machine tells next.
-        (isStopping, choices, queueOrders, isBehind) = (false, [:], [:], true)
+        (isStopping, choices, queueOrders, isBehind, isLoadingOlder) = (false, [:], [:], true, false)
         panel.lineCameBack()
         pages?.lineCameBack()
         for image in askedImages { _ = send(.showImage(place, image)) }
@@ -264,7 +307,7 @@ final class SessionChat {
 
     private func save() {
         guard let messages, let readAt, !isGone else { return }
-        store.save(StoredChat(place: place, title: title, hostLabel: hostLabel, project: project, messages: messages, hasOlder: hasOlder, readAt: readAt))
+        store.save(StoredChat(place: place, title: title, hostLabel: hostLabel, project: project, messages: messages, hasOlder: hasOlder || !older.isEmpty, readAt: readAt))
         isUnsaved = false
     }
 
@@ -286,7 +329,8 @@ final class SessionChat {
         if isGone { store.remove(place) }
         // An answer's own message and a failure bring none; what is shown stays.
         guard let messages = detail.messages?.items else { return }
-        (self.messages, hasOlder, readAt, isBehind) = (messages, detail.hasOlder == true, .now, false)
+        show(messages, hasOlder: detail.hasOlder == true, from: detail.older)
+        (readAt, isBehind) = (.now, false)
         save()
         outbox.shown(messages, in: place, isRunning: isRunning)
     }
