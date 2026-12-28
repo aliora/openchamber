@@ -135,6 +135,8 @@ struct SessionDetail: Decodable, Equatable {
     var project: String?
     var messages: Lossy<SessionMessage>?
     var hasOlder: Bool?
+    /// Where the messages before these begin, only to be handed back; an older server does not tell.
+    var older: String?
     /// Why there is nothing to show; `missing` when the session is gone.
     var failed: String?
     var message: String?
@@ -273,6 +275,32 @@ extension [SessionMessage] {
         parts += patch.parts?.items ?? []
         let message = SessionMessage(id: patch.messageId, role: "assistant", parts: Lossy(parts))
         return (isNew ? self : dropLast()) + [message]
+    }
+}
+
+/// The messages before the ones the phone has. It may bring none and still tell where to go on.
+struct OlderAnswer: Decodable, Equatable {
+    let hostId: String
+    let sessionId: String
+    let from: String
+    let ok: Bool
+    var messages: Lossy<SessionMessage>?
+    /// Nil at the start of the session.
+    var older: String?
+    var message: String?
+}
+
+/// Neighbouring messages that are drawn, and left out, as one. It never changes, so neither does its height.
+struct ChatChunk: Equatable, Identifiable {
+    static let size = 10
+
+    let messages: [SessionMessage]
+
+    var id: String { "\(messages.first?.id ?? "")-\(messages.count)" }
+
+    /// Full ones at the end, next to what is already shown.
+    static func split(_ messages: [SessionMessage]) -> [ChatChunk] {
+        stride(from: messages.count, to: 0, by: -size).map { ChatChunk(messages: Array(messages[max(0, $0 - size)..<$0])) }.reversed()
     }
 }
 

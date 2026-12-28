@@ -12,19 +12,33 @@ struct SessionChatScreen: View {
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isFollowing = true
     @State private var isNearEnd = true
+    @State private var isNearStart = false
+    /// The first chunk whose height the scroll place already allows for.
+    @State private var settledChunk: String?
 
     private static let endZone: CGFloat = 60
+
+    /// Wants the messages before the first one: again after each answer, for as long as the start is near.
+    private struct Reach: Equatable {
+        let isNear: Bool
+        let isOnline: Bool
+        let first: String?
+        let canLoad: Bool
+        let isLoading: Bool
+    }
+
+    /// What comes in above what is read has to leave that where it is.
+    private var isPrepending: Bool { chat.older.first?.id != settledChunk }
 
     private var isOnline: Bool { conversation.isOnline }
     private var detail: SessionDetail? { chat.panel.detail }
 
     var body: some View {
         ScrollView {
-            // Not lazy, for the reason the transcript is not; a session brings 30 messages at most.
+            // Not lazy, for the reason the transcript is not; older messages far from the screen only keep their place.
             VStack(alignment: .leading, spacing: 12) {
-                if chat.hasOlder {
-                    Text("Daha eski mesajlar burada görünmüyor").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-                }
+                if chat.hasOlder { start }
+                ForEach(chat.older) { ChunkRow(chunk: $0, chat: chat, conversation: conversation).equatable() }
                 ForEach(chat.messages ?? []) { message in
                     let isLive = isOnline && chat.isRunning && message.id == chat.messages?.last?.id
                     SessionMessageRow(message: message, isLive: isLive, chat: chat, conversation: conversation).equatable()
@@ -49,11 +63,21 @@ struct SessionChatScreen: View {
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .defaultScrollAnchor(isFollowing ? .bottom : nil, for: .sizeChanges)
+        .defaultScrollAnchor(isFollowing || isPrepending ? .bottom : nil, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.visibleRect.maxY + $0.contentInsets.bottom } action: { _, distance in
             isNearEnd = distance < Self.endZone
             if isNearEnd { isFollowing = true } else if position.isPositionedByUser { isFollowing = false }
+        }
+        .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.minY < $0.containerSize.height } action: { _, isNear in isNearStart = isNear }
+        .task(id: Reach(isNear: isNearStart, isOnline: isOnline, first: chat.older.first?.id, canLoad: chat.canLoadOlder, isLoading: chat.isLoadingOlder)) {
+            // An opening chat is at its start for a moment, before it is at its end.
+            guard (try? await Task.sleep(for: .milliseconds(100))) != nil, isNearStart, isOnline, chat.olderProblem == nil else { return }
+            chat.loadOlder()
+        }
+        .task(id: chat.older.first?.id) {
+            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+            settledChunk = chat.older.first?.id
         }
         .onChange(of: chat.mail.last?.id) { _, id in if id != nil { follow() } }
         .overlay { if chat.messages == nil, chat.mail.isEmpty, isOnline, detail?.failed == nil { ProgressView() } }
@@ -85,6 +109,22 @@ struct SessionChatScreen: View {
         .onChange(of: chat.panel.notice ?? chat.problem) { _, notice in
             if let notice { AccessibilityNotification.Announcement(notice).post() }
         }
+    }
+
+    @ViewBuilder private var start: some View {
+        Group {
+            if let problem = chat.olderProblem {
+                VStack(spacing: 4) {
+                    note(problem, symbol: "exclamationmark.triangle")
+                    Button("Eski mesajları yeniden dene", action: chat.loadOlder).font(.footnote.weight(.semibold)).frame(minHeight: 44)
+                }
+            } else if !chat.canLoadOlder || !isOnline {
+                Text("Daha eski mesajlar burada görünmüyor").font(.caption).foregroundStyle(.secondary)
+            } else {
+                ProgressView().accessibilityLabel("Eski mesajlar yükleniyor")
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func follow() {
@@ -156,6 +196,34 @@ struct SessionChatScreen: View {
 
     private func note(_ text: String, symbol: String) -> some View {
         Label(text, systemImage: symbol).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Older messages, drawn while they are within a screen of what is seen. Elsewhere only their height stays.
+private struct ChunkRow: View, Equatable {
+    let chunk: ChatChunk
+    let chat: SessionChat
+    let conversation: Conversation
+    @State private var height: CGFloat?
+    @State private var isNear = true
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.chunk.id == rhs.chunk.id }
+
+    var body: some View {
+        Group {
+            if let height, !isNear {
+                Color.clear.frame(height: height).accessibilityHidden(true)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(chunk.messages) { SessionMessageRow(message: $0, isLive: false, chat: chat, conversation: conversation).equatable() }
+                }
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+            }
+        }
+        .onGeometryChange(for: Bool.self) { proxy in
+            guard let seen = proxy.bounds(of: .scrollView(axis: .vertical)) else { return true }
+            return seen.insetBy(dx: 0, dy: -seen.height).intersects(CGRect(origin: .zero, size: proxy.size))
+        } action: { isNear = $0 }
     }
 }
 

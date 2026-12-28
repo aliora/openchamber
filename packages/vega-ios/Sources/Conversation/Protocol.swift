@@ -295,6 +295,7 @@ enum ServerMessage {
     case sessionDone(SessionDone)
     /// What the watched session just added to its answer.
     case sessionLive(SessionPatch)
+    case sessionOlder(OlderAnswer)
     case sessionStep(StepAnswer)
     case sessionImage(ImageAnswer)
     /// The choices and the waiting messages of the watched session.
@@ -365,6 +366,7 @@ enum ServerMessage {
         case "session": body(SessionDetail.self).map(Self.session)
         case "session.done": body(SessionDone.self).map(Self.sessionDone)
         case "session.live": body(SessionPatch.self).map(Self.sessionLive)
+        case "session.older": body(OlderAnswer.self).map(Self.sessionOlder)
         case "session.step": body(StepAnswer.self).map(Self.sessionStep)
         case "session.image": body(ImageAnswer.self).map(Self.sessionImage)
         case "session.composer": body(SessionSetup.self).map(Self.sessionSetup)
@@ -449,6 +451,7 @@ indirect enum ClientMessage {
     /// The session on the screen, one at a time, until `unwatchSession`.
     case watchSession(SessionPlace)
     case unwatchSession
+    case readOlder(SessionPlace, from: String)
     /// `file` names one of the changed files; without it the output is meant.
     case readStep(SessionPlace, SessionStep, file: Int?, from: Int)
     case showImage(SessionPlace, SessionImage)
@@ -541,6 +544,8 @@ indirect enum ClientMessage {
             ["type": "session.watch", "hostId": place.hostId, "sessionId": place.sessionId, "live": true, "composer": true]
         case .unwatchSession:
             ["type": "session.unwatch"]
+        case .readOlder(let place, let from):
+            ["type": "session.older", "hostId": place.hostId, "sessionId": place.sessionId, "from": from]
         case .readStep(let place, let step, let file, let from):
             ["type": "session.step", "hostId": place.hostId, "sessionId": place.sessionId, "messageId": step.messageId, "stepId": step.id,
              "part": file == nil ? "output" : "diff", "file": file ?? 0, "from": from]

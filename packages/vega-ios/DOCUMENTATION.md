@@ -38,6 +38,7 @@ list after a restart.
 with the same prefix.
 `testSessionChat` reads, writes to, stops and decides in a session, through a dropped line, with the same prefix.
 `testOffline` loses a machine, then the line, restarts without the line, and opens a session from a notice on a slow line.
+`testLongSession` scrolls through 1,000 messages to the start and back, and through an answer that fails, with the same prefix.
 `testSessionSteps` opens what a session did, its pictures and a sub-session, and follows an answer while it is written.
 Every test starts the scripted computer anew with the scene `fresh`, so they can share one.
 
@@ -208,6 +209,10 @@ when those change.
   and goes again after a drop until its machine has it, so it appears once. An answer to a question or a permission is
   never kept for later: it is given to what waits now.
 - A drop or an unreachable machine leaves the last messages on the screen with the time they were read.
+- Near the start of what is shown, `SessionChat` asks for the messages before it (`session.older`), 30 at a time, with the
+  place the server gave and the phone only hands back. They are kept in `ChatChunk`s of 10, stay in memory until the session
+  is closed and are never stored. A chunk further than a screen away is only as tall as it was; its messages are drawn again
+  when it comes near. A failed read waits for the button, so that a machine in trouble is not asked over and over.
 - `StoredChats` keeps the last 30 messages of the last 20 sessions, at most 50 MB, a file each, so that writing one never
   puts the others at risk. The files are protected until the first unlock, as a tapped notice may open one on a locked phone,
   and stay out of the backup. A session opens from its file at once and says how old that is while the machine is asked.
@@ -259,3 +264,5 @@ when those change.
 - **Why its own grey and not `.secondary`:** the system's grey stays under 4.5:1 on white.
 - **Why the lists are stored when the line drops and not only in the background:** an app closed while it is on the screen
   never reaches the background and opened without its sessions.
+- **Why chunks that keep only their height and not a lazy stack:** `LazyVStack` guesses the heights it has not seen, and
+  with messages of very different lengths it jumped and froze. A chunk never changes, so its measured height stays true.

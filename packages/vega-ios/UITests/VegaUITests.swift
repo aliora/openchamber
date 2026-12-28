@@ -1287,6 +1287,44 @@ final class VegaUITests: XCTestCase {
         XCTAssert(row("Ödeme ekranı düzeni").waitForExistence(timeout: 5))
     }
 
+    /// A session of 1,000 messages, read back to its first one and forward again.
+    func testLongSession() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "acik"
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
+        continueAfterFailure = false
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        try show("newServer")
+        try show("thousand")
+        openFinishedSession()
+        XCTAssert(line("Mesaj 1000.").waitForExistence(timeout: 10))
+        sleep(1)
+        shoot("\(name)-bin-son")
+        let chat = app.scrollViews.firstMatch
+        try show("olderFails")
+        let again = app.buttons["Eski mesajları yeniden dene"]
+        for _ in 0..<30 where !again.exists { chat.swipeDown(velocity: .fast) }
+        XCTAssert(again.waitForExistence(timeout: 5))
+        for _ in 0..<10 where !again.isHittable { chat.swipeDown(velocity: .slow) }
+        shoot("\(name)-bin-okunamadi")
+        again.tap()
+        let first = line("Mesaj 1.")
+        for _ in 0..<400 where !(first.exists && first.isHittable) { chat.swipeDown(velocity: XCUIGestureVelocity(6000)) }
+        XCTAssert(first.isHittable)
+        XCTAssertFalse(line("Daha eski mesajlar").exists)
+        sleep(1)
+        shoot("\(name)-bin-bas")
+        app.buttons["En son mesaja in"].tap()
+        XCTAssert(line("Mesaj 1000.").waitForExistence(timeout: 10))
+        sleep(1)
+        XCTAssert(line("Mesaj 1000.").isHittable)
+        shoot("\(name)-bin-geri")
+    }
+
     private func pull(from x: CGFloat) {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.45))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 260, dy: 0)))
