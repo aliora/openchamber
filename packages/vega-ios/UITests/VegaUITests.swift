@@ -1310,7 +1310,9 @@ final class VegaUITests: XCTestCase {
         let again = app.buttons["Eski mesajları yeniden dene"]
         for _ in 0..<30 where !again.exists { chat.swipeDown(velocity: .fast) }
         XCTAssert(again.waitForExistence(timeout: 5))
-        for _ in 0..<10 where !again.isHittable { chat.swipeDown(velocity: .slow) }
+        // Behind the title a button still counts as hittable, but the title takes the tap.
+        let title = app.navigationBars.firstMatch
+        for _ in 0..<10 where !again.isHittable || again.frame.minY < title.frame.maxY { chat.swipeDown(velocity: .slow) }
         shoot("\(name)-bin-okunamadi")
         let last = try XCTUnwrap(messagesOnScreen(chat).max())
         again.tap()
@@ -1322,7 +1324,9 @@ final class VegaUITests: XCTestCase {
         for _ in 0..<12 {
             chat.swipeDown(velocity: .fast)
             let next = try messagesOnScreen(chat)
-            XCTAssertLessThan(try XCTUnwrap(seen.first) - XCTUnwrap(next.first), 25, "a fling went from \(seen) to \(next)")
+            // In the largest text one long answer can fill the screen, and no message shows its number.
+            guard let from = seen.first, let to = next.first else { continue }
+            XCTAssertLessThan(from - to, 25, "a fling went from \(seen) to \(next)")
             seen = next
         }
         let first = line("Sen: Mesaj 1.")
