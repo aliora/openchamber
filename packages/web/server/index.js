@@ -536,6 +536,7 @@ const settingsRuntime = createSettingsRuntime({
       type: 'openchamber:settings-updated',
       properties: { changedKeys, updatedAt: Date.now() },
     });
+    vegaRuntime?.settingsChanged(changedKeys).catch((error) => console.warn('[vega] changed settings were not read:', error.message));
   },
 });
 

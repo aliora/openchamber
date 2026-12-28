@@ -59,3 +59,11 @@ describe('readVegaSettings speech recognition', () => {
     expect(readVegaSettings({ vegaKnownNames: 'Mavi Fener' }).knownNames).toEqual([]);
   });
 });
+
+describe('readVegaSettings logos of the machines', () => {
+  it('keeps what can be read and drops the rest', () => {
+    expect(readVegaSettings({})).toMatchObject({ hostLogos: {}, hostLabels: {} });
+    expect(readVegaSettings({ hostLogos: 'x', hostLabels: null })).toMatchObject({ hostLogos: {}, hostLabels: {} });
+    expect(readVegaSettings({ hostLogos: { 'label:mac': 'icon:laptop', 'label:pi': 5 } }).hostLogos).toEqual({ 'label:mac': 'icon:laptop', 'label:pi': '' });
+  });
+});

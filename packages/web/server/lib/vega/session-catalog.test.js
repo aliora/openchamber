@@ -30,9 +30,11 @@ const setup = ({ local = [], garden = [], hidden = [] } = {}) => {
     }),
   };
   const phone = { sent: [] };
+  const logos = { local: 'icon:laptop' };
   const catalog = createSessionCatalog({
     hosts,
     send: (ws, message) => ws.sent.push(JSON.parse(JSON.stringify(message))),
+    logoOf: ({ id }) => logos[id] ?? 'default',
     isHidden: (_host, id) => hidden.includes(id),
     isMuted: (_host, id, notify) => (notify === undefined ? marks.muted.has(id) : !notify),
     isUnread: (_host, id, endedAt = 0) => marks.unread.has(id) || endedAt > NOW,
@@ -40,7 +42,7 @@ const setup = ({ local = [], garden = [], hidden = [] } = {}) => {
   });
   const settle = () => vi.advanceTimersByTimeAsync(0);
   const of = (hostId, type) => phone.sent.filter((message) => message.hostId === hostId && (!type || message.type === type));
-  return { machines, marks, hosts, phone, catalog, settle, of };
+  return { machines, marks, logos, hosts, phone, catalog, settle, of };
 };
 const ids = ({ sessions }) => sessions.map(({ id }) => id);
 
@@ -59,13 +61,24 @@ describe('createSessionCatalog', () => {
     marks.muted.add('child');
     catalog.watch(phone, {});
     await settle();
-    expect(phone.sent[0]).toEqual({ type: 'sessions.machines', machines: [{ id: 'local', label: 'Mac' }, { id: 'garden', label: 'Bahçe' }] });
+    expect(phone.sent[0]).toEqual({ type: 'sessions.machines', machines: [{ id: 'local', label: 'Mac', logo: 'icon:laptop' }, { id: 'garden', label: 'Bahçe', logo: 'default' }] });
     const [page] = of('local', 'sessions.page');
     expect(page).toMatchObject({ label: 'Mac', online: true, readAt: NOW, from: 0, total: 2 });
     expect(page.sessions[0]).toMatchObject({ id: 'a', status: 'done', updatedAt: NOW, project: 'Panel', model: 'opus', engine: 'claude', muted: true, unread: true });
     expect(page.sessions[1]).toEqual({ id: 'child', title: 'child', status: 'done', updatedAt: NOW, project: 'site', model: 'opus', engine: 'claude', parentID: 'a', muted: true });
     expect(JSON.stringify(phone.sent)).not.toContain('hunter2');
     expect(of('garden', 'sessions.page')).toEqual([expect.objectContaining({ total: 0, sessions: [] })]);
+  });
+
+  it('names the machines again when a logo changed, without their sessions', async () => {
+    const { catalog, settle, phone, logos } = setup({ local: [record('a')] });
+    catalog.watch(phone, {});
+    await settle();
+    phone.sent.length = 0;
+    logos.garden = 'letter';
+    catalog.logosChanged();
+    await settle();
+    expect(phone.sent).toEqual([{ type: 'sessions.machines', machines: [expect.objectContaining({ id: 'local' }), { id: 'garden', label: 'Bahçe', logo: 'letter' }] }]);
   });
 
   it('sends a long list in pages, the newest first, and follows a host that answers in pages', async () => {

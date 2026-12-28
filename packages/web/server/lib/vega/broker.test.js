@@ -160,7 +160,7 @@ const setup = async ({
     jobs,
     hosts,
     manager,
-    settings: () => ({ silenceTimeoutSec: 30, voice: 'en-us-enya', model: 'gemini-4-live', voiceApprovable: [], criticalPatterns: [], ...settings }),
+    settings: () => ({ silenceTimeoutSec: 30, voice: 'en-us-enya', model: 'gemini-4-live', voiceApprovable: [], criticalPatterns: [], hostLogos: {}, hostLabels: {}, ...settings }),
     getApiKey,
     notify,
     geminiUrl: fake.url,

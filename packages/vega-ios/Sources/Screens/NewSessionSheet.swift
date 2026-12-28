@@ -67,14 +67,15 @@ struct NewSessionSheet: View {
     private var machine: some View {
         Menu {
             ForEach(conversation.machines) { host in
-                Button { start.choose(host: host.id) } label: {
-                    if host.id == start.hostId { Label(host.label, systemImage: "checkmark") } else { Text(host.label) }
+                // A toggle has its check mark beside the picture.
+                Toggle(isOn: Binding { host.id == start.hostId } set: { if $0 { start.choose(host: host.id) } }) {
+                    Label { Text(host.label) } icon: { host.machine.menuImage }
                     if !host.online { Text("Ulaşılamıyor") }
                 }
                 .disabled(!host.online)
             }
         } label: {
-            line("Makine", host?.label, detail: isReachable ? nil : "Ulaşılamıyor", symbol: "chevron.up.chevron.down")
+            line("Makine", host?.label, machine: host?.machine, detail: isReachable ? nil : "Ulaşılamıyor", symbol: "chevron.up.chevron.down")
         }
         .tint(.primary)
         .accessibilityLabel("Makine: \(host?.label ?? "Seç")")
@@ -90,18 +91,22 @@ struct NewSessionSheet: View {
             .accessibilityIdentifier(id)
     }
 
-    private func line(_ title: String, _ value: String?, detail: String? = nil, isLoading: Bool = false, isWarning: Bool = false, symbol: String) -> some View {
+    private func line(_ title: String, _ value: String?, machine: SessionMachine? = nil, detail: String? = nil, isLoading: Bool = false, isWarning: Bool = false, symbol: String) -> some View {
         HStack(spacing: 8) {
             // Large text puts the value under its name.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     Text(title).fixedSize()
                     Spacer(minLength: 8)
+                    if let machine { MachineMark(machine, size: 18).foregroundStyle(.secondary) }
                     worth(value, detail, isLoading, isWarning, alignment: .trailing).fixedSize()
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                    worth(value, detail, isLoading, isWarning, alignment: .leading)
+                    HStack(spacing: 8) {
+                        if let machine { MachineMark(machine, size: 18).foregroundStyle(.secondary) }
+                        worth(value, detail, isLoading, isWarning, alignment: .leading)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

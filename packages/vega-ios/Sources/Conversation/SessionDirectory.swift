@@ -4,6 +4,8 @@ import Observation
 struct SessionMachine: Decodable, Equatable {
     let id: String
     let label: String
+    /// The picture its owner chose in OpenChamber; absent from an older server.
+    var logo: String?
 }
 
 /// A part of one machine's whole list, the newest sessions first.
@@ -123,7 +125,7 @@ final class SessionDirectory {
         let known = Dictionary(uniqueKeysWithValues: machines.map { ($0.id, $0) })
         machines = named.map { machine in
             var host = known[machine.id] ?? SessionHost(id: machine.id, label: machine.label, online: true, sessions: [])
-            host.label = machine.label
+            (host.label, host.logo) = (machine.label, machine.logo)
             return host
         }
     }
@@ -134,7 +136,7 @@ final class SessionDirectory {
         let rows = (page.from == 0 ? [] : pages[page.hostId] ?? []) + page.sessions
         guard rows.count >= page.total else { return pages[page.hostId] = rows }
         pages[page.hostId] = nil
-        machines[index] = SessionHost(id: page.hostId, label: page.label, online: page.online, sessions: rows, readAt: page.readAt, revision: page.revision)
+        machines[index] = SessionHost(id: page.hostId, label: page.label, logo: machines[index].logo, online: page.online, sessions: rows, readAt: page.readAt, revision: page.revision)
     }
 
     func receive(_ change: SessionChange) {

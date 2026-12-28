@@ -152,7 +152,7 @@ const setup = async ({ createVoice, talker, dir = fs.mkdtempSync(path.join(os.tm
     jobs,
     hosts,
     manager: { summarize: async () => '', rememberConversation: async () => ({}) },
-    settings: () => ({ silenceTimeoutSec: 90, voiceApprovable: [], criticalPatterns: [] }),
+    settings: () => ({ silenceTimeoutSec: 90, voiceApprovable: [], criticalPatterns: [], hostLogos: {}, hostLabels: {} }),
     getApiKey: () => null,
     honestyLogPath: path.join(dir, 'honesty.log'),
     auditLogPath: path.join(dir, 'audit.jsonl'),

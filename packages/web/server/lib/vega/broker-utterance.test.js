@@ -102,7 +102,7 @@ const setup = async ({ capabilities = ['utterance'], knownNames, awake = true, t
     jobs,
     hosts,
     manager: { summarize: async () => '' },
-    settings: () => ({ silenceTimeoutSec: 90, voiceApprovable: [], criticalPatterns: [], knownNames }),
+    settings: () => ({ silenceTimeoutSec: 90, voiceApprovable: [], criticalPatterns: [], hostLogos: {}, hostLabels: {}, knownNames }),
     getApiKey: () => null,
     honestyLogPath: path.join(dir, 'honesty.log'),
     auditLogPath: path.join(dir, 'audit.jsonl'),
@@ -1088,7 +1088,7 @@ describe('a client that shows the work', () => {
 
   it('gets the sessions of every machine, and their changes', async () => {
     const { client, hosts, emit } = await setup(WORK);
-    await vi.waitFor(() => expect(client.of('sessions').at(-1)?.hosts).toEqual([{ id: 'local', label: 'Mac', online: true, sessions: [] }]));
+    await vi.waitFor(() => expect(client.of('sessions').at(-1)?.hosts).toEqual([{ id: 'local', label: 'Mac', logo: 'default', online: true, sessions: [] }]));
     hosts.getJson.mockResolvedValue({ sessions: [{ id: 'ses_x', title: 'Site', state: 'running', updatedAt: Date.now() }, { id: 'ses_t', title: 'Hızlı', state: 'running', updatedAt: Date.now() }] });
     tool(emit, 'x1', 'Bash', { command: 'npm test' }, 'ses_x');
     await vi.waitFor(() => expect(client.of('sessions').at(-1).hosts[0].sessions).toMatchObject([{ id: 'ses_x', status: 'running', step: expect.any(String) }]), { timeout: 4000 });

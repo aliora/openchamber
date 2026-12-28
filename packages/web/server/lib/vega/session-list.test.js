@@ -18,8 +18,9 @@ const setup = ({ rows = [], down = [], hidden = [] } = {}) => {
     }),
   };
   const publish = vi.fn();
-  const list = createSessionList({ hosts, publish, isHidden: (_host, id) => hidden.includes(id), isWatched: () => true });
-  return { hosts, publish, list, sessions, last: () => publish.mock.calls.at(-1)?.[0] };
+  const logos = {};
+  const list = createSessionList({ hosts, publish, isHidden: (_host, id) => hidden.includes(id), isWatched: () => true, logoOf: ({ id }) => logos[id] ?? 'default' });
+  return { hosts, publish, list, sessions, logos, last: () => publish.mock.calls.at(-1)?.[0] };
 };
 const row = (id, state, fields = {}) => ({ id, title: id, state, updatedAt: NOW, ...fields });
 
@@ -40,20 +41,37 @@ describe('createSessionList', () => {
     });
     await list.refresh();
     const [mac, garden] = last();
-    expect(garden).toEqual({ id: 'garden', label: 'Bahçe', online: false, sessions: [] });
+    expect(garden).toEqual({ id: 'garden', label: 'Bahçe', logo: 'default', online: false, sessions: [] });
     expect(mac.online).toBe(true);
     expect(mac.sessions.map(({ id, status }) => [id, status])).toEqual([['child', 'running'], ['asks', 'waiting'], ['broken', 'error'], ['fresh', 'done'], ['parent', 'done']]);
     expect(mac.sessions[0].parentID).toBe('parent');
     expect(list.current()).toEqual(last());
   });
 
+  it('tells another logo at once, and nothing when it stayed the same', async () => {
+    const { list, publish, logos, last } = setup();
+    await list.refresh();
+    const told = publish.mock.calls.length;
+    list.logosChanged();
+    expect(publish).toHaveBeenCalledTimes(told);
+    logos.garden = 'icon:board';
+    list.logosChanged();
+    expect(last().map(({ logo }) => logo)).toEqual(['default', 'icon:board']);
+  });
+
   it('masks titles and follows the last step of a session', async () => {
     const { list, last } = setup({ rows: [row('s', 'running', { title: 'password=hunter2secret bak' })] });
     await list.refresh();
-    list.toolCalled('local', 's', 'Derliyor');
+    list.toolCalled('local', 's', 'Derliyor', 'command');
     await vi.advanceTimersByTimeAsync(2100);
-    expect(last()[0].sessions[0].step).toBe('Derliyor');
+    expect(last()[0].sessions[0]).toMatchObject({ step: 'Derliyor', stepKind: 'command' });
     expect(JSON.stringify(last())).not.toContain('hunter2');
+  });
+
+  it('says whether a session waits for an approval or for an answer', async () => {
+    const { list, last } = setup({ rows: [row('a', 'waiting-permission'), row('b', 'waiting-input'), row('c', 'running')] });
+    await list.refresh();
+    expect(Object.fromEntries(last()[0].sessions.map(({ id, asks }) => [id, asks]))).toEqual({ a: 'approval', b: 'answer', c: undefined });
   });
 
   it('reads again soon after a session changed, once for many events, and says nothing when all is as before', async () => {
@@ -84,7 +102,7 @@ describe('createSessionList', () => {
 
   it('asks no machine while nobody shows the list', async () => {
     const { hosts } = setup();
-    const list = createSessionList({ hosts, publish: vi.fn(), isHidden: () => false, isWatched: () => false });
+    const list = createSessionList({ hosts, publish: vi.fn(), isHidden: () => false, isWatched: () => false, logoOf: () => 'default' });
     list.onEvent('local', { type: 'session.execution.succeeded' });
     await vi.advanceTimersByTimeAsync(5000);
     expect(hosts.getJson).not.toHaveBeenCalled();

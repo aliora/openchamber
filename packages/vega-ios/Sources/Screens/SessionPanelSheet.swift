@@ -9,7 +9,7 @@ struct SessionPanelSheet: View {
 
     var body: some View {
         NavigationStack {
-            SessionPanelView(panel: panel, isOnline: conversation.isOnline, onAnswer: conversation.answerInPanel) { elsewhere = panel.place.sessionId }
+            SessionPanelView(panel: panel, isOnline: conversation.isOnline, machine: conversation.machine(panel.place.hostId, label: panel.detail?.hostLabel), onAnswer: conversation.answerInPanel) { elsewhere = panel.place.sessionId }
                 .toolbar {
                     if conversation.canMute { ToolbarItem { mute } }
                     ToolbarItem { Button("Kapat", systemImage: "xmark", role: .close) { dismiss() } }

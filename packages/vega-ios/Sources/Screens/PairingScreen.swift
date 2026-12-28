@@ -13,7 +13,7 @@ struct PairingScreen: View {
             VStack(spacing: 24) {
                 AvatarView(state: .listening, level: 0).frame(width: 96, height: 96)
                 VStack(spacing: 8) {
-                    Text("Vega'ya bağlan").font(.title.bold())
+                    Text("Vega'ya bağlan").font(.title.bold()).multilineTextAlignment(.center)
                     Text("Bilgisayarında OpenChamber'ı aç, Ayarlar'da cihaz eşleştirme kodunu göster ve buradan okut.")
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

@@ -630,7 +630,7 @@ final class VegaUITests: XCTestCase {
         allow()
         try show("sessionPermission")
         let session = row("Ödeme ekranı düzeni"), kept = line("Üç dosya değişti"), news = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sen yokken bitti'"))
-        tab("Oturumlar").tap()
+        openSessions()
         XCTAssert(session.waitForExistence(timeout: 10))
         session.tap()
         XCTAssert(kept.waitForExistence(timeout: 10))
@@ -657,7 +657,7 @@ final class VegaUITests: XCTestCase {
         // Another start of the app, still without a line: the list and the session come from the phone.
         app.terminate()
         app.launch()
-        tab("Oturumlar").tap()
+        openSessions()
         XCTAssert(session.waitForExistence(timeout: 10))
         shoot("\(name)-cevrimdisi-liste")
         session.tap()
@@ -712,7 +712,7 @@ final class VegaUITests: XCTestCase {
         shoot("\(name)-panel-soru-secili")
         reach(send)
         XCTAssert(send.waitForNonExistence(timeout: 10))
-        tab("Oturumlar").tap()
+        openSessions()
         XCTAssert(row("Ödeme ekranı düzeni, Çalışıyor").waitForExistence(timeout: 5))
         sleep(1)
         shoot("\(name)-panel-sonra")
@@ -767,7 +767,7 @@ final class VegaUITests: XCTestCase {
 
         try show("newServer")
         try show("sub")
-        openFinishedSubsession()
+        openFinishedSession()
         XCTAssert(line("Üç dosya değişti, testlerin hepsi geçti.").waitForExistence(timeout: 10))
         XCTAssert(app.buttons["3 adım · 0:09"].exists)
         sleep(1)
@@ -854,7 +854,7 @@ final class VegaUITests: XCTestCase {
         try show("face-enrolled")
         try show("newServer")
         try show("composer")
-        tab("Oturumlar").tap()
+        openSessions()
         row("Ödeme ekranı düzeni").tap()
 
         // Two wait, one of them is deleted, and what stays goes when the turn ends.
@@ -925,14 +925,14 @@ final class VegaUITests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
-        tab("Oturumlar").tap()
+        openSessions()
         row("Ödeme ekranı düzeni").tap()
         XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.textFields["session-composer"].value as? String, "Yarım kalan")
         try show("fresh")
     }
 
-    /// A new session from the + of a machine: what it starts with, the errors, and one session for two taps.
+    /// A new session, its machine asked first or chosen above the list: what it starts with, the errors, and one session for two taps.
     /// The shots carry `VEGA_SHOT_PREFIX`.
     func testNewSession() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
@@ -947,23 +947,29 @@ final class VegaUITests: XCTestCase {
         try show("face-enrolled")
         try show("newServer")
         try show("composer")
-        tab("Oturumlar").tap()
+        openSessions()
         XCTAssert(row("Ödeme ekranı düzeni").waitForExistence(timeout: 10))
-        let plus = app.buttons["new-session-a"].firstMatch
+        let plus = app.buttons["new-session"].firstMatch
         XCTAssertFalse(plus.exists)
         try show("newSession")
         XCTAssert(plus.waitForExistence(timeout: 10))
+        sleep(1)
+        shoot("\(name)-yeni-dugme")
         plus.tap()
+        XCTAssert(choice(ofMachine: "Ev sunucusu").waitForExistence(timeout: 5))
+        XCTAssertFalse(choice(ofMachine: "Oyun bilgisayarı").isEnabled)
+        sleep(1)
+        shoot("\(name)-yeni-makine-sor")
+        choice(ofMachine: "Deneme bilgisayarı").tap()
 
         let project = app.buttons["new-project"], create = app.buttons["new-create"], account = app.buttons["new-account"], mode = app.buttons["new-mode"]
         XCTAssert(labelled("Proje: Seç").waitForExistence(timeout: 10))
         XCTAssert(labelled("Model: Opus").waitForExistence(timeout: 10))
         XCTAssertFalse(create.isEnabled)
         app.buttons["new-machine"].tap()
-        let away = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Oyun bilgisayarı'")).allElementsBoundByIndex.last
-        XCTAssertEqual(away?.isEnabled, false)
-        // The list behind the sheet has a heading of the same name.
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Deneme bilgisayarı'")).allElementsBoundByIndex.first { $0.isHittable }?.tap()
+        XCTAssert(choice(ofMachine: "Oyun bilgisayarı").waitForExistence(timeout: 5))
+        XCTAssertFalse(choice(ofMachine: "Oyun bilgisayarı").isEnabled)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Deneme bilgisayarı' AND NOT identifier BEGINSWITH 'machine-'")).allElementsBoundByIndex.first { $0.isHittable }?.tap()
         project.tap()
         XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'magaza'")).firstMatch.waitForExistence(timeout: 5))
         sleep(1)
@@ -1004,15 +1010,21 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.buttons["Hesap: Ev"].waitForExistence(timeout: 5))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
         leaveSession()
-        tab("Oturumlar").tap()
+        openSessions()
         XCTAssert(row("Yeni oturum 1").waitForExistence(timeout: 10))
         XCTAssertFalse(row("Yeni oturum 2").exists)
 
-        // The next one starts with what the last one had.
-        for _ in 0..<4 where !plus.isHittable { app.collectionViews.firstMatch.swipeDown() }
+        // The next one starts with what the last one had, on the machine chosen above the list.
+        app.buttons["machine-a"].tap()
         plus.tap()
         XCTAssert(labelled("Proje: magaza").waitForExistence(timeout: 10))
         XCTAssert(labelled("Hesap: Ev").waitForExistence(timeout: 10))
+        XCTAssert(labelled("Makine: Deneme bilgisayarı").exists)
+        app.buttons["Kapat"].firstMatch.tap()
+        XCTAssert(app.buttons["machine-b"].waitForExistence(timeout: 5))
+        app.buttons["machine-b"].tap()
+        plus.tap()
+        XCTAssert(labelled("Makine: Ev sunucusu").waitForExistence(timeout: 10))
         try show("fresh")
     }
 
@@ -1044,16 +1056,33 @@ final class VegaUITests: XCTestCase {
         try show("newServer")
         try show("sessions")
         shoot("\(name)-menu-vega")
-        tab("Oturumlar").tap()
+        openSessions()
         XCTAssert(row("Ödeme ekranı düzeni").waitForExistence(timeout: 10))
         sleep(1)
         shoot("\(name)-menu-oturumlar")
-        let away = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Oyun bilgisayarı, Ulaşılamıyor, son liste'")).firstMatch
-        scroll(to: away)
+        // The sub-sessions stand with the one they belong to.
+        XCTAssertFalse(row("Tasarım yardımcısı").exists)
+        XCTAssert(row("Ödeme ekranı düzeni, Çalışıyor, 1 alt iş sürüyor, Deneme bilgisayarı").exists)
+        let away = app.buttons["machine-c"], others = row("Ödeme ekranı düzeni")
+        XCTAssertEqual(away.label, "Oyun bilgisayarı, kapalı")
+        for _ in 0..<4 where !away.isHittable { app.buttons["machine-a"].swipeLeft(velocity: .slow) }
+        away.tap()
+        XCTAssert(line("Ulaşılamıyor, son liste").waitForExistence(timeout: 5))
+        XCTAssertFalse(others.exists)
         sleep(1)
         shoot("\(name)-menu-ulasilamayan")
+        // The choice outlives the app.
+        app.terminate()
+        app.launch()
+        tab("Oturumlar").tap()
+        XCTAssert(line("Ulaşılamıyor, son liste").waitForExistence(timeout: 20))
+        for _ in 0..<4 where !app.buttons["machine-all"].isHittable { away.swipeRight(velocity: .slow) }
+        app.buttons["machine-all"].tap()
+        XCTAssert(others.waitForExistence(timeout: 5))
 
         let search = app.textFields["session-search"]
+        app.buttons["open-search"].tap()
+        XCTAssert(search.waitForExistence(timeout: 5))
         search.tap()
         search.typeText("fatura")
         let bill = row("Fatura şablonu")
@@ -1101,7 +1130,8 @@ final class VegaUITests: XCTestCase {
         signIn.swipeLeft()
         app.buttons["Arşivle"].tap()
         XCTAssert(signIn.waitForNonExistence(timeout: 5))
-        app.buttons["Aramayı temizle"].tap()
+        app.buttons["open-search"].tap()
+        XCTAssert(search.waitForNonExistence(timeout: 5))
 
         // Two taps lead from inside a session to one of another machine.
         tab("Vega").tap()
@@ -1109,13 +1139,27 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 10))
         openMenu()
         shoot("\(name)-menu-sol")
-        let elsewhere = row("Yazı tipi denemesi")
+        let elsewhere = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Kargo takibi' AND label CONTAINS 'Ev sunucusu'")).firstMatch
         scroll(to: elsewhere)
         elsewhere.tap()
         XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Ayarlar ve makineler"].exists)
         sleep(1)
         shoot("\(name)-menu-gecis")
+
+        // A finished sub-session is reached from the session it belongs to.
+        openMenu()
+        row("Ödeme ekranı düzeni").tap()
+        XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 10))
+        app.buttons["Seçenekler"].tap()
+        app.buttons["Alt oturumlar"].tap()
+        XCTAssert(app.buttons["Test yardımcısı"].waitForExistence(timeout: 5))
+        sleep(1)
+        shoot("\(name)-menu-alt-oturumlar")
+        app.buttons["Test yardımcısı"].tap()
+        XCTAssert(app.staticTexts["Test yardımcısı"].waitForExistence(timeout: 10))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(app.staticTexts["Ödeme ekranı düzeni"].waitForExistence(timeout: 10))
 
         openMenu()
         app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Ödeme ekranı düzeni'")).firstMatch.press(forDuration: 1.2)
@@ -1133,7 +1177,7 @@ final class VegaUITests: XCTestCase {
         try show("sessions")
         app.terminate()
         app.launch()
-        tab("Oturumlar").tap()
+        openSessions()
         let stored = row("Kargo takibi")
         scroll(to: stored)
         XCTAssert(stored.exists)
@@ -1153,7 +1197,7 @@ final class VegaUITests: XCTestCase {
         XCTAssert(settings.waitForExistence(timeout: 3))
         app.collectionViews.firstMatch.swipeLeft()
         XCTAssert(settings.waitForNonExistence(timeout: 3))
-        openFinishedSubsession()
+        openFinishedSession()
         XCTAssert(line("Üç dosya değişti, testlerin hepsi geçti.").waitForExistence(timeout: 10))
         pull(from: 0.3)
         XCTAssertFalse(settings.waitForExistence(timeout: 2))
@@ -1204,21 +1248,43 @@ final class VegaUITests: XCTestCase {
         app.buttons["Görüşmeyi bitir"].tap()
     }
 
-    /// 500 sessions of one machine, scrolled for as long as a hang recording needs.
+    /// 330 and 953 sessions of two machines: what waits and runs is in sight at once, and the rest is scrolled for as long
+    /// as a hang recording needs. The shots carry `VEGA_SHOT_PREFIX`.
     func testLongSessionList() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = ProcessInfo.processInfo.environment["VEGA_SHOT_PREFIX"] ?? "acik"
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         continueAfterFailure = false
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
         app.launch()
         pair(link)
         XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
         try show("newServer")
+        try show("composer")
         try show("manySessions")
-        tab("Oturumlar").tap()
-        XCTAssert(row("Ödeme ekranı düzeni").waitForExistence(timeout: 10))
+        openSessions()
+        // What waits comes first, and at the largest text it fills the screen.
+        XCTAssert(row("Haftalık rapor").waitForExistence(timeout: 10))
+        sleep(1)
+        shoot("\(name)-uzun-liste")
         let list = app.collectionViews.firstMatch
-        for _ in 0..<12 { list.swipeUp(velocity: .fast) }
-        for _ in 0..<12 { list.swipeDown(velocity: .fast) }
-        XCTAssert(row("Ödeme ekranı düzeni").isHittable)
+        if name.contains("buyuk") {
+            list.swipeUp(velocity: .slow)
+            sleep(1)
+            shoot("\(name)-uzun-liste-alt")
+            return
+        }
+        XCTAssert(line("Seni bekleyen").isHittable)
+        XCTAssert(line("Çalışıyor").isHittable)
+        let older = app.buttons["older-sessions"]
+        for _ in 0..<4 {
+            for _ in 0..<40 where !older.exists || isBehindTabBar(older) { list.swipeUp(velocity: .fast) }
+            older.tap()
+        }
+        shoot("\(name)-uzun-liste-eski")
+        for _ in 0..<30 where !row("Ödeme ekranı düzeni").exists { list.swipeDown(velocity: .fast) }
+        XCTAssert(row("Ödeme ekranı düzeni").waitForExistence(timeout: 5))
     }
 
     private func pull(from x: CGFloat) {
@@ -1240,7 +1306,7 @@ final class VegaUITests: XCTestCase {
         pair(link)
         XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
         try show("sub")
-        openFinishedSubsession()
+        openFinishedSession()
         XCTAssert(line("Üç dosya değişti, testlerin hepsi geçti.").waitForExistence(timeout: 10))
         let picture = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resim: '")).firstMatch
         XCTAssert(picture.waitForExistence(timeout: 10))
@@ -1416,13 +1482,17 @@ final class VegaUITests: XCTestCase {
     }
 
     private func show(_ scene: String) throws {
-        let done = expectation(description: scene)
         let port = ProcessInfo.processInfo.environment["VEGA_HOST_PORT"] ?? "3104"
-        URLSession.shared.dataTask(with: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/scene/\(scene)"))) { _, _, error in
-            XCTAssertNil(error)
-            done.fulfill()
-        }.resume()
-        wait(for: [done], timeout: 15)
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/scene/\(scene)"))
+        // The first request of a simulator that just started can hang for good; the next one gets through.
+        for attempt in 1...3 {
+            let done = expectation(description: scene)
+            URLSession.shared.dataTask(with: URLRequest(url: url, timeoutInterval: 10)) { _, _, error in
+                if error == nil { done.fulfill() }
+            }.resume()
+            if XCTWaiter().wait(for: [done], timeout: 12) == .completed { break }
+            if attempt == 3 { XCTFail("The scripted computer did not show \(scene)") }
+        }
         usleep(1_200_000)
     }
 
@@ -1440,6 +1510,8 @@ final class VegaUITests: XCTestCase {
         if !field.waitForExistence(timeout: 5) { unpair() }
         XCTAssert(field.waitForExistence(timeout: 5))
         shoot("eslestirme")
+        // At the largest text the field starts below the screen.
+        for _ in 0..<4 where field.frame.maxY > app.frame.maxY - 60 { app.swipeUp() }
         // The sheet that unpaired may still be closing and take the first tap, and a cold simulator can
         // show the keyboard and drop it again: it counts once it is still there a moment later.
         let keyboard = app.keyboards.firstMatch
@@ -1462,12 +1534,27 @@ final class VegaUITests: XCTestCase {
     /// The Keychain outlives a deleted app, so an earlier run may have left its computer.
     private func unpair() {
         openSettings()
-        app.buttons["Eşleştirmeyi kaldır"].tap()
+        let remove = app.buttons["Eşleştirmeyi kaldır"]
+        // At the largest text it is made only when the list comes near its end.
+        for _ in 0..<8 where !remove.exists || !remove.isHittable { app.swipeUp() }
+        remove.tap()
         XCTAssert(app.staticTexts["Bu bilgisayarın eşleştirmesi kaldırılsın mı?"].waitForExistence(timeout: 5))
         app.buttons["Eşleştirmeyi kaldır"].firstMatch.tap()
     }
 
     private func tab(_ name: String) -> XCUIElement { app.tabBars.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch }
+
+    /// Every machine's sessions; the machine an earlier test chose is remembered.
+    private func openSessions() {
+        tab("Oturumlar").tap()
+        let all = app.buttons["machine-all"]
+        if all.waitForExistence(timeout: 5), !all.isSelected { all.tap() }
+    }
+
+    /// A machine in an open menu, not its button above the list behind it.
+    private func choice(ofMachine name: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND NOT identifier BEGINSWITH 'machine-'", name)).firstMatch
+    }
 
     private func openMenu() {
         app.buttons["Menü"].firstMatch.tap()
@@ -1500,11 +1587,9 @@ final class VegaUITests: XCTestCase {
         return bar.exists && bar.isHittable && line.frame.maxY > bar.frame.minY
     }
 
-    private func openFinishedSubsession() {
-        tab("Oturumlar").tap()
-        let finished = row("1 bitmiş alt oturum"), session = row("Test yardımcısı")
-        scroll(to: finished)
-        finished.tap()
+    private func openFinishedSession() {
+        openSessions()
+        let session = row("Rapor şablonu")
         scroll(to: session)
         session.tap()
     }

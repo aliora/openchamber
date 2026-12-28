@@ -15,7 +15,7 @@ type Item = {
 type Question = { key: string; title?: string; text: string; options: { value: string; label: string; description?: string }[]; multiple: boolean; custom: boolean; required?: boolean; when?: { key: string; op: string; value: string }[] };
 type Step = { id: string; text: string; status: string; steps?: Step[]; hostId?: string; sessionId?: string };
 type Card = { id: string; title: string; status: string; startedAt: number; endedAt?: number; steps: Step[]; hostId?: string; sessionId?: string };
-type Session = { id: string; title: string; status: string; parentID?: string; step?: string; updatedAt: number };
+type Session = { id: string; title: string; status: string; parentID?: string; step?: string; stepKind?: string; asks?: 'approval' | 'answer'; updatedAt: number };
 type Opened = { lines: string[]; pending?: Item; failed?: 'unreachable'; message?: string };
 type Diff = { file: string; additions: number; deletions: number; lines: string[]; count: number };
 type Row = { id: string; messageId: string; kind: string; text: string; status: 'running' | 'done' | 'error'; seconds?: number; hasOutput?: boolean; diffs?: Diff[]; child?: string; note?: string };
@@ -27,7 +27,7 @@ type Named = { id: string; label: string };
 type Mode = Named & { detail?: string; isRisky: boolean };
 type Queued = { id: string; messageId: string; text: string; files: string[]; isSending: boolean };
 type Setup = { engine: string; model: { providerID: string; id: string }; effort?: Named; mode: Mode; account: Named; queue: Queued[] };
-type SessionHost = { id: string; label: string; online: boolean; sessions: Session[] };
+type SessionHost = { id: string; label: string; logo?: string; online: boolean; sessions: Session[] };
 type Muted = { hostId: string; sessionId: string };
 type Notice = { title: string; body: string; data: { kind: string; hostId: string; sessionId: string; itemId?: string; canReply?: boolean } };
 type Chat = { id: string; name: string; lastLine: string; usedAt: number; archived: boolean; empty: boolean; state: string };
@@ -37,7 +37,7 @@ type Outgoing =
   | { type: 'work'; cards: Card[] }
   | { type: 'work.card'; card: Card }
   | { type: 'sessions'; hosts: SessionHost[] }
-  | { type: 'sessions.machines'; machines: { id: string; label: string }[] }
+  | { type: 'sessions.machines'; machines: { id: string; label: string; logo?: string }[] }
   | { type: 'sessions.page'; hostId: string; label: string; online: boolean; readAt: number; revision: string; from: number; total: number; sessions: CatalogRow[] }
   | { type: 'session'; hostId: string; sessionId: string; hostLabel?: string; title?: string; status?: string; pending: Item | null; lines: string[]; failed?: string; message?: string; answer?: { itemId: string; result: string }; project?: string; hasOlder?: boolean; messages?: Said[] }
   | { type: 'session.done'; hostId: string; sessionId: string; action: string; messageId?: string; ok: boolean; message?: string; isQueued?: boolean }
@@ -192,16 +192,20 @@ const subSessions = () => card({
     running('s3', 'Test yardımcısı', [running('s3a', 'Testleri çalıştırıyor')]),
   ],
 });
+// The pictures the owner chose in OpenChamber; a computer from before the chats does not send them.
+const LOGOS = new Map([['a', 'icon:laptop'], ['b', 'icon:board'], ['c', 'icon:computer']]);
+const logoOf = (id: string) => (hasChats ? LOGOS.get(id) : undefined);
 const sessionHosts = (): SessionHost[] => [
-  { id: 'a', label: LABEL, online: true, sessions: [
-    { id: 'ses_1', title: 'Ödeme ekranı düzeni', status: 'running', step: 'Testleri çalıştırıyor', updatedAt: Date.now() },
+  { id: 'a', label: LABEL, logo: logoOf('a'), online: true, sessions: [
+    { id: 'ses_1', title: 'Ödeme ekranı düzeni', status: 'running', step: 'Testleri çalıştırıyor', stepKind: 'command', updatedAt: Date.now() },
     { id: 'ses_1a', title: 'Tasarım yardımcısı', status: 'running', parentID: 'ses_1', step: 'Satır aralığını düzenliyor', updatedAt: Date.now() },
     { id: 'ses_1b', title: 'Test yardımcısı', status: 'done', parentID: 'ses_1', updatedAt: Date.now() },
-    { id: 'ses_2', title: 'Haftalık rapor', status: 'waiting', step: 'Onayını bekliyor', updatedAt: Date.now() },
+    { id: 'ses_2', title: 'Haftalık rapor', status: 'waiting', step: 'Onayını bekliyor', asks: 'approval', updatedAt: Date.now() },
     { id: 'ses_3', title: 'Sunucu günlükleri', status: 'error', updatedAt: Date.now() },
+    { id: 'ses_4', title: 'Rapor şablonu', status: 'done', updatedAt: Date.now() },
   ] },
-  { id: 'b', label: 'Ev sunucusu', online: true, sessions: [] },
-  { id: 'c', label: 'Oyun bilgisayarı', online: false, sessions: [] },
+  { id: 'b', label: 'Ev sunucusu', logo: logoOf('b'), online: true, sessions: [] },
+  { id: 'c', label: 'Oyun bilgisayarı', logo: logoOf('c'), online: false, sessions: [] },
 ];
 // The sessions that open on the phone; one that is not here has only its last words.
 const opened = new Map<string, Opened>();
@@ -215,17 +219,18 @@ const showSessions = (next: SessionHost[]) => {
 const OLDER = ['Kargo takibi', 'Fatura şablonu', 'Yazı tipi denemesi', 'Arama dizini', 'Giriş ekranı', 'Yedek denetimi'];
 const MODELS = ['Opus', 'Sonnet', 'GPT'];
 let olderCount = OLDER.length;
+let olderOfFirst = 3;
 let isCatalogWatched = false;
 let catalogRevision = 0;
 const changed = new Map<string, Partial<CatalogRow>>();
 const goneSessions = new Set<string>();
 const catalogRow = (row: Session, index: number): CatalogRow => ({ ...row, project: ['magaza', 'depo-otomasyonu'][index % 2], model: MODELS[index % 3], engine: 'claude', ...changed.get(row.id) });
-const olderRows = (count: number, prefix: string) => Array.from({ length: count }, (_, index): Session => ({ id: `${prefix}_${index}`, title: `${OLDER[index % OLDER.length]}${index < OLDER.length ? '' : ` ${index}`}`, status: 'done', updatedAt: Date.now() - (index + 1) * 5_400_000 }));
+const olderRows = (count: number, prefix: string, age: number) => Array.from({ length: count }, (_, index): Session => ({ id: `${prefix}_${index}`, title: `${OLDER[index % OLDER.length]}${index < OLDER.length ? '' : ` ${index}`}`, status: 'done', updatedAt: Date.now() - age - (index + 1) * 5_400_000 }));
 const showCatalog = () => {
   if (!isCatalogWatched) return;
-  const older = new Map([['a', olderRows(3, 'old')], ['b', olderRows(olderCount, 'home')], ['c', olderRows(2, 'game')]]);
+  const older = new Map([['a', olderRows(olderOfFirst, 'old', 0)], ['b', olderRows(olderCount, 'home', 60_000)], ['c', olderRows(2, 'game', 120_000)]]);
   const all = hosts.length ? hosts : sessionHosts().map((host) => ({ ...host, sessions: [] }));
-  show({ type: 'sessions.machines', machines: all.map(({ id, label }) => ({ id, label })) });
+  show({ type: 'sessions.machines', machines: all.map(({ id, label, logo }) => ({ id, label, logo })) });
   const revision = `r${++catalogRevision}`;
   for (const { id: hostId, label, online, sessions } of all) {
     const rows = [...sessions, ...(older.get(hostId) ?? [])].filter(({ id, parentID = '' }) => !goneSessions.has(id) && !goneSessions.has(parentID)).map(catalogRow);
@@ -244,9 +249,9 @@ const waitsFor = (items: Item[], others: Session[] = []) => {
   reset();
   opened.clear();
   show({ type: 'work', cards: [] });
-  const waiting = items.map((item, index): Session => ({ id: `wait_${index}`, title: ['Ödeme ekranı düzeni', 'Eski yedekler'][index], status: 'waiting', step: item.kind === 'permission' ? 'İznini bekliyor' : 'Cevabını bekliyor', updatedAt: Date.now() }));
+  const waiting = items.map((item, index): Session => ({ id: `wait_${index}`, title: ['Ödeme ekranı düzeni', 'Eski yedekler'][index], status: 'waiting', step: item.kind === 'permission' ? 'İznini bekliyor' : 'Cevabını bekliyor', asks: hasChats ? (item.kind === 'permission' ? 'approval' : 'answer') : undefined, updatedAt: Date.now() }));
   waiting.forEach(({ id }, index) => opened.set(id, { lines: ['Ekranı küçük telefonda ölçtüm.', 'Düğme iki renkte de okunuyor, seçimi sana bırakıyorum.'], pending: items[index] }));
-  showSessions([{ id: 'a', label: LABEL, online: true, sessions: [...waiting, ...others] }, { id: 'b', label: 'Ev sunucusu', online: true, sessions: [] }, { id: 'c', label: 'Oyun bilgisayarı', online: false, sessions: [] }]);
+  showSessions([{ ...sessionHosts()[0], sessions: [...waiting, ...others] }, ...sessionHosts().slice(1)]);
 };
 const sessionMessage = (hostId: string, sessionId: string, answer?: { itemId: string; result: string }, chat?: { project: string; hasOlder: boolean; messages: Said[] }): Outgoing => {
   const host = hosts.find(({ id }) => id === hostId);
@@ -496,7 +501,7 @@ const scenes = {
     hasComposer = false;
     canCreate = false;
     setups.clear();
-    olderCount = OLDER.length;
+    [olderCount, olderOfFirst] = [OLDER.length, 3];
     napNoteIds = [];
     mutedSessions = [];
     setState('asleep');
@@ -559,7 +564,17 @@ const scenes = {
   'face-nomatch': () => face('nomatch'),
   done: () => { reset(); show({ type: 'work', cards: [finished()] }); show({ type: 'history', lines: [...talk, { id: 'k3', role: 'vega', source: 'manager', text: RESULT, final: true, at: Date.now() }] }); },
   sessions: () => showSessions(sessionHosts()),
-  manySessions: () => { olderCount = 500; showSessions(sessionHosts()); },
+  // As many as two real machines have, with several that wait and run.
+  manySessions: () => {
+    [olderOfFirst, olderCount] = [330, 953];
+    const [first, second, third] = sessionHosts();
+    const now = (from: number, to: number, prefix: string, more: Partial<Session>) => OLDER.slice(from, to).map((title, index): Session => ({ id: `${prefix}${index}`, title, status: 'running', updatedAt: Date.now() - index * 1000, ...more }));
+    showSessions([
+      { ...first, sessions: [...first.sessions, ...now(0, 2, 'busy_a', { step: 'Dosyaları okuyor', stepKind: 'read' })] },
+      { ...second, sessions: [...now(2, 3, 'asks_b', { status: 'waiting', asks: 'answer' }), ...now(3, 5, 'busy_b', { step: 'Dosyayı düzenliyor', stepKind: 'write' })] },
+      third,
+    ]);
+  },
   listening: () => setState('listening'),
   thinking: () => setState('thinking'),
   speaking: async () => sayResult(await voice()),
@@ -645,8 +660,8 @@ const receive = (ws: ServerWebSocket, message: Incoming) => {
       send({ type: 'jobs', jobs });
       ask(null);
       state('asleep');
-      if (!phoneNotices) return;
       send({ type: 'sessions', hosts });
+      if (!phoneNotices) return;
       return showNotices();
     case 'notices.set':
       noticeSettings = { ...noticeSettings, ...message.settings };

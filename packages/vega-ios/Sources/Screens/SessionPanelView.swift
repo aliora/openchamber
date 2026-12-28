@@ -4,6 +4,7 @@ import SwiftUI
 struct SessionPanelView: View {
     let panel: SessionPanel
     let isOnline: Bool
+    let machine: SessionMachine?
     let onAnswer: (PendingItem, QuestionAnswers) -> Void
     let onOpenChamber: () -> Void
 
@@ -44,6 +45,7 @@ struct SessionPanelView: View {
             Text(panel.title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if let status = panel.status { StatusMark(status: status) }
+                if let machine { MachineMark(machine, size: 15, relativeTo: .footnote).foregroundStyle(.secondary) }
                 Text([panel.status?.label, detail?.hostLabel].compactMap { $0 }.joined(separator: " · "))
                     .font(.footnote)
                     .foregroundStyle(.secondary)

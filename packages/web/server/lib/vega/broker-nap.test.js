@@ -116,7 +116,7 @@ const setup = async ({ capabilities = APP, awake = true, dir = fs.mkdtempSync(pa
     jobs,
     hosts,
     manager,
-    settings: () => ({ silenceTimeoutSec: 90, voiceApprovable: [], criticalPatterns: [] }),
+    settings: () => ({ silenceTimeoutSec: 90, voiceApprovable: [], criticalPatterns: [], hostLogos: {}, hostLabels: {} }),
     getApiKey: () => null,
     honestyLogPath: path.join(dir, 'honesty.log'),
     napPath: path.join(dir, 'nap.json'),

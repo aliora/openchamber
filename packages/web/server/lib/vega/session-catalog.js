@@ -23,10 +23,12 @@ const revisionOf = (rows) => {
  *
  * `muted` answers whether the owner silenced a session; `isUnread` whether its last turn is still unseen.
  */
-export function createSessionCatalog({ hosts, send, isHidden, isMuted, isUnread, now = Date.now, timers = globalThis, logger = console }) {
+export function createSessionCatalog({ hosts, send, logoOf, isHidden, isMuted, isUnread, now = Date.now, timers = globalThis, logger = console }) {
   const machines = new Map();
   const clients = new Map();
   let rereadTimer = null;
+
+  const machinesMessage = () => ({ type: 'sessions.machines', machines: hosts.list().map(({ id, label }) => ({ id, label, logo: logoOf({ id, label }) })) });
 
   const machineOf = (hostId) => {
     if (!machines.has(hostId)) machines.set(hostId, { online: null, readAt: null, answer: null, rows: null, revision: null, asked: 0, answered: 0, reading: null, isStale: false, timer: null });
@@ -170,7 +172,7 @@ export function createSessionCatalog({ hosts, send, isHidden, isMuted, isUnread,
     watch(ws, have) {
       const client = { have: Object(have), sent: new Map() };
       clients.set(ws, client);
-      send(ws, { type: 'sessions.machines', machines: hosts.list().map(({ id, label }) => ({ id, label })) });
+      send(ws, machinesMessage());
       for (const { id, online } of hosts.list()) {
         if (!online) machineOf(id).online = false;
         // Read, muted and hidden are Vega's own and may have changed while nobody watched.
@@ -189,6 +191,9 @@ export function createSessionCatalog({ hosts, send, isHidden, isMuted, isUnread,
       if (clients.size === 0 || !hosts.has(hostId)) return;
       rebuild(hostId);
       publish(hostId);
+    },
+    logosChanged() {
+      for (const ws of clients.keys()) send(ws, machinesMessage());
     },
     hostChanged: readSoon,
     onEvent(hostId, { type }) {

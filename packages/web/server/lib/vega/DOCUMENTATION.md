@@ -73,6 +73,7 @@ shows the conversation, the jobs and anything waiting for an answer.
   `session-list.js` reads the sessions of every host for a client that lists
   them, `session-catalog.js` sends a client every session of every machine and
   what changes in that list, `session-records.js` reads the records behind it,
+  `machine-logos.js` finds the logo the owner gave each machine in OpenChamber,
   `session-marks.js` keeps which sessions the owner has looked at from the phone,
   `json-file.js` reads and writes these small files,
   `session-panel.js` opens one session, answers what it waits for, writes
@@ -352,8 +353,10 @@ A server that lists every session, also the old ones, says `sessionCatalog: true
 - `sessions.all {have: {hostId: revision}}` starts the list and `sessions.all
   {on: false}` ends it. `have` names the revision of each machine's list the
   client already keeps.
-- `sessions.machines {machines: [{id, label}]}` comes first and names every
-  machine. Each machine then answers by itself.
+- `sessions.machines {machines: [{id, label, logo}]}` comes first and names every
+  machine. Each machine then answers by itself. It comes again, without the lists,
+  when a logo changed. `logo` is the owner's choice in OpenChamber as it is stored
+  there (`icon:<id>`, `letter`, `dot:<color>`) or `default`.
 - `sessions.page {hostId, label, online, readAt, revision, from, total, sessions}`
   is a machine's whole list, newest first, 200 rows at a time. The client shows
   it once it has `total` rows.
@@ -361,9 +364,10 @@ A server that lists every session, also the old ones, says `sessionCatalog: true
   replaces the rows in `sessions` and removes the ids in `gone`. A machine
   that is away has `online: false`. Without a `revision` this server has never
   read it, and the client keeps the list it stored.
-- A row is `{id, title, status, updatedAt, project, model, engine, parentID?,
-  muted?, unread?}` with status `running`, `waiting`, `error` or `done`. The parent
-  may be missing from the list. Steps come with `sessions {hosts}` as before.
+- A row is `{id, title, status, asks?, updatedAt, project, model, engine, parentID?,
+  muted?, unread?}` with status `running`, `waiting`, `error` or `done`. `asks` says
+  what a waiting session waits for, `approval` or `answer`. The parent may be missing
+  from the list. Steps come with `sessions {hosts}` as before.
 - `session.rename {title}`, `session.unread`, `session.mute {muted}`,
   `session.archive` and `session.delete {confirmed: true}`, each with `hostId`,
   `sessionId` and `messageId`, are answered by `session.done` with `action`
@@ -396,9 +400,10 @@ startedAt, endedAt?, steps, dropped?}`, with status `queued`, `running`,
 and holds `steps` when it is a sub-session. A sub-session's step, or its card when
 it has one of its own, says where it is with `hostId` and `sessionId`. A card with status `withdrawn`
 carries only its `id` and is removed. `dropped` counts early steps left out. A
-host is `{id, label, online, sessions}` and a session `{id, title, status,
-parentID?, step?, updatedAt}`; an unreachable host is listed with
-`online: false`. A client without the capability gets none of these messages.
+host is `{id, label, logo, online, sessions}` and a session `{id, title, status,
+asks?, parentID?, step?, stepKind?, updatedAt}`; `stepKind` is the kind of its step
+(`read`, `write`, `command`, `search`, `web`, `agent` or `other`). An unreachable host
+is listed with `online: false`. A client without the capability gets none of these messages.
 A client that acts on its phone sends `capabilities: ['phone']` and its name in
 `hello.device`. After `hello` it gets `phone.cards {cards}`, then `phone.card
 {card}` at every change and `phone.call {call: {id, action, parameters,
@@ -1313,6 +1318,15 @@ has only recent sessions. With hundreds of rows it would cost each of them that
 traffic all day. `sessions.all` is asked for by the client that shows the list,
 and a client that stored a machine's list gets only what changed. An older app
 never asks and sees what it saw before.
+
+### Why a logo is looked up by server id and by name
+
+OpenChamber keeps a logo under `server:<serverId>` or `label:<name>`, and Vega's list of
+hosts knows only an id of its own, a name and an address. A machine is asked for its server
+id when its event stream opens, so one that is off has only its name. That also finds a
+`server:` key, through the name `hostLabels` gives the same key. The logo travels as it is
+stored: which ones exist is the client's knowledge, and it draws the default for one it does
+not know.
 
 ### Why the list is read again every minute
 

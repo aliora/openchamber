@@ -127,6 +127,21 @@ describe('createVegaRuntime', () => {
     second.ws.close();
   });
 
+  it('shows a logo chosen in OpenChamber without a restart', async () => {
+    const settings = {};
+    const base = await start({ enabled: true, settings });
+    const { runtime } = opened.at(-1);
+    const { ws, messages } = await dial(`${base}/api/vega/ws`, GOOD_ORIGIN);
+    ws.send(JSON.stringify({ type: 'hello', clientId: 'c1', platform: 'web', capabilities: ['work'] }));
+    const logo = () => messages.findLast((message) => message.type === 'sessions')?.hosts[0].logo;
+    await waitFor(() => logo() === 'default');
+
+    settings.hostLogos = { 'label:local': 'icon:laptop' };
+    await runtime.settingsChanged(['hostLogos']);
+    await waitFor(() => logo() === 'icon:laptop');
+    ws.close();
+  });
+
   it('cuts the line of a client that stopped answering, and keeps one that answers', async () => {
     const base = await start({ enabled: true, heartbeatMs: 40 });
     const gone = await dial(`${base}/api/vega/ws`, GOOD_ORIGIN, { autoPong: false });

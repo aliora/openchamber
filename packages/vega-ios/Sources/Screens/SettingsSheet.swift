@@ -16,8 +16,12 @@ struct SettingsSheet: View {
                         LabeledContent {
                             Text(machine.roots.count, format: .number)
                         } label: {
-                            Text(machine.label)
-                            Text(isReachable ? "Bağlı" : machine.staleness)
+                            Label {
+                                Text(machine.label)
+                                Text(isReachable ? "Bağlı" : machine.staleness).font(.subheadline).foregroundStyle(Color.quiet)
+                            } icon: {
+                                MachineMark(machine.machine, size: 22).foregroundStyle(Color.primary)
+                            }
                         }
                         .accessibilityElement(children: .combine)
                     }

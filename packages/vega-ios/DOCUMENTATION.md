@@ -31,9 +31,11 @@ TEST_RUNNER_VEGA_PAIRING_LINK="$(cat /tmp/vega-link)" xcodebuild -project Vega.x
 The folder holds the sample files of the media scenes; without it they show files that are gone.
 
 `testSessionPanel` answers from the list of sessions, dark or large with the same prefix.
-`testSessionList` walks the tabs, the menu, the search and everything a row can do, and reads the stored list after a restart.
+`testSessionList` walks the tabs, the menu, the machines, the search and everything a row can do, and reads the stored
+list after a restart.
 `testMenuPull` pulls the menu in beside a wide table and a code change. `testCallGoesOn` uses the menu during a call.
-`testLongSessionList` scrolls 500 rows.
+`testLongSessionList` scrolls 330 sessions of one machine and 953 of another, dark or at the largest text
+with the same prefix.
 `testSessionChat` reads, writes to, stops and decides in a session, through a dropped line, with the same prefix.
 `testOffline` loses a machine, then the line, restarts without the line, and opens a session from a notice on a slow line.
 `testSessionSteps` opens what a session did, its pictures and a sub-session, and follows an answer while it is written.
@@ -53,6 +55,8 @@ Without the link the test is skipped. Its screenshots are attachments in the res
 The scripted computer also shows one state at a time on a connected phone: `curl localhost:3104/scene/work`. The scenes
 are listed in the script; `story` plays a whole piece of work from the question to the spoken result.
 
+`scripts/build-machine-icons.ts` writes the machines' icons into the assets, from OpenChamber's own drawings. Run it
+when those change.
 `scripts/build-page-templates.ts` rebuilds the light and dark documents that hold a page Vega draws.
 
 ## Source folders
@@ -166,17 +170,24 @@ are listed in the script; `story` plays a whole piece of work from the question 
   No service hears a sound during a nap, from the tap on "Uyut" and before the host confirms it: dictation alone listens
   for the order. After a reconnect the services wait until the host has said whether Vega naps.
 - `HomeScreen` holds the two pages, Vega and Oturumlar. A session is pushed over both, so the tab bar is away inside it.
-  The menu lies over everything, also over a session, and holds the whole list: any session is two taps from any screen.
+  The menu lies over everything, also over a session. It holds Vega's chats, what waits, the last five sessions and the ways
+  to all of them and to the settings.
 - The menu is pulled only from the very edge, by a recognizer that the scroll views wait for, so a wide table or a code
   change keeps its own sideways scroll. In a sub-session the same pull goes back.
 - `SessionDirectory` holds every session of every machine. It asks with `sessions.all` while the page, the menu or a session is open
   and the app is in front, and ends the reading otherwise. It names the revision it has, so a machine sends only what
   changed. With a server that leaves `sessionCatalog` out of its state the list shows the recent sessions of `sessions`, and
   a row offers no changes.
-- `SessionStore` keeps the last lists on the disk, written when the line drops and when the app leaves the screen. A machine that is away stays dimmed with its last list and the time it was
-  read. Unpairing deletes the file.
-- What waits for the user is on top and left out of its machine's section. A heading counts the sessions without
-  sub-sessions. Sub-sessions that finished are behind one line.
+- `SessionStore` keeps the last lists on the disk, written when the line drops and when the app leaves the screen. A
+  machine that is away stays dimmed with its last list and the time it was read. Unpairing deletes the file.
+- `SessionList` makes one list of all machines: what waits, what runs, today, yesterday, the last seven days, and what is
+  older in pieces of 50. The buttons above it leave one machine; the choice is kept, and a single machine has no buttons.
+- A sub-session is a row only when it waits or when the search finds it. Its parent says how many run and stays under
+  "Çalışıyor" for as long. Finished ones open from the menu of the parent's screen, "Alt oturumlar".
+- A row is the title and what the session does. The machine is its picture, which VoiceOver reads as a name; project and
+  model are left to the search. The badge on the picture has a shape for every state, so the colour is never alone.
+- A machine's picture is the one chosen in OpenChamber (`SessionHost.logo`, an icon, a letter or a dot) and changes with
+  the next list. What is missing or not known here, as from an older server, gets OpenChamber's default.
 - A rename, a silence, an archive and a delete change the row only after `session.done` says the machine did it. A delete
   asks first and is the only order that carries `confirmed`.
 - With a server that leaves `sessions` out, a session of the list opens in a sheet, with its last words and what it waits for. It is answered there with the
@@ -237,3 +248,14 @@ are listed in the script; `story` plays a whole piece of work from the question 
 - A call, a message and a mail open the system's window, and the owner sends them there.
 - Work that opens a window or asks for a permission needs the app in front. Otherwise the server is told `background`.
 - Clipboard text, contacts and the location go to the computer only when asked for. The server does not log them.
+
+## Why X and not Y
+
+- **Why one list and not one per machine:** a machine with hundreds of sessions pushed the next one out of reach, and the
+  user looks for a session, not for a machine.
+- **Why OpenChamber's drawings and not SF Symbols:** the user chose the picture there and looks for the same one here.
+- **Why the app brings the drawings and the server sends only their names:** they are drawn at every text size and in both
+  themes, also without a line. A choice this app does not know yet shows the default until its next version.
+- **Why its own grey and not `.secondary`:** the system's grey stays under 4.5:1 on white.
+- **Why the lists are stored when the line drops and not only in the background:** an app closed while it is on the screen
+  never reaches the background and opened without its sessions.
