@@ -641,9 +641,10 @@ final class VegaUITests: XCTestCase {
         for _ in 0..<6 where !color.isHittable || color.frame.minY < header.frame.maxY + 12 { app.scrollViews.firstMatch.swipeDown(velocity: .slow) }
         color.tap()
         XCTAssert(app.staticTexts["Koyu temada da mavi mi olsun?"].waitForExistence(timeout: 5))
+        // The tab bar has an "Ayarlar" of its own.
         for page in ["Ödeme", "Ayarlar"] {
-            for _ in 0..<4 where app.buttons[page].frame.maxY > app.textFields["composer"].frame.minY { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
-            app.buttons[page].tap()
+            for _ in 0..<4 where app.scrollViews.buttons[page].frame.maxY > app.textFields["composer"].frame.minY { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
+            app.scrollViews.buttons[page].tap()
         }
         XCTAssert(send.isEnabled)
         shoot("\(name)-cok-secim")
@@ -806,7 +807,7 @@ final class VegaUITests: XCTestCase {
         sleep(1)
         shoot("\(name)-panel-soru")
         reach(app.buttons["Turuncu, Beyaz zeminde daha okunaklı"])
-        for page in ["Ödeme", "Ayarlar"] { reach(app.buttons[page]) }
+        for page in ["Ödeme", "Ayarlar"] { reach(app.scrollViews.buttons[page]) }
         shoot("\(name)-panel-soru-secili")
         reach(send)
         XCTAssert(send.waitForNonExistence(timeout: 10))
