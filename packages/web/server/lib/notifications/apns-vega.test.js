@@ -3,6 +3,7 @@ import http2 from 'node:http2';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { agentPhoneNotice } from '../vega/phone-notices.js';
 import { createApnsRuntime } from './apns-runtime.js';
 import { openPushContent } from './push-seal.js';
 
@@ -179,5 +180,65 @@ describe('sendApnsToVegaApps', () => {
     expect(apple.received).toHaveLength(0);
     expect(fetch).not.toHaveBeenCalled();
     expect(warn.mock.calls.filter(([text]) => text.includes('Vega notices need an APNs key'))).toHaveLength(1);
+  });
+
+  it('counts only the phones Apple accepted the notice for', async () => {
+    const runtime = createRuntime(apple);
+    expect(await runtime.sendApnsToVegaApps(NOTICE)).toBe(0);
+    await register(runtime, 'phone', { pushKey: PUSH_KEY });
+    await register(runtime, 'old-vega', { pushKey: PUSH_KEY });
+    apple.gone.add('old-vega');
+
+    expect(await runtime.sendApnsToVegaApps(NOTICE)).toBe(1);
+  });
+
+  it('counts no phone without a key or when Apple cannot be reached', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const unconfigured = createRuntime(apple, { config: null });
+    await register(unconfigured, 'phone', { pushKey: PUSH_KEY });
+    expect(await unconfigured.sendApnsToVegaApps(NOTICE)).toBe(0);
+
+    const offline = createRuntime({ connect: () => http2.connect('http://127.0.0.1:1') });
+    await register(offline, 'phone', { pushKey: PUSH_KEY });
+    expect(await offline.sendApnsToVegaApps(NOTICE)).toBe(0);
+  });
+
+  it('gives up on an Apple that never answers', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const silent = http2.createServer();
+    const asked = new Promise((resolve) => silent.on('stream', (stream) => {
+      stream.on('error', () => {});
+      resolve();
+    }));
+    await new Promise((resolve) => silent.listen(0, '127.0.0.1', resolve));
+    const runtime = createRuntime({ connect: () => http2.connect(`http://127.0.0.1:${silent.address().port}`) });
+    await register(runtime, 'phone', { pushKey: PUSH_KEY });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const sent = runtime.sendApnsToVegaApps(NOTICE);
+      await asked;
+      vi.advanceTimersByTime(10_000);
+      expect(await sent).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      silent.close();
+    }
+  });
+
+  it("carries an agent's words sealed, with the session a tap opens", async () => {
+    const runtime = createRuntime(apple);
+    await register(runtime, 'phone', { pushKey: PUSH_KEY });
+
+    await runtime.sendApnsToVegaApps(agentPhoneNotice({ title: 'Derleme bitti', sessionId: 'ses_1' }));
+
+    const [{ body, payload }] = apple.received;
+    expect(payload.aps.alert).toEqual({ title: 'Vega', body: 'Bir ajanın sana mesajı var.' });
+    expect(body).not.toMatch(/Derleme|ses_1/);
+    expect(openPushContent(PUSH_KEY, payload.enc)).toEqual({
+      title: 'Derleme bitti',
+      body: '',
+      data: { kind: 'agent', hostId: 'local', sessionId: 'ses_1' },
+    });
   });
 });

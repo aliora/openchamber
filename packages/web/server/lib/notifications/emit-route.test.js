@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { createPluginNotificationEmitter, registerNotificationEmitRoutes } from './emit-route.js';
@@ -6,13 +6,17 @@ import { createPluginNotificationEmitter, registerNotificationEmitRoutes } from 
 const PLUGIN_TOKEN = 'Bearer plugin-token';
 const UI_TOKEN = 'Bearer ui-token';
 
-const createApp = ({ settings = { nativeNotificationsEnabled: true, notificationMode: 'hidden-only' }, now = () => 0 } = {}) => {
+const createApp = ({ settings = { nativeNotificationsEnabled: true, notificationMode: 'hidden-only' }, now = () => 0, hasWindow = true, sendToPhones } = {}) => {
   const delivered = [];
   const app = express();
   const emitter = createPluginNotificationEmitter({
     readSettingsFromDiskMigrated: async () => settings,
     emitDesktopNotification: () => false,
-    broadcastUiNotification: (payload, options) => delivered.push({ payload, options }),
+    broadcastUiNotification: (payload, options) => {
+      delivered.push({ payload, options });
+      return hasWindow;
+    },
+    sendToPhones,
     now,
   });
   const routes = registerNotificationEmitRoutes(app, {
@@ -26,7 +30,7 @@ const createApp = ({ settings = { nativeNotificationsEnabled: true, notification
     req.headers.authorization === UI_TOKEN ? next() : res.status(401).json({ error: 'UI session missing' })
   ));
   routes.registerApiRoute();
-  return { app, delivered };
+  return { app, delivered, emitter };
 };
 
 describe('POST /api/notifications/emit', () => {
@@ -38,7 +42,7 @@ describe('POST /api/notifications/emit', () => {
       .send({ title: ' Build done ', body: 'Ready', sessionId: 'ses_1' });
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ delivered: true });
+    expect(response.body).toEqual({ delivered: true, desktop: false, window: true, phones: 0 });
     expect(delivered).toEqual([{
       payload: {
         title: 'Build done',
@@ -111,5 +115,47 @@ describe('POST /api/notifications/emit', () => {
     expect(focused.delivered[0].payload.requireHidden).toBe(true);
     expect(focused.delivered[0].payload.showWhenFocused).toBe(true);
     await request(focused.app).post('/api/notifications/emit').set('Authorization', PLUGIN_TOKEN).send({ body: 'x', showWhenFocused: 'yes' }).expect(400);
+  });
+});
+
+describe('what the emitter reports', () => {
+  const NOTICE = { title: 'Build done', body: 'Ready', sessionId: 'ses_1' };
+
+  it('says nothing received it when no window is open and no phone accepts it', async () => {
+    const { emitter } = createApp({ hasWindow: false, sendToPhones: async () => 0 });
+    expect(await emitter.emit(NOTICE, { toPhones: true })).toEqual({
+      status: 200,
+      body: { delivered: false, reason: 'no-receiver', desktop: false, window: false, phones: 0 },
+    });
+  });
+
+  it('counts the phones that accepted it, with no window open', async () => {
+    const sendToPhones = vi.fn(async () => 2);
+    const { emitter } = createApp({ hasWindow: false, sendToPhones });
+    const { body } = await emitter.emit(NOTICE, { toPhones: true });
+    expect(body).toEqual({ delivered: true, desktop: false, window: false, phones: 2 });
+    expect(sendToPhones).toHaveBeenCalledWith(expect.objectContaining(NOTICE));
+  });
+
+  it('still reports the window when the phone send fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { emitter } = createApp({ sendToPhones: async () => { throw new Error('no store'); } });
+    const { body } = await emitter.emit(NOTICE, { toPhones: true });
+    expect(body).toEqual({ delivered: true, desktop: false, window: true, phones: 0 });
+    warn.mockRestore();
+  });
+
+  it('keeps the phone out of a notice posted to the route', async () => {
+    const sendToPhones = vi.fn(async () => 1);
+    const { app } = createApp({ sendToPhones });
+    await request(app).post('/api/notifications/emit').set('Authorization', PLUGIN_TOKEN).send({ ...NOTICE, toPhones: true }).expect(200);
+    expect(sendToPhones).not.toHaveBeenCalled();
+  });
+
+  it('sends no phone anything while notifications are off', async () => {
+    const sendToPhones = vi.fn(async () => 1);
+    const { emitter } = createApp({ settings: { nativeNotificationsEnabled: false }, sendToPhones });
+    await emitter.emit(NOTICE, { toPhones: true });
+    expect(sendToPhones).not.toHaveBeenCalled();
   });
 });

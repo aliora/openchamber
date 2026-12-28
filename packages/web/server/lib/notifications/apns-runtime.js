@@ -22,6 +22,8 @@ const APNS_HOST_PRODUCTION = 'https://api.push.apple.com';
 const APNS_HOST_SANDBOX = 'https://api.sandbox.push.apple.com';
 // APNs rejects auth tokens older than 1h; refresh well inside that window.
 const JWT_TTL_MS = 50 * 60 * 1000;
+// An agent waits for the answer of its notice.
+const APNS_TIMEOUT_MS = 10 * 1000;
 const DEFAULT_BUNDLE_ID = 'com.agft.openchamber';
 const VEGA_APP = 'vega';
 const KEY_FILE_PATTERN = /^AuthKey_([A-Z0-9]+)\.p8$/;
@@ -419,6 +421,7 @@ export const createApnsRuntime = (deps) => {
     });
   };
 
+  /** Resolves true only when Apple accepted the push for this phone. */
   const sendOne = (client, deviceToken, body, jwt, config) =>
     new Promise((resolve) => {
       const headers = {
@@ -438,7 +441,7 @@ export const createApnsRuntime = (deps) => {
         req = client.request(headers);
       } catch (error) {
         console.warn('[APNs] request open failed:', error?.message ?? error);
-        resolve();
+        resolve(false);
         return;
       }
 
@@ -453,7 +456,7 @@ export const createApnsRuntime = (deps) => {
       });
       req.on('end', async () => {
         if (status === 200) {
-          resolve();
+          resolve(true);
           return;
         }
         let reason = '';
@@ -467,11 +470,11 @@ export const createApnsRuntime = (deps) => {
         } else {
           console.warn(`[APNs] push failed status=${status} reason=${reason || 'unknown'}`);
         }
-        resolve();
+        resolve(false);
       });
       req.on('error', (error) => {
         console.warn('[APNs] request error:', error?.message ?? error);
-        resolve();
+        resolve(false);
       });
       req.end(body);
     });
@@ -548,7 +551,9 @@ export const createApnsRuntime = (deps) => {
     }
   };
 
+  /** Resolves to the number of phones Apple accepted the push for. */
   const sendViaDirectApns = async (tokenGroups, payload, config) => {
+    let accepted = 0;
     const jwt = getJwt(config);
     const body = buildBody(payload);
     const sendConfig = { ...config, tag: typeof payload?.tag === 'string' ? payload.tag : undefined };
@@ -572,6 +577,7 @@ export const createApnsRuntime = (deps) => {
         const finish = () => {
           if (settled) return;
           settled = true;
+          clearTimeout(timeout);
           try {
             client.close();
           } catch {
@@ -579,15 +585,23 @@ export const createApnsRuntime = (deps) => {
           }
           resolve();
         };
+        const timeout = setTimeout(() => {
+          console.warn('[APNs] no answer from Apple in time');
+          finish();
+          client.destroy();
+        }, APNS_TIMEOUT_MS);
         client.on('error', (error) => {
           console.warn('[APNs] session error:', error?.message ?? error);
           finish();
         });
         Promise.all(
-          deviceTokens.map((token) => sendOne(client, token, body, jwt, sendConfig)),
+          deviceTokens.map(async (token) => {
+            if (await sendOne(client, token, body, jwt, sendConfig)) accepted += 1;
+          }),
         ).finally(finish);
       });
     }
+    return accepted;
   };
 
   // NOT gated on UI visibility (unlike web push). A backgrounded WKWebView can't reliably
@@ -645,6 +659,7 @@ export const createApnsRuntime = (deps) => {
   /**
    * One notice to every phone with the Vega app. `payload` is what Apple may read; `sealed`
    * (`{ title, body, data }`) goes only to phones that gave a key. Needs this server's own APNs key.
+   * Resolves to the number of phones Apple accepted it for.
    */
   const sendApnsToVegaApps = async ({ sealed, ...payload }) => {
     const store = await readTokensFromDisk();
@@ -654,20 +669,21 @@ export const createApnsRuntime = (deps) => {
         if (entry.app === VEGA_APP && !devices.has(entry.deviceToken)) devices.set(entry.deviceToken, entry);
       }
     }
-    if (devices.size === 0) return;
+    if (devices.size === 0) return 0;
     const config = await resolveApnsConfig();
     if (!config) {
       if (!warnedVegaUnconfigured) {
         warnedVegaUnconfigured = true;
         console.warn(`[APNs] Vega notices need an APNs key in ${APNS_KEY_DIR || 'the OpenChamber config apns/ directory'}; the push relay cannot reach the Vega app.`);
       }
-      return;
+      return 0;
     }
-    await Promise.all([...devices.values()].map((entry) => sendViaDirectApns(
+    const accepted = await Promise.all([...devices.values()].map((entry) => sendViaDirectApns(
       new Map([[entry.environment, [entry.deviceToken]]]),
       entry.pushKey ? { ...payload, data: { enc: sealPushContent(entry.pushKey, sealed) } } : payload,
       config,
     )));
+    return accepted.reduce((total, count) => total + count, 0);
   };
 
   // What the relay and the push service see for a device with a key: the

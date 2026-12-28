@@ -71,6 +71,7 @@ import { registerVegaAlwaysApprovalsRoutes } from './lib/vega/always-approvals-r
 import { registerVegaHistoryRoutes } from './lib/vega/history-routes.js';
 import { registerVegaMediaRoutes } from './lib/vega/media-routes.js';
 import { registerVegaConfigRoutes } from './lib/vega/config-routes.js';
+import { agentPhoneNotice } from './lib/vega/phone-notices.js';
 import { createVegaRuntime } from './lib/vega/runtime.js';
 import {
   createGlobalUiEventBroadcaster,
@@ -2060,6 +2061,7 @@ const pluginNotificationEmitter = createPluginNotificationEmitter({
   readSettingsFromDiskMigrated,
   emitDesktopNotification,
   broadcastUiNotification,
+  sendToPhones: (notice) => apnsRuntime.sendApnsToVegaApps(agentPhoneNotice(notice)),
 });
 
 const openChamberControlService = createOpenChamberControlService({
@@ -2129,7 +2131,7 @@ const openChamberControlService = createOpenChamberControlService({
     if (settings?.agentNotifyToolEnabled !== true) {
       return { status: 403, body: { error: 'The notify tool is turned off in OpenChamber settings' } };
     }
-    return pluginNotificationEmitter.emit(input);
+    return pluginNotificationEmitter.emit(input, { toPhones: true });
   },
   agentMemoryActions: createAgentMemoryActions({
     agentMemoryRuntime,

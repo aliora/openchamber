@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 
 import { describeFailure, failedTurn } from './errors.js';
+import { LOCAL_HOST_ID } from './hosts.js';
 import { createPhoneNoticeStore } from './phone-notice-store.js';
 import { formatWatchNews, isBusyBelow, shortTitle, WAITING_STATES } from './session-watch.js';
 
@@ -32,6 +33,7 @@ const PUBLIC_LINES = {
   started: 'Zamanlanmış bir iş başladı.',
   offline: 'Bir makineye ulaşılamıyor.',
   several: 'Birkaç iş bitti.',
+  agent: 'Bir ajanın sana mesajı var.',
 };
 
 const opaque = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 32);
@@ -51,6 +53,15 @@ const partsOf = (key) => {
   const cut = key.indexOf(':');
   return { hostId: key.slice(0, cut), sessionId: key.slice(cut + 1) };
 };
+
+/** What an agent of this server tells the owner with its notify tool, in its own words. */
+export const agentPhoneNotice = ({ title, body = '', sessionId }) => ({
+  title: 'Vega',
+  body: PUBLIC_LINES.agent,
+  level: 'active',
+  threadId: sessionId && opaque(keyOf(LOCAL_HOST_ID, sessionId)),
+  sealed: { title, body, data: { kind: 'agent', ...(sessionId && { hostId: LOCAL_HOST_ID, sessionId }) } },
+});
 
 const endingOf = ({ type, data }) => {
   if (type === 'session.execution.succeeded') return 'finished';

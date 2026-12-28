@@ -23,7 +23,8 @@ things the user can want independently:
   browser panel. Enabled while `agentWebToolEnabled` is not `false`.
 - `openchamber_notify` — `notify.send`, a notification to the user through
   `lib/notifications/emit-route.js` (same limits and rate window as
-  `POST /api/notifications/emit`). Off by default: enabled only while
+  `POST /api/notifications/emit`), and to the Vega app paired with this server.
+  The answer says which of them took it. Off by default: enabled only while
   `agentNotifyToolEnabled` is `true`, and the control service refuses the
   action when the setting is off, so a stale plugin cannot keep paging.
 - `openchamber_knowledge` — the project's Notes, Todos and Plans, the items of

@@ -76,7 +76,7 @@ This module provides notification message preparation utilities for the web serv
   - `removeApnsToken(uiSessionToken, deviceToken)`
   - `removeApnsTokenFromAllSessions(deviceToken)`
   - `sendApnsToAllUiSessions(payload)` — `payload.sealed` (`{ title, body }`, optional) is what a phone with a push key opens; it is never sent in the clear. Signs + sends to all registered tokens, directly when a key is configured, else through the relay (no UI-visibility gate; iOS suppresses the foreground banner). No-ops with a single warning when APNs is unconfigured. Drops tokens on `410` / `BadDeviceToken` / `Unregistered`.
-  - `sendApnsToVegaApps({ title, body, level, tag, threadId, sealed: { title, body, data } })` — to tokens registered with `app: 'vega'` only; `sendApnsToAllUiSessions` never reaches those. Both apps have the configured bundle, so a token belongs to the app that registered it last. Direct mode only, so without a key nothing is sent. A token without a push key gets the generic title and body.
+  - `sendApnsToVegaApps({ title, body, level, tag, threadId, sealed: { title, body, data } })` — to tokens registered with `app: 'vega'` only; `sendApnsToAllUiSessions` never reaches those. Both apps have the configured bundle, so a token belongs to the app that registered it last. Direct mode only, so without a key nothing is sent. A token without a push key gets the generic title and body. Resolves to the number of phones Apple accepted the notice for; a send gives up after 10s.
   - `resolveApnsConfig()`
 - Configuration (env first, then `APNS_KEY_DIR` — `AuthKey_<KEYID>.p8` + `apns.json` `{ keyId, teamId, bundleId?, environment? }`, a warning when the key file is readable by other users — then `settings.apnsConfig`): `OPENCHAMBER_APNS_KEY_ID`, `OPENCHAMBER_APNS_TEAM_ID`, `OPENCHAMBER_APNS_P8` (PEM contents; literal `\n` accepted) or `OPENCHAMBER_APNS_P8_PATH`, `OPENCHAMBER_APNS_BUNDLE_ID` (default `com.agft.openchamber`), `OPENCHAMBER_APNS_ENVIRONMENT` (optional override forcing every send to `sandbox` or `production`; when unset, each token is delivered to the environment it registered with, defaulting to `production` for tokens without one).
 
@@ -85,7 +85,7 @@ This module provides notification message preparation utilities for the web serv
 - Returned API:
    - `writeSseEvent(res, payload, serializedPayload?)`, where broadcast callers may share one JSON encoding across recipients
   - `emitDesktopNotification(payload)`
-  - `broadcastUiNotification(payload)`
+  - `broadcastUiNotification(payload)`: returns whether at least one connected window was written to
 
 ### Plugin notification route (emit-route.js)
 - `createPluginNotificationEmitter(dependencies)` owns validation, the rate window and delivery; one instance is shared by the HTTP route, the `openchamber_notify` agent tool (`notify.send`) and the Claude limit reset notice (`../quota/limit-reset-notice.js`).
@@ -93,8 +93,14 @@ This module provides notification message preparation utilities for the web serv
 - Callers: a plugin in the managed OpenCode (agent-tool bearer token, the only reason for the pre-auth registration) or any client that passes regular API auth. No other auth path exists.
 - Body `{ title?, body?, tag?, sessionId?, directory?, showWhenFocused? }`, at least one of title/body; title ≤120, body ≤500 chars, 16kb JSON. `kind` is always `plugin` so callers cannot trigger kinds the UI treats specially.
 - One shared rate window: 10 notifications per 10s, then 429 with `Retry-After`.
-- Follows `nativeNotificationsEnabled` (returns `{ delivered: false }`) and `notificationMode`; focused plugin notices use an in-app info toast, while OS/browser notifications stay hidden until the window is not focused. `showWhenFocused: true` opts into the focused toast. Live delivery only: no web push or APNs fanout.
+- Answers `{ delivered, desktop, window, phones }`. `desktop` says the desktop shell took the notice, `window` that a connected window was written to, and `phones` counts the phones Apple accepted it for. `delivered` is true when any of them is, else `reason` is `no-receiver`. None of them proves the user saw it.
+- `emit(input, { toPhones: true })` also sends the notice to the Vega app of this server (`agentPhoneNotice` in `../vega/phone-notices.js`). Only the `openchamber_notify` tool asks for it, and the route has no field for it.
+- Follows `nativeNotificationsEnabled` (returns `{ delivered: false, reason: 'notifications-disabled' }`) and `notificationMode`; focused plugin notices use an in-app info toast, while OS/browser notifications stay hidden until the window is not focused. `showWhenFocused: true` opts into the focused toast. No web push, and no push to the OpenChamber app.
 - Advertised as the `api.notifications.emit.v1` server capability.
+
+### Why only the agent's tool reaches the phone and not every emitted notice
+
+Vega posts its own "job ended" line to the same route, and `phone-notices.js` already tells the phone about that job. Sending every emitted notice to the phone would show it twice.
 
 ### Template runtime API (template-runtime.js)
 - `createNotificationTemplateRuntime(dependencies)`: creates shared notification/template runtime. Model-backed summarization was retired after the Zen provider became unavailable.

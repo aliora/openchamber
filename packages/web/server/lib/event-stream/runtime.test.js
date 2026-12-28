@@ -15,7 +15,7 @@ it('serializes a UI broadcast once per wire format and isolates failed clients',
   const wsClients = new Set([...sockets, failed]);
   const { writeSseEvent } = createNotificationEmitterRuntime({});
   const broadcast = createGlobalUiEventBroadcaster({ sseClients, wsClients, writeSseEvent });
-  broadcast(payload);
+  expect(broadcast(payload)).toBe(true);
   expect(serializations).toBe(2);
   expect(writes).toHaveLength(8);
   expect(wsClients.has(failed)).toBe(false);
@@ -23,7 +23,9 @@ it('serializes a UI broadcast once per wire format and isolates failed clients',
   expect(writes[0]).toBe(writes[3]);
   expect(writes[4]).toBe(writes[7]);
   sseClients.clear(); wsClients.clear();
-  broadcast(payload);
+  expect(broadcast(payload)).toBe(false);
+  wsClients.add(failed);
+  expect(broadcast({ type: 'openchamber:test' })).toBe(false);
   expect(serializations).toBe(2);
 });
 
