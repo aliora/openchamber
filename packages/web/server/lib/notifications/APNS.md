@@ -32,9 +32,10 @@ to the run's session). Every phone push is skipped while a desktop/web client is
 
 ### The Vega app
 
-The Vega iPhone app (`com.agft.vega`) registers on the same route with `app: 'vega'` and
-gets only what `lib/vega/phone-notices.js` sends (`sendApnsToVegaApps`), while the
-OpenChamber app keeps the pushes above. The same team key serves both topics. The relay
+The Vega iPhone app (also `com.agft.openchamber`, so a phone has one of the two) registers on the same route with `app: 'vega'` and
+gets only what `lib/vega/phone-notices.js` sends and what an agent says with its notify
+tool (both through `sendApnsToVegaApps`), while the
+OpenChamber app keeps the pushes above. The relay
 does not know this app: a server without its own key sends it nothing. Its App ID needs
 the Push Notifications capability.
 

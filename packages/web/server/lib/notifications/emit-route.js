@@ -23,14 +23,21 @@ const emitBodySchema = z.object({
  * caller cannot impersonate kinds the UI treats specially. One rate window is
  * shared by every caller, the HTTP route and the agent tool alike.
  *
- * `emit` resolves to `{ status, body }`: 200 delivered or skipped by settings,
- * 400 invalid input, 429 rate limited (with `retryAfter` seconds).
+ * `emit` resolves to `{ status, body }`: 200 sent or skipped, 400 invalid
+ * input, 429 rate limited (with `retryAfter` seconds). A 200 body says which
+ * way the notice went: `desktop` and `window` are booleans, `phones` counts the
+ * phones Apple accepted it for, and `delivered` is true when any of them is.
+ * `phoneRefusals` is there only when a phone got none, and says why.
+ *
+ * `toPhones` is the agent tool's alone: Vega and the quota notice post here too,
+ * and the phone already hears about those from `lib/vega/phone-notices.js`.
  */
 export const createPluginNotificationEmitter = (dependencies) => {
   const {
     readSettingsFromDiskMigrated,
     emitDesktopNotification,
     broadcastUiNotification,
+    sendToPhones = async () => ({ accepted: 0, refusals: [] }),
     now = Date.now,
   } = dependencies;
 
@@ -50,7 +57,16 @@ export const createPluginNotificationEmitter = (dependencies) => {
     return 0;
   };
 
-  const emit = async (input) => {
+  const notifyPhones = async (payload) => {
+    try {
+      return await sendToPhones(payload);
+    } catch (error) {
+      console.warn('[notifications] phone notice could not be sent:', error?.message ?? error);
+      return { accepted: 0, refusals: ['send failed'] };
+    }
+  };
+
+  const emit = async (input, { toPhones = false } = {}) => {
     const parsed = emitBodySchema.safeParse(input);
     if (!parsed.success) {
       return { status: 400, body: { error: parsed.error.issues[0]?.message ?? 'invalid notification' } };
@@ -76,9 +92,13 @@ export const createPluginNotificationEmitter = (dependencies) => {
       requireHidden: true,
       showWhenFocused: parsed.data.showWhenFocused === true || settings.notificationMode === 'always',
     };
-    const desktopNotificationDelivered = emitDesktopNotification(payload) === true;
-    broadcastUiNotification(payload, { desktopNotificationDelivered });
-    return { status: 200, body: { delivered: true } };
+    const desktop = emitDesktopNotification(payload) === true;
+    const window = broadcastUiNotification(payload, { desktopNotificationDelivered: desktop }) === true;
+    const { accepted: phones, refusals } = toPhones ? await notifyPhones(payload) : { accepted: 0, refusals: [] };
+    const body = { delivered: desktop || window || phones > 0, desktop, window, phones };
+    if (!body.delivered) body.reason = 'no-receiver';
+    if (refusals.length > 0) body.phoneRefusals = refusals;
+    return { status: 200, body };
   };
 
   return { emit };

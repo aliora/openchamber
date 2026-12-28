@@ -17,6 +17,7 @@ import {
   DEFAULT_UPSTREAM_STALL_TIMEOUT_MS,
 } from './upstream-reader.js';
 
+/** The returned broadcaster answers whether at least one client was written to. */
 export function createGlobalUiEventBroadcaster({
   sseClients,
   wsClients,
@@ -26,14 +27,16 @@ export function createGlobalUiEventBroadcaster({
     const hasSseClients = sseClients.size > 0;
     const hasWsClients = wsClients.size > 0;
     if (!hasSseClients && !hasWsClients) {
-      return;
+      return false;
     }
+    let reached = false;
 
     if (hasSseClients) {
       const serializedPayload = JSON.stringify(payload);
       for (const res of sseClients) {
         try {
           writeSseEvent(res, payload, serializedPayload);
+          reached = true;
         } catch {
         }
       }
@@ -46,11 +49,14 @@ export function createGlobalUiEventBroadcaster({
       });
       for (const socket of Array.from(wsClients)) {
         const sent = sendSerializedMessageStreamWsFrame(socket, serializedFrame);
-        if (!sent) {
+        if (sent) {
+          reached = true;
+        } else {
           wsClients.delete(socket);
         }
       }
     }
+    return reached;
   };
 }
 

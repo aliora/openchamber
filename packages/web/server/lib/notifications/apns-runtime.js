@@ -22,6 +22,8 @@ const APNS_HOST_PRODUCTION = 'https://api.push.apple.com';
 const APNS_HOST_SANDBOX = 'https://api.sandbox.push.apple.com';
 // APNs rejects auth tokens older than 1h; refresh well inside that window.
 const JWT_TTL_MS = 50 * 60 * 1000;
+// An agent waits for the answer of its notice.
+const APNS_TIMEOUT_MS = 10 * 1000;
 const DEFAULT_BUNDLE_ID = 'com.agft.openchamber';
 const VEGA_APP = 'vega';
 const KEY_FILE_PATTERN = /^AuthKey_([A-Z0-9]+)\.p8$/;
@@ -260,17 +262,22 @@ export const createApnsRuntime = (deps) => {
     });
   };
 
-  const removeApnsTokenFromAllSessions = async (deviceToken) => {
-    if (!deviceToken) return;
+  /** With `refusedAt`, a phone that registered after that moment is kept. Resolves to whether a record was removed. */
+  const removeApnsTokenFromAllSessions = async (deviceToken, refusedAt = Infinity) => {
+    if (!deviceToken) return false;
+    let isRemoved = false;
     await persistTokenUpdate((current) => {
       const tokensBySession = { ...(current.tokensBySession || {}) };
       for (const [session, entries] of Object.entries(tokensBySession)) {
-        const filtered = normalizeTokens(entries).filter((entry) => entry.deviceToken !== deviceToken);
+        const known = normalizeTokens(entries);
+        const filtered = known.filter((entry) => entry.deviceToken !== deviceToken || entry.createdAt > refusedAt);
+        if (filtered.length < known.length) isRemoved = true;
         if (filtered.length === 0) delete tokensBySession[session];
         else tokensBySession[session] = filtered;
       }
       return { version: APNS_TOKENS_VERSION, tokensBySession };
     });
+    return isRemoved;
   };
 
   // ---------------------------------------------------------------------------
@@ -419,6 +426,7 @@ export const createApnsRuntime = (deps) => {
     });
   };
 
+  /** Resolves to null when Apple accepted the push for this phone, else to why not. */
   const sendOne = (client, deviceToken, body, jwt, config) =>
     new Promise((resolve) => {
       const headers = {
@@ -438,7 +446,7 @@ export const createApnsRuntime = (deps) => {
         req = client.request(headers);
       } catch (error) {
         console.warn('[APNs] request open failed:', error?.message ?? error);
-        resolve();
+        resolve('request failed');
         return;
       }
 
@@ -453,25 +461,28 @@ export const createApnsRuntime = (deps) => {
       });
       req.on('end', async () => {
         if (status === 200) {
-          resolve();
+          resolve(null);
           return;
         }
         let reason = '';
+        let refusedAt;
         try {
-          reason = JSON.parse(responseBody)?.reason || '';
+          const answer = JSON.parse(responseBody);
+          reason = answer?.reason || '';
+          // iOS gives the same address back when notices are allowed again; Apple's date is then the older one.
+          if (Number.isFinite(answer?.timestamp)) refusedAt = answer.timestamp;
         } catch {
           // non-JSON error body
         }
-        if (status === 410 || DEAD_TOKEN_REASONS.has(reason)) {
-          await removeApnsTokenFromAllSessions(deviceToken);
-        } else {
-          console.warn(`[APNs] push failed status=${status} reason=${reason || 'unknown'}`);
-        }
-        resolve();
+        const isDead = status === 410 || DEAD_TOKEN_REASONS.has(reason);
+        const isForgotten = isDead && await removeApnsTokenFromAllSessions(deviceToken, refusedAt);
+        const since = refusedAt === undefined ? '' : ` since=${new Date(refusedAt).toISOString()}`;
+        console.warn(`[APNs] push refused status=${status} reason=${reason || 'unknown'} environment=${config.environment}${since}${isForgotten ? '; phone forgotten' : ''}`);
+        resolve(`${status} ${reason || 'unknown'}`);
       });
       req.on('error', (error) => {
         console.warn('[APNs] request error:', error?.message ?? error);
-        resolve();
+        resolve('request failed');
       });
       req.end(body);
     });
@@ -548,7 +559,10 @@ export const createApnsRuntime = (deps) => {
     }
   };
 
+  /** Resolves to the number of phones Apple accepted the push for, and why it did not take the others. */
   const sendViaDirectApns = async (tokenGroups, payload, config) => {
+    let accepted = 0;
+    const refusals = [];
     const jwt = getJwt(config);
     const body = buildBody(payload);
     const sendConfig = { ...config, tag: typeof payload?.tag === 'string' ? payload.tag : undefined };
@@ -564,6 +578,7 @@ export const createApnsRuntime = (deps) => {
         client = http2.connect(host);
       } catch (error) {
         console.warn('[APNs] connect failed:', error?.message ?? error);
+        refusals.push('Apple unreachable');
         continue;
       }
 
@@ -572,6 +587,7 @@ export const createApnsRuntime = (deps) => {
         const finish = () => {
           if (settled) return;
           settled = true;
+          clearTimeout(timeout);
           try {
             client.close();
           } catch {
@@ -579,15 +595,28 @@ export const createApnsRuntime = (deps) => {
           }
           resolve();
         };
+        const timeout = setTimeout(() => {
+          console.warn('[APNs] no answer from Apple in time');
+          refusals.push('no answer in time');
+          finish();
+          client.destroy();
+        }, APNS_TIMEOUT_MS);
         client.on('error', (error) => {
           console.warn('[APNs] session error:', error?.message ?? error);
+          if (!settled) refusals.push('Apple unreachable');
           finish();
         });
         Promise.all(
-          deviceTokens.map((token) => sendOne(client, token, body, jwt, sendConfig)),
+          deviceTokens.map(async (token) => {
+            const refusal = await sendOne(client, token, body, jwt, { ...sendConfig, environment: effectiveEnvironment });
+            if (settled) return;
+            if (refusal) refusals.push(refusal);
+            else accepted += 1;
+          }),
         ).finally(finish);
       });
     }
+    return { accepted, refusals };
   };
 
   // NOT gated on UI visibility (unlike web push). A backgrounded WKWebView can't reliably
@@ -645,6 +674,7 @@ export const createApnsRuntime = (deps) => {
   /**
    * One notice to every phone with the Vega app. `payload` is what Apple may read; `sealed`
    * (`{ title, body, data }`) goes only to phones that gave a key. Needs this server's own APNs key.
+   * Resolves to `{ accepted, refusals }`: the number of phones Apple accepted it for, and why each other one got none.
    */
   const sendApnsToVegaApps = async ({ sealed, ...payload }) => {
     const store = await readTokensFromDisk();
@@ -654,20 +684,24 @@ export const createApnsRuntime = (deps) => {
         if (entry.app === VEGA_APP && !devices.has(entry.deviceToken)) devices.set(entry.deviceToken, entry);
       }
     }
-    if (devices.size === 0) return;
+    if (devices.size === 0) return { accepted: 0, refusals: [] };
     const config = await resolveApnsConfig();
     if (!config) {
       if (!warnedVegaUnconfigured) {
         warnedVegaUnconfigured = true;
         console.warn(`[APNs] Vega notices need an APNs key in ${APNS_KEY_DIR || 'the OpenChamber config apns/ directory'}; the push relay cannot reach the Vega app.`);
       }
-      return;
+      return { accepted: 0, refusals: ['no APNs key'] };
     }
-    await Promise.all([...devices.values()].map((entry) => sendViaDirectApns(
+    const results = await Promise.all([...devices.values()].map((entry) => sendViaDirectApns(
       new Map([[entry.environment, [entry.deviceToken]]]),
       entry.pushKey ? { ...payload, data: { enc: sealPushContent(entry.pushKey, sealed) } } : payload,
       config,
     )));
+    return {
+      accepted: results.reduce((total, { accepted }) => total + accepted, 0),
+      refusals: results.flatMap(({ refusals }) => refusals),
+    };
   };
 
   // What the relay and the push service see for a device with a key: the

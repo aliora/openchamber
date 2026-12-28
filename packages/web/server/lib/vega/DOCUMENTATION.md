@@ -457,6 +457,7 @@ the sealed part of a notice has a `kind` and what a tap opens:
 | `account` | `hostId` | the accounts |
 | `offline` | `hostId` | the machines |
 | `several` | none | the session list |
+| `agent` | `hostId`, `sessionId` | the session whose agent used its notify tool |
 
 A page that waits for an answer is a `question` without `itemId`; it can only be
 answered in the session.
@@ -939,6 +940,9 @@ capability ends the nap, because its call button is the only one it has.
 - Nothing is sent for the session on the phone's screen or for a muted one. An
   open Vega tab on a computer does not hold notices back, unless the owner turned
   `atComputer` off; there a finished turn under 20 s counts as the owner's own chat.
+- An agent's notify tool (`agentPhoneNotice`) goes to the phone at once. The
+  settings, mutes and screen above do not hold it back: the agent has something
+  to say now, and `agentNotifyToolEnabled` turns the whole tool off.
 - Apple sees a fixed sentence per kind and hashed ids. Titles, machine names,
   text and session ids are inside the seal only.
 - During a nap no text, file or speech of the user reaches a model, starts work,

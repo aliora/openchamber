@@ -77,3 +77,19 @@ describe('shared control notification delivery', () => {
     expect(control.write.mock.calls).toEqual(legacy.write.mock.calls);
   });
 });
+
+describe('whether a window received the notice', () => {
+  const closed = { write: () => { throw new Error('closed'); } };
+  const open = { write: () => {} };
+
+  it.each([
+    ['no client is connected', {}, false],
+    ['the only client is gone', { getOpenChamberEventClients: () => new Set([closed]) }, false],
+    ['a control client took it', { getOpenChamberEventClients: () => new Set([closed, open]) }, true],
+    ['a notification client took it', { getUiNotificationClients: () => new Set([open]) }, true],
+    ['the global broadcaster reached one', { getBroadcastGlobalUiEvent: () => () => true }, true],
+    ['the global broadcaster reached none', { getBroadcastGlobalUiEvent: () => () => false }, false],
+  ])('%s', (_name, overrides, reached) => {
+    expect(createRuntime(overrides).broadcastUiNotification({ title: 'Done' })).toBe(reached);
+  });
+});

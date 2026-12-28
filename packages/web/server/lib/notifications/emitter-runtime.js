@@ -58,10 +58,11 @@ export const createNotificationEmitterRuntime = (dependencies) => {
     return false;
   };
 
+  /** Returns whether at least one connected window was written to. */
   const broadcastUiNotification = (payload, options = {}) => {
     const desktopNotifyEnabled = getDesktopNotifyEnabled();
     if (!payload || typeof payload !== 'object') {
-      return;
+      return false;
     }
 
     const desktopNotificationDelivered = options.desktopNotificationDelivered === true;
@@ -81,12 +82,14 @@ export const createNotificationEmitterRuntime = (dependencies) => {
 
     // New clients share the control SSE; older clients retain their dedicated
     // notification SSE. The global broadcaster still owns WebSocket delivery.
+    let reached = false;
     const controlClients = getOpenChamberEventClients();
     if (controlClients.size > 0) {
       const serializedPayload = JSON.stringify(syntheticPayload);
       for (const client of controlClients) {
         try {
           writeSseEvent(client, syntheticPayload, serializedPayload);
+          reached = true;
         } catch {
           // One disconnected control client must not block other transports.
         }
@@ -97,23 +100,24 @@ export const createNotificationEmitterRuntime = (dependencies) => {
       ? getBroadcastGlobalUiEvent()
       : null;
     if (broadcastGlobalUiEvent) {
-      broadcastGlobalUiEvent(syntheticPayload);
-      return;
+      return broadcastGlobalUiEvent(syntheticPayload) || reached;
     }
 
     const clients = getUiNotificationClients();
     if (clients.size === 0) {
-      return;
+      return reached;
     }
 
     const serializedPayload = JSON.stringify(syntheticPayload);
     for (const res of clients) {
       try {
         writeSseEvent(res, syntheticPayload, serializedPayload);
+        reached = true;
       } catch {
         // ignore
       }
     }
+    return reached;
   };
 
   return {
