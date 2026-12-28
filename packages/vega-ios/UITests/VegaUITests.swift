@@ -5,6 +5,11 @@ import XCTest
 final class VegaUITests: XCTestCase {
     private let app = XCUIApplication()
 
+    /// A test that failed with the phone on its side must not hand the desk view to the next one.
+    override func setUp() async throws {
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     func testOneConversation() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
         continueAfterFailure = false
@@ -485,6 +490,9 @@ final class VegaUITests: XCTestCase {
         shows("Görüşme kapalı")
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
+        // The page underneath is hidden from VoiceOver too.
+        XCTAssertFalse(composer.exists)
+        XCTAssertFalse(tab("Ayarlar").exists)
         shoot("\(name)-kapali")
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
         edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 300, dy: 0)))
@@ -504,9 +512,7 @@ final class VegaUITests: XCTestCase {
         shoot("\(name)-ayarlar-dikey")
         turn(.portrait)
         tab("Vega").tap()
-        composer.tap()
-        composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
-        app.swipeDown()
+        app.buttons["Gönder"].firstMatch.tap()
 
         try show("talk")
         call()
