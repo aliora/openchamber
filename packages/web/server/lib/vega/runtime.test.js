@@ -177,6 +177,28 @@ describe('createVegaRuntime', () => {
     }
   });
 
+  it('passes a decision on to the session the settings file names', async () => {
+    const service = await startFakeReviewService({ key: 'k', cards: [reviewCard()] });
+    try {
+      const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-review-'));
+      fs.writeFileSync(path.join(dataDir, 'hikaye-review.key'), 'k');
+      fs.writeFileSync(path.join(dataDir, 'hikaye-review-session.json'), JSON.stringify({ hostId: 'local', sessionId: 'ses_story' }));
+      const notices = [];
+      await start({ enabled: true, dataDir, env: { VEGA_REVIEW_URL: service.url }, sendPhonePush: async (notice) => { notices.push(notice); return { accepted: 1, refusals: [] }; } });
+      const { runtime, server } = opened.at(-1);
+      const asked = [];
+      server.on('request', (req) => asked.push(req.url));
+      await waitFor(() => notices.length === 1);
+      expect(notices[0].sealed.data).toMatchObject({ kind: 'review', hostId: 'local', sessionId: 'ses_story' });
+      const { story, sha, turn } = reviewCard();
+      const board = await (await runtime.videoReviews()).decide({ story, sha, turn, decision: 'approve' });
+      expect(board.approved[0].session).toMatchObject({ hostId: 'local', sessionId: 'ses_story' });
+      await waitFor(() => asked.some((url) => url.includes('ses_story')));
+    } finally {
+      await service.stop();
+    }
+  });
+
   it('shows a logo chosen in OpenChamber without a restart', async () => {
     const settings = {};
     const base = await start({ enabled: true, settings });

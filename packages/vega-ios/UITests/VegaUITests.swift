@@ -184,79 +184,139 @@ final class VegaUITests: XCTestCase {
         app.launch()
         pair(link)
         XCTAssert(app.buttons["Ekle"].waitForExistence(timeout: 20))
-        XCTAssertFalse(app.buttons["2 video onay bekliyor"].exists)
+        XCTAssertFalse(app.buttons["2 oturum seni bekliyor"].exists)
         defer { try? show("fresh") }
 
+        // One bubble for the session with a video and the one that asks for permission.
         try show("reviews")
-        let pill = app.buttons["2 video onay bekliyor"]
+        let pill = app.buttons["2 oturum seni bekliyor"]
         XCTAssert(pill.waitForExistence(timeout: 20))
         shoot("\(name)-onay-giris")
         pill.tap()
-        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Fenerin son gecesi'")).firstMatch
-        XCTAssert(first.waitForExistence(timeout: 5))
-        sleep(3)
+        let session = row("Hikâye Shorts, Seni bekliyor")
+        XCTAssert(session.waitForExistence(timeout: 10))
         shoot("\(name)-onay-liste")
-        first.tap()
-        let approve = app.buttons["Onayla"], fix = app.buttons["Düzelt"], undo = app.buttons["Geri al"], trash = app.buttons["Çöpe at"]
-        XCTAssert(approve.waitForExistence(timeout: 5))
+        session.tap()
+        let approve = app.buttons["Onayla"].firstMatch, undo = app.buttons["Geri al"].firstMatch, trash = app.buttons["Çöpe at"].firstMatch
+        let fix = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Düzelt'")).firstMatch
+        let video = app.buttons["Video: Fenerin son gecesi"].firstMatch
+        XCTAssert(approve.waitForExistence(timeout: 10))
+        XCTAssert(app.textFields["session-composer"].exists)
         sleep(3)
-        shoot("\(name)-onay-video")
+        shoot("\(name)-onay-oturum")
+        XCTAssertLessThan(trash.frame.maxY, app.textFields["session-composer"].frame.minY, "it opens at the end of the question")
 
-        fix.tap()
-        let send = app.buttons["Gönder"]
-        XCTAssert(send.waitForExistence(timeout: 5))
-        XCTAssertFalse(send.isEnabled)
+        reach(fix)
+        XCTAssert(app.navigationBars["Düzeltme notu"].waitForExistence(timeout: 5))
         app.descendants(matching: .any)["review-note"].firstMatch.typeText("Ses biraz daha kısık olsun")
         shoot("\(name)-onay-not")
-        send.tap()
+        app.navigationBars["Düzeltme notu"].buttons["Gönder"].tap()
         XCTAssert(undo.waitForExistence(timeout: 5))
-        sleep(1)
-        shoot("\(name)-onay-duzeltilecek")
-        undo.tap()
+        XCTAssert(app.staticTexts["Düzelt dedin"].exists)
+        XCTAssert(line("Sen: Düzelt (fener): Ses biraz daha kısık olsun").waitForExistence(timeout: 5))
+        XCTAssert(line("Tamam: Düzelt (fener)").waitForExistence(timeout: 10))
+        shoot("\(name)-onay-duzelt")
+        reach(undo)
         XCTAssert(approve.waitForExistence(timeout: 5))
+        XCTAssert(line("Sen: Karar geri alındı (fener)").waitForExistence(timeout: 5))
 
-        trash.tap()
-        let sure = app.buttons.matching(NSPredicate(format: "label == 'Çöpe at'"))
+        reach(trash)
         XCTAssert(app.staticTexts["Bu video çöpe atılsın mı?"].waitForExistence(timeout: 5))
-        XCTAssert(approve.exists && !undo.exists)
+        XCTAssertFalse(undo.exists)
         shoot("\(name)-onay-cop")
-        sure.allElementsBoundByIndex.last?.tap()
-        XCTAssert(undo.waitForExistence(timeout: 5))
-        undo.tap()
+        app.buttons.matching(NSPredicate(format: "label == 'Çöpe at'")).allElementsBoundByIndex.first(where: \.isHittable)?.tap()
+        XCTAssert(app.staticTexts["Çöpe attın"].waitForExistence(timeout: 5))
+        reach(undo)
         XCTAssert(approve.waitForExistence(timeout: 5))
 
-        // The file changed behind the open page: the tap decides nothing.
+        // Over the whole screen, where the file changes behind the open page: the tap decides nothing.
+        reach(video)
+        XCTAssert(app.navigationBars["Fenerin son gecesi"].waitForExistence(timeout: 5))
+        sleep(3)
+        shoot("\(name)-onay-video")
         try show("reviewRenewed")
-        approve.tap()
+        reach(approve)
         let newer = app.buttons["Yeni videoyu aç"]
         XCTAssert(newer.waitForExistence(timeout: 5))
-        XCTAssertFalse(approve.exists)
         shoot("\(name)-onay-degisti")
         newer.tap()
+        XCTAssert(newer.waitForNonExistence(timeout: 5))
         XCTAssert(approve.waitForExistence(timeout: 5))
-        approve.tap()
-        XCTAssert(undo.waitForExistence(timeout: 5))
+        reach(approve)
+        XCTAssert(app.staticTexts["Onayladın"].waitForExistence(timeout: 5))
         shoot("\(name)-onay-onaylandi")
         app.buttons["Kapat"].firstMatch.tap()
+        XCTAssert(line("Sen: Onayla (fener)").waitForExistence(timeout: 5))
+        leaveSession()
 
-        // The only one left opens at once.
-        let last = app.buttons["1 video onay bekliyor"]
-        XCTAssert(last.waitForExistence(timeout: 5))
-        last.tap()
-        XCTAssert(approve.waitForExistence(timeout: 5))
+        // Two videos of one session are one that waits, and it opens at once.
+        try show("reviewTwo")
+        let one = app.buttons["1 oturum seni bekliyor"]
+        XCTAssert(one.waitForExistence(timeout: 20))
+        one.tap()
+        XCTAssert(approve.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "Bu videoyu onaylıyor musun?").count, 2)
         XCTAssert(app.staticTexts["Notun: Son cümle daha yavaş okunsun"].exists)
+        shoot("\(name)-onay-iki")
+        leaveSession()
+
+        // Whether it goes out is a question of its own, in the session and over the whole screen.
+        try show("reviewPublish")
+        XCTAssert(one.waitForExistence(timeout: 20))
+        one.tap()
+        let publish = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Yayınla'")).firstMatch
+        XCTAssert(publish.waitForExistence(timeout: 10))
+        XCTAssert(app.staticTexts["Bu video YouTube'da yayınlansın mı?"].exists)
+        XCTAssert(publish.label.hasSuffix("20:00"))
+        XCTAssertFalse(approve.exists)
+        sleep(2)
+        shoot("\(name)-onay-yayin")
+        XCTAssertLessThan(trash.frame.maxY, app.textFields["session-composer"].frame.minY, "it opens at the end of the question")
+        reach(video)
+        XCTAssert(app.navigationBars["Fenerin son gecesi"].waitForExistence(timeout: 5))
+        sleep(2)
+        shoot("\(name)-onay-yayin-video")
+        reach(app.buttons["Yayınla"].firstMatch)
+        XCTAssert(app.staticTexts["Yayınla dedin"].waitForExistence(timeout: 5))
         app.buttons["Kapat"].firstMatch.tap()
+        XCTAssert(line("Sen: Yayınla (fener)").waitForExistence(timeout: 5))
+        shoot("\(name)-onay-yayinla-dedin")
+        leaveSession()
+
+        // The machine of the session is away, and the video is watched and decided all the same.
+        try show("reviewAway")
+        XCTAssert(one.waitForExistence(timeout: 20))
+        one.tap()
+        XCTAssert(approve.waitForExistence(timeout: 10))
+        XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'ulaşılamıyor'")).firstMatch.waitForExistence(timeout: 5))
+        shoot("\(name)-onay-uzak")
+        reach(video)
+        XCTAssert(app.navigationBars["Fenerin son gecesi"].waitForExistence(timeout: 5))
+        app.buttons["Kapat"].firstMatch.tap()
+        XCTAssert(approve.waitForExistence(timeout: 5))
+        reach(approve)
+        XCTAssert(undo.waitForExistence(timeout: 5))
+        leaveSession()
+
+        // Without a session the video has a page of its own.
+        try show("reviewLoose")
+        XCTAssert(one.waitForExistence(timeout: 20))
+        one.tap()
+        XCTAssert(approve.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.textFields["session-composer"].exists)
+        sleep(2)
+        shoot("\(name)-onay-oturumsuz")
+        reach(approve)
+        XCTAssert(undo.waitForExistence(timeout: 5))
         openMenu()
-        let row = app.buttons["Video onayı"]
-        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
-        row.tap()
-        XCTAssert(app.navigationBars["Video onayı"].waitForExistence(timeout: 5))
-        app.buttons["Kapat"].firstMatch.tap()
+        app.buttons["Vega"].firstMatch.tap()
 
         guard environment["VEGA_NOTICES"] != nil else { return }
-        // A tapped notice leads to its video, over a sheet that was open. The phone registers once the
-        // computer has told it about notices.
+        // A tapped notice leads to its session with the video open, over a sheet that was open. The phone
+        // registers once the computer has told it about notices.
         try show("notices")
+        try show("reviewTwo")
+        XCTAssert(one.waitForExistence(timeout: 20))
         openSettings()
         XCTAssert(app.staticTexts["Bildirim izni açık"].waitForExistence(timeout: 5))
         XCUIDevice.shared.press(.home)
@@ -267,7 +327,9 @@ final class VegaUITests: XCTestCase {
         shoot("\(name)-onay-bildirim")
         notice.tap()
         XCTAssert(app.navigationBars["Fenerin son gecesi"].waitForExistence(timeout: 20))
-        XCTAssert(undo.waitForExistence(timeout: 5))
+        XCTAssert(approve.waitForExistence(timeout: 5))
+        app.buttons["Kapat"].firstMatch.tap()
+        XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 5))
     }
 
     /// Two hundred rows of very different heights: it opens at the end, scrolls up and comes back.
@@ -323,7 +385,7 @@ final class VegaUITests: XCTestCase {
         shoot("tek-is")
         try show("sub")
         shoot("alt-oturum")
-        app.buttons["1 iş seni bekliyor"].tap()
+        app.buttons["1 oturum seni bekliyor"].tap()
         XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 15))
         leaveSession()
         for (scene, name) in [("longWork", "uzun-baslik"), ("error", "hata"), ("waiting", "seni-bekliyor"), ("done", "bitti-kapali")] {
@@ -989,7 +1051,7 @@ final class VegaUITests: XCTestCase {
         // An older computer has no chat to open, so its finished sessions open here too.
         try show("oldServer")
         try show("sessionQuestion")
-        app.buttons["1 iş seni bekliyor"].tap()
+        app.buttons["1 oturum seni bekliyor"].tap()
         XCTAssert(send.waitForExistence(timeout: 10))
         XCTAssert(app.staticTexts["Ödeme ekranı düzeni"].exists)
         XCTAssertFalse(send.isEnabled)
@@ -1023,7 +1085,7 @@ final class VegaUITests: XCTestCase {
         tab("Vega").tap()
 
         try show("sessionTwo")
-        app.buttons["2 iş seni bekliyor"].tap()
+        app.buttons["2 oturum seni bekliyor"].tap()
         XCTAssert(row("Ödeme ekranı düzeni, Seni bekliyor").waitForExistence(timeout: 10))
         shoot("\(name)-panel-iki")
         row("Ödeme ekranı düzeni, Seni bekliyor").tap()
@@ -1105,7 +1167,7 @@ final class VegaUITests: XCTestCase {
         leaveSession()
 
         try show("sessionPermission")
-        app.buttons["1 iş seni bekliyor"].tap()
+        app.buttons["1 oturum seni bekliyor"].tap()
         XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 10))
         XCTAssert(app.buttons["Reddet"].waitForExistence(timeout: 10))
         sleep(1)
@@ -1426,7 +1488,7 @@ final class VegaUITests: XCTestCase {
 
         // Two taps lead from inside a session to one of another machine.
         tab("Vega").tap()
-        app.buttons["1 iş seni bekliyor"].tap()
+        app.buttons["1 oturum seni bekliyor"].tap()
         XCTAssert(app.textFields["session-composer"].waitForExistence(timeout: 10))
         openMenu()
         shoot("\(name)-menu-sol")

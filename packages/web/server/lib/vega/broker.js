@@ -4159,6 +4159,8 @@ export function createBroker({
     },
     clearHistory,
     media,
+    /** A message under its own id, which waits on the machine while the session runs. The same id again changes nothing. */
+    sendToSession: composer.send,
     phone: {
       isBrain: (sessionId) => Boolean(brainChat(LOCAL_HOST_ID, sessionId)),
       execute: (action, input, options) => desk.run(brainChat(LOCAL_HOST_ID, options?.sessionId)?.chatId, () => phoneBridge.execute(action, input, options)),

@@ -69,7 +69,7 @@ struct SessionRow: Codable, Equatable, Identifiable {
     var title: String
     var status: WorkStatus
     var parentID: String?
-    /// What it waits for, `approval` or `answer`.
+    /// What it waits for, `approval` or `answer`, and `video` when the phone knows of one.
     var asks: String?
     var step: String?
     /// `read`, `write`, `command`, `search`, `web`, `agent` or `other`.
@@ -151,22 +151,11 @@ struct WorkCount: Equatable {
     let waiting: Int
 
     var label: String? {
-        if waiting > 0 { return "\(waiting) iş seni bekliyor" }
+        if waiting > 0 { return "\(waiting) oturum seni bekliyor" }
         return active > 0 ? "\(active) iş çalışıyor" : nil
     }
 
     var napLabel: String? { waiting > 0 ? label : active > 0 ? "\(active) iş sürüyor" : nil }
-}
-
-extension WorkCount {
-    /// A card's sub-session is also in the list of its machine, so the two are never added up.
-    init(cards: [WorkCard], hosts: [SessionHost]) {
-        let roots = hosts.flatMap(\.roots)
-        func count(_ matches: (WorkStatus) -> Bool) -> Int {
-            max(cards.count { matches($0.status) }, roots.count { matches($0.status) })
-        }
-        self.init(active: count(\.isActive), waiting: count { $0 == .waiting })
-    }
 }
 
 /// One message of a session: a prompt, or everything the session said until the next one.

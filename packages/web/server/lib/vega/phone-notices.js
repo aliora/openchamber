@@ -35,6 +35,7 @@ const PUBLIC_LINES = {
   several: 'Birkaç iş bitti.',
   agent: 'Bir ajanın sana mesajı var.',
   review: 'Bir video kararını bekliyor.',
+  publish: 'Bir video yayın kararını bekliyor.',
 };
 
 const opaque = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 32);
@@ -65,13 +66,13 @@ export const agentPhoneNotice = ({ title, body = '', sessionId }) => ({
 });
 
 /** A video that waits for the owner's decision. The phone shows the open seal on its lock screen, so the title stays out of the words. */
-export const reviewPhoneNotice = ({ story, sha, turn }) => ({
+export const reviewPhoneNotice = ({ story, sha, turn, question, session }) => ({
   title: 'Vega',
-  body: PUBLIC_LINES.review,
+  body: PUBLIC_LINES[question ?? 'review'],
   level: 'active',
   tag: opaque(`review:${story}:${sha}:${turn}`),
   threadId: opaque('review'),
-  sealed: { title: 'Video onayı', body: PUBLIC_LINES.review, data: { kind: 'review', story, sha } },
+  sealed: { title: question ? 'Video yayını' : 'Video onayı', body: PUBLIC_LINES[question ?? 'review'], data: { kind: 'review', story, sha, ...(session && { hostId: session.hostId, sessionId: session.sessionId }) } },
 });
 
 const endingOf = ({ type, data }) => {

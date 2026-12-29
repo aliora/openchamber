@@ -20,7 +20,6 @@ struct ChatScreen: View {
                 VStack(spacing: 4) {
                     header
                     workPill
-                    ReviewPill(reviews: conversation.reviews)
                 }
             }
             .safeAreaBar(edge: .bottom, spacing: 0) { footer }
@@ -131,8 +130,7 @@ struct ChatScreen: View {
 
     /// A single waiting session needs no list to be picked from.
     private func showWork() {
-        if conversation.workCount.waiting == 1, let only = conversation.hosts.onlyWaiting,
-           conversation.show(only) { return }
+        if let only = conversation.onlyWaiting, conversation.show(only) { return }
         conversation.goTo(.sessions)
     }
 

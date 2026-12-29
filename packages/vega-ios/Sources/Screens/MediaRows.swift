@@ -240,7 +240,7 @@ private struct VideoTile: View {
             Color.primary.opacity(0.06)
                 .overlay { if let poster { Image(uiImage: poster).resizable().scaledToFill().transition(.opacity) } }
                 .overlay { if let problem { MediaProblemView(problem: problem) { Task { await load(again: true) } } } else { play } }
-                .overlay(alignment: .bottomTrailing) { if problem == nil { length } }
+                .overlay(alignment: .bottomTrailing) { if problem == nil { LengthMark(item: item) } }
                 .clipShape(.rect(cornerRadius: 14))
         }
         .matchedTransitionSource(id: item.id, in: zoom)
@@ -258,11 +258,7 @@ private struct VideoTile: View {
         Button { isOpen = true } label: {
             ZStack {
                 Color.clear
-                Image(systemName: "play.fill")
-                    .font(.title2)
-                    .foregroundStyle(.white)
-                    .frame(width: 56, height: 56)
-                    .background(.black.opacity(0.45), in: .circle)
+                PlayMark()
             }
             .contentShape(.rect)
         }
@@ -270,19 +266,6 @@ private struct VideoTile: View {
         .accessibilityLabel("Video: \(item.name)")
         .accessibilityValue(item.durationLabel ?? "")
         .accessibilityHint("Oynatır")
-    }
-
-    @ViewBuilder private var length: some View {
-        if let label = item.durationLabel {
-            Text(label)
-                .font(.caption.weight(.medium).monospacedDigit())
-                .foregroundStyle(.white)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(.black.opacity(0.55), in: .capsule)
-                .padding(8)
-                .accessibilityHidden(true)
-        }
     }
 
     private func load(again: Bool) async {
@@ -412,6 +395,34 @@ private struct FileRow: View {
         Task {
             await file.load()
             preview = file.url
+        }
+    }
+}
+
+/// On the first picture of a video.
+struct PlayMark: View {
+    var body: some View {
+        Image(systemName: "play.fill")
+            .font(.title2)
+            .foregroundStyle(.white)
+            .frame(width: 56, height: 56)
+            .background(.black.opacity(0.45), in: .circle)
+    }
+}
+
+struct LengthMark: View {
+    let item: MediaItem
+
+    var body: some View {
+        if let label = item.durationLabel {
+            Text(label)
+                .font(.caption.weight(.medium).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(.black.opacity(0.55), in: .capsule)
+                .padding(8)
+                .accessibilityHidden(true)
         }
     }
 }

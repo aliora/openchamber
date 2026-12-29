@@ -12,7 +12,7 @@ import { registerVegaVideoReviewRoutes } from './video-review-routes.js';
 import { createVideoReview } from './video-review.js';
 
 const SHA = 'a'.repeat(64);
-const PHONE = { authMethod: 'pairing', clientKind: 'mobile', devicePlatform: 'ios' };
+const PHONE = { label: 'Telefon', authMethod: 'pairing', clientKind: 'mobile', devicePlatform: 'ios' };
 const CLIENTS = {
   phone: PHONE,
   desktop: { authMethod: 'desktop-local', clientKind: 'desktop', devicePlatform: 'macos' },
@@ -76,6 +76,23 @@ describe('/api/vega/reviews', () => {
     expect(await (await decide(approval)).json()).toMatchObject({ waiting: [], approved: [{ turn: 1, undoable: true }] });
     expect(await (await decide({ ...approval, decision: 'undo', turn: 1 })).json()).toMatchObject({ waiting: [{ turn: 2 }] });
     expect(service.decisions).toEqual([{ ...approval, note: '' }, { ...approval, decision: 'undo', turn: 1, note: '' }]);
+  });
+
+  it('passes the question on only when the phone answered it, and only one it knows', async () => {
+    service.cards = [reviewCard({ question: 'publish', publish_at: 1_800_000_000 }), reviewCard({ story: 'baska', question: 'sell', publish_at: null })];
+    const { get, decide } = await start();
+    const { waiting, ...lists } = await (await get()).json();
+    expect(Object.keys(lists).sort()).toEqual(['approved', 'fix', 'note_limit', 'trash']);
+    expect(waiting[0]).toMatchObject({ question: 'publish', publish_at: 1_800_000_000 });
+    expect(waiting[1]).not.toHaveProperty('question');
+    expect(waiting[1]).not.toHaveProperty('publish_at');
+    // An app from before the question approves the same card, which goes on waiting.
+    expect(await (await decide(approval)).json()).toMatchObject({ approved: [], waiting: [{ story: 'ornek', turn: 1 }, {}] });
+    expect(service.decisions).toEqual([{ ...approval, note: '' }]);
+    expect((await decide({ ...approval, turn: 1, question: 'sell' })).status).toBe(400);
+    expect(service.decisions).toHaveLength(1);
+    expect(await (await decide({ ...approval, turn: 1, question: 'publish' })).json()).toMatchObject({ approved: [{ story: 'ornek', turn: 2 }] });
+    expect(service.decisions[1]).toEqual({ ...approval, turn: 1, note: '', question: 'publish' });
   });
 
   it.each([
@@ -154,6 +171,15 @@ describe('/api/vega/reviews', () => {
     expect(await answer(await decide({ ...approval, decision: 'publish' }))).toMatchObject([400, { code: 'refused' }]);
     expect(await answer(await decide({ ...approval, turn: '0' }))).toMatchObject([400, { code: 'refused' }]);
     expect(service.decisions).toEqual([]);
+  });
+
+  it('tells where the owner decided, whatever the request claims', async () => {
+    const decided = [];
+    const { decide } = await start({ reviews: { decide: async (...args) => { decided.push(args); return {}; } } });
+    await decide({ ...approval, device: { name: 'x' } });
+    expect(decided).toEqual([[{ ...approval, device: { name: 'x' } }, { name: 'Telefon', app: 'mobile', os: 'ios' }]]);
+    await decide(approval, { Authorization: 'Bearer desktop' });
+    expect(decided).toHaveLength(1);
   });
 
   it('reads the key for every request, and is off without the file', async () => {

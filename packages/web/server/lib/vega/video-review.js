@@ -12,6 +12,9 @@ const STORY = /^[a-z0-9_-]{1,100}$/;
 const SHA = /^[0-9a-f]{64}$/;
 const RANGE = /^bytes=(?:\d+-\d*|-\d+)$/;
 
+// What the card asks. Without it the owner is asked about the video itself; a word unknown here asks that too.
+const questionSchema = z.literal('publish');
+
 const cardSchema = z.object({
   story: z.string().regex(STORY),
   title: z.string(),
@@ -26,6 +29,11 @@ const cardSchema = z.object({
   text: z.string(),
   renewed: z.boolean(),
   undoable: z.boolean(),
+  question: questionSchema.optional().catch(undefined),
+  /** When the video is to go out, in Unix seconds. */
+  publish_at: z.number().optional().catch(undefined),
+  /** The session that makes the video, once the service names one. */
+  session: z.object({ hostId: z.string().min(1), sessionId: z.string().min(1), title: z.string().optional() }).optional().catch(undefined),
 });
 const boardSchema = z.object({
   waiting: z.array(cardSchema),
@@ -40,6 +48,8 @@ const decisionSchema = z.object({
   sha: z.string().regex(SHA).or(z.literal('')),
   turn: z.number().int(),
   note: z.string().default(''),
+  /** The question the phone had on its screen. Never filled in here: an older app asked nothing about publishing. */
+  question: questionSchema.optional(),
 });
 const refusalSchema = z.object({ error: z.string() });
 

@@ -66,7 +66,7 @@ export function createReviewNotices({ file, readBoard, push, now = Date.now, tim
       run = {};
       timer = timers.setTimeout(loop, 0, run);
     },
-    /** The owner put this video back themselves, so it is no news. */
+    /** The owner just decided about this video. When it waits again or still, that is no news. */
     known({ waiting }, story) {
       const card = waiting.find((entry) => entry.story === story);
       if (!card) return;

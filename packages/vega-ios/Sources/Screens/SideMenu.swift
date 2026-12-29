@@ -108,7 +108,7 @@ struct SideMenu: View {
     private static let recentSessions = 5
 
     var body: some View {
-        let list = SessionList(conversation.machines, older: Self.recentSessions)
+        let list = SessionList(conversation.listed, older: Self.recentSessions)
         let waiting = list.lines(.waiting)
         List {
             chats.tint(.primary)
@@ -119,10 +119,6 @@ struct SideMenu: View {
             ListHeading(title: "Son oturumlar", symbol: "clock")
             ForEach(list.recent(Self.recentSessions)) { row($0, nil) }
             Button("Bütün oturumlar", systemImage: "rectangle.stack") { leave { conversation.goTo(.sessions) } }.foregroundStyle(Color.quiet).plainRow()
-            // Stays when nothing waits, because a decision can be taken back here.
-            if conversation.reviews.board != nil {
-                Button("Video onayı", systemImage: "play.rectangle") { leave { conversation.reviews.show(nil) } }.foregroundStyle(Color.quiet).plainRow()
-            }
         }
         .listStyle(.plain)
         .scrollEdgeEffectStyle(.hard, for: .top)

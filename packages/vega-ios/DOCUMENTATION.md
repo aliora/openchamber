@@ -261,10 +261,18 @@ when those change.
   extension opens them, and a notice it cannot open keeps the general sentence. Unpairing takes the address and the key back.
 - A tap opens the session, or puts the words of a job that was not delivered back into the field. A tap before the
   connection is there waits for it, until the app leaves the screen.
-- Videos of a computer that has some to review wait in `Reviews`. A line at the top of the chat shows how many, the side
-  menu keeps the way to the lists, and a notice of the kind `review` opens its video. Only the buttons on `ReviewScreen`
-  decide. A decision names the file and its turn and is sent once. When its answer is lost, the lists are read again and
-  tell what counts. A page belongs to one file: when a newer one takes its place, the page says so and offers it.
+- Videos of a computer that has some to review wait in `Reviews`. A video stands in the chat of its session with a question
+  card under it, from the review server's own words, so it can be watched and decided while the session's machine is away.
+  Its session counts once among those that wait. A video without a session gets a row "Video onayı" in the session lists,
+  which opens the same cards without a chat. A notice of the kind `review` opens the session with the video over it. After a
+  decision the video stays with "Geri al": before the message that told the session, or at the end for a day when that
+  message is not there. For that day the session keeps a row, also when its machine is not listed. Only the buttons in
+  `ReviewScreen.swift` decide. A decision names the file and its turn and is sent once. When its answer is lost, the lists
+  are read again and tell what counts. A page belongs to one file: when a newer one takes its place, the page says so and
+  offers it.
+- A card with `question: "publish"` asks whether the video goes out, with its planned time on the button "Yayınla". The
+  decision carries the question that was on the screen, so an approval without it never means publishing:
+  the video goes on waiting, and the card says that the approval did not count.
 - "Reddet" and "Yanıtla" work without the app. `NoticeCourier` opens a line of its own, and `NoticeReply` sends the answer
   only while the same request still waits. A permission is never given there: "Aç ve onayla" opens the card, which asks for
   Face ID. When an answer is lost or its arrival is uncertain, "Cevap gitmedi" says so.
