@@ -35,12 +35,19 @@ const cardSchema = z.object({
   /** The session that makes the video, once the service names one. */
   session: z.object({ hostId: z.string().min(1), sessionId: z.string().min(1), title: z.string().optional() }).optional().catch(undefined),
 });
+// Work that waits for the owner's help. `story` is empty when it is about no single video. The service's `detail` is a
+// technical line and stays there.
+const stuckSchema = z.object({ story: z.string().regex(STORY).or(z.literal('')), text: z.string().min(1) });
+const uploadSchema = z.object({ story: z.string(), title: z.string() });
 const boardSchema = z.object({
   waiting: z.array(cardSchema),
   approved: z.array(cardSchema),
   fix: z.array(cardSchema),
   trash: z.array(cardSchema),
   note_limit: z.number().int(),
+  // An entry that cannot be read must not take the videos with it.
+  stuck: z.array(stuckSchema.nullable().catch(null)).catch([]),
+  uploads: z.array(uploadSchema.nullable().catch(null)).catch([]),
 });
 const decisionSchema = z.object({
   story: z.string().regex(STORY),
@@ -60,6 +67,13 @@ export class ReviewError extends Error {
     this.code = code;
   }
 }
+
+/** Names the video of every stuck entry, as far as the board knows its title. */
+const withStuckTitles = ({ uploads, stuck, ...board }) => {
+  const { waiting, approved, fix, trash } = board;
+  const titles = new Map([...uploads.filter(Boolean), ...waiting, ...approved, ...fix, ...trash].map(({ story, title }) => [story, title]));
+  return { ...board, stuck: stuck.filter(Boolean).map((entry) => ({ ...entry, title: titles.get(entry.story) || entry.story })) };
+};
 
 const parseJson = (raw) => {
   try {
@@ -117,7 +131,7 @@ export function createVideoReview({ keyFile, url = SERVICE_URL }) {
     if (statusCode !== 200) throw unavailable(statusCode);
     const board = boardSchema.safeParse(answer);
     if (!board.success) throw new ReviewError(502, 'unavailable', 'Onay servisinin cevabı okunamadı.');
-    return board.data;
+    return withStuckTitles(board.data);
   };
 
   return {

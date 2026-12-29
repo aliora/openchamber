@@ -71,6 +71,24 @@ describe('/api/vega/reviews', () => {
     expect(board.waiting[0]).not.toHaveProperty('extra');
   });
 
+  it('names the video of stuck work and keeps the lists when an entry is unreadable', async () => {
+    const text = 'Yayın saati geçti, videonun açık olduğu görülemedi';
+    service.uploads = [{ story: 'eski', title: 'Eski hikâye', state: 'scheduled' }, { story: 'yarim' }];
+    service.stuck = [{ story: 'eski', text, detail: 'exit 1' }, { story: 'ornek', text }, { story: 'yarim', text }, { story: '', text }, { story: 'eski' }];
+    const { get } = await start();
+    const board = await (await get()).json();
+    expect(board.stuck).toEqual([
+      { story: 'eski', title: 'Eski hikâye', text },
+      { story: 'ornek', title: 'Örnek hikâye', text },
+      { story: 'yarim', title: 'yarim', text },
+      { story: '', title: '', text },
+    ]);
+    expect(board.waiting).toHaveLength(1);
+    expect(board).not.toHaveProperty('uploads');
+    service.stuck = undefined;
+    expect(await (await get()).json()).toMatchObject({ waiting: [{ story: 'ornek' }], stuck: [] });
+  });
+
   it('decides, takes it back and answers with the new lists', async () => {
     const { decide } = await start();
     expect(await (await decide(approval)).json()).toMatchObject({ waiting: [], approved: [{ turn: 1, undoable: true }] });
@@ -82,7 +100,7 @@ describe('/api/vega/reviews', () => {
     service.cards = [reviewCard({ question: 'publish', publish_at: 1_800_000_000 }), reviewCard({ story: 'baska', question: 'sell', publish_at: null })];
     const { get, decide } = await start();
     const { waiting, ...lists } = await (await get()).json();
-    expect(Object.keys(lists).sort()).toEqual(['approved', 'fix', 'note_limit', 'trash']);
+    expect(Object.keys(lists).sort()).toEqual(['approved', 'fix', 'note_limit', 'stuck', 'trash']);
     expect(waiting[0]).toMatchObject({ question: 'publish', publish_at: 1_800_000_000 });
     expect(waiting[1]).not.toHaveProperty('question');
     expect(waiting[1]).not.toHaveProperty('publish_at');

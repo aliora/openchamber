@@ -17,7 +17,7 @@ let running;
 beforeEach(() => {
   vi.useFakeTimers({ now: Date.parse('2026-12-29T09:00:00Z') });
   folder = fs.mkdtempSync(path.join(os.tmpdir(), 'review-notices-'));
-  world = { waiting: [reviewCard()], accepted: 1, sent: [], looks: 0, logger: { warn: vi.fn() } };
+  world = { waiting: [reviewCard()], stuck: [], accepted: 1, sent: [], looks: 0, logger: { warn: vi.fn() } };
   running = [];
 });
 afterEach(() => {
@@ -32,7 +32,7 @@ const start = () => {
     readBoard: async () => {
       world.looks += 1;
       if (world.error) throw world.error;
-      return { waiting: world.waiting };
+      return { waiting: world.waiting, stuck: world.stuck };
     },
     push: async (notice) => {
       world.sent.push(notice);
@@ -131,6 +131,82 @@ describe('createReviewNotices', () => {
     notices.known({ waiting: world.waiting }, 'ornek');
     await pass(5 * MINUTE);
     expect(world.sent).toHaveLength(1);
+  });
+
+  describe('stuck work', () => {
+    const late = { story: 'ornek', title: 'Örnek hikâye', text: 'Yayın saati geçti, videonun açık olduğu görülemedi' };
+    const drawing = { story: 'fener', title: 'fener', text: 'Görsel aşaması bekliyor' };
+    beforeEach(() => { world.waiting = []; });
+
+    it('names the video and the reason inside the seal only', async () => {
+      world.stuck = [late];
+      start();
+      await pass(MINUTE);
+      expect(world.sent).toHaveLength(1);
+      const [{ sealed, ...open }] = world.sent;
+      expect(sealed).toEqual({ title: 'Video takıldı', body: `Örnek hikâye: ${late.text}`, data: { kind: 'stuck' } });
+      expect(JSON.stringify(open)).not.toMatch(/ornek|Örnek|Yayın saati/);
+    });
+
+    it('tells it once, also after a restart days later', async () => {
+      world.stuck = [late];
+      const first = start();
+      await pass(10 * MINUTE);
+      first.stop();
+      await pass(3 * 24 * 60 * MINUTE);
+      start();
+      await pass(10 * MINUTE);
+      expect(world.sent).toHaveLength(1);
+    });
+
+    it('puts what is found at once into one notice and tells only what is new later', async () => {
+      world.stuck = [late, { story: '', title: '', text: 'YouTube yüklemesi durdu' }];
+      start();
+      await pass(MINUTE);
+      expect(world.sent.map(({ sealed }) => [sealed.title, sealed.body])).toEqual([['2 iş takıldı', `Örnek hikâye: ${late.text} · YouTube yüklemesi durdu`]]);
+      world.stuck = [...world.stuck, drawing];
+      await pass(MINUTE);
+      expect(world.sent.slice(1).map(({ sealed }) => sealed.body)).toEqual(['fener: Görsel aşaması bekliyor']);
+    });
+
+    it('stays quiet when it comes and goes, and tells it again after an hour away', async () => {
+      world.stuck = [drawing];
+      start();
+      await pass(MINUTE);
+      for (let round = 0; round < 5; round += 1) {
+        world.stuck = [];
+        await pass(30 * MINUTE);
+        world.stuck = [drawing];
+        await pass(30 * MINUTE);
+      }
+      expect(world.sent).toHaveLength(1);
+      world.stuck = [];
+      await pass(61 * MINUTE);
+      world.stuck = [drawing];
+      await pass(MINUTE);
+      expect(world.sent).toHaveLength(2);
+    });
+
+    it('does not take an unreachable service for solved work', async () => {
+      world.stuck = [drawing];
+      start();
+      await pass(MINUTE);
+      world.error = new ReviewError(502, 'unreachable', 'away');
+      await pass(3 * 60 * MINUTE);
+      world.error = null;
+      await pass(MINUTE);
+      expect(world.sent).toHaveLength(1);
+    });
+
+    it('tries again after five minutes when no phone took it', async () => {
+      Object.assign(world, { stuck: [drawing], accepted: 0 });
+      start();
+      await pass(4 * MINUTE);
+      expect(world.sent).toHaveLength(1);
+      world.accepted = 1;
+      await pass(20 * MINUTE);
+      expect(world.sent).toHaveLength(2);
+    });
   });
 
   it('is quiet without a key and logs a failure once', async () => {

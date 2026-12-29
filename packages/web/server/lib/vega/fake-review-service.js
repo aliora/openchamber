@@ -16,10 +16,10 @@ export const reviewCard = (over = {}) => ({
  * `seen` lists each request with its headers, `decisions` what was decided, `open` how many videos are being sent.
  */
 export async function startFakeReviewService({ key, cards = [], video = Buffer.from('0123456789'), port = 0 } = {}) {
-  const service = { key, cards, seen: [], decisions: [], open: 0, sent: 0 };
+  const service = { key, cards, seen: [], decisions: [], uploads: [], stuck: [], open: 0, sent: 0 };
 
   const board = () => {
-    const groups = { waiting: [], approved: [], fix: [], trash: [], uploads: [{ story: 'eski', state: 'scheduled' }], stuck: [{ story: 'eski', text: 'takıldı' }], note_limit: NOTE_LIMIT };
+    const groups = { waiting: [], approved: [], fix: [], trash: [], uploads: service.uploads, stuck: service.stuck, note_limit: NOTE_LIMIT };
     for (const { group = 'waiting', ...card } of service.cards) groups[group].push({ ...card, bytes: card.sha ? video.length : 0, extra: 'ignored' });
     return groups;
   };

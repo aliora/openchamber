@@ -36,6 +36,7 @@ const PUBLIC_LINES = {
   agent: 'Bir ajanın sana mesajı var.',
   review: 'Bir video kararını bekliyor.',
   publish: 'Bir video yayın kararını bekliyor.',
+  stuck: 'Bir video takıldı.',
 };
 
 const opaque = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 32);
@@ -73,6 +74,20 @@ export const reviewPhoneNotice = ({ story, sha, turn, question, session }) => ({
   tag: opaque(`review:${story}:${sha}:${turn}`),
   threadId: opaque('review'),
   sealed: { title: question ? 'Video yayını' : 'Video onayı', body: PUBLIC_LINES[question ?? 'review'], data: { kind: 'review', story, sha, ...(session && { hostId: session.hostId, sessionId: session.sessionId }) } },
+});
+
+/** Work on the videos that goes on only with the owner's help: one notice for everything found at once. */
+export const stuckPhoneNotice = (entries) => ({
+  title: 'Vega',
+  body: PUBLIC_LINES.stuck,
+  level: 'active',
+  tag: opaque(`stuck:${entries.map(({ story, text }) => `${story}:${text}`).join('|')}`),
+  threadId: opaque('review'),
+  sealed: {
+    title: entries.length > 1 ? `${entries.length} iş takıldı` : 'Video takıldı',
+    body: clip(entries.map(({ title, text }) => (title ? `${title}: ${text}` : text)).join(' · ')),
+    data: { kind: 'stuck' },
+  },
 });
 
 const endingOf = ({ type, data }) => {

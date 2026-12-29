@@ -204,7 +204,9 @@ Files travel over HTTP, by id (`media-routes.js`, behind the sign-in of `/api`):
 
 Videos of the review service go the same way (`video-review-routes.js`):
 
-- `GET /api/vega/reviews` answers `{waiting, approved, fix, trash, note_limit}`. A
+- `GET /api/vega/reviews` answers `{waiting, approved, fix, trash, stuck, note_limit}`.
+  `stuck` lists work that waits for the owner's help as `{story, title, text}`, with
+  an empty `story` when it is about no single video. A
   card has `story`, `title`, `sha` (empty while there is no file), `has_video`,
   `seconds`, `bytes`, `arrived_at`, `turn`, `note`, `at`, `text`, `renewed` and
   `undoable`. `session {hostId, sessionId, title?, hostLabel}` names the session
@@ -486,6 +488,7 @@ the sealed part of a notice has a `kind` and what a tap opens:
 | `several` | none | the session list |
 | `agent` | `hostId`, `sessionId` | the session whose agent used its notify tool |
 | `review` | `story`, `sha`, and `hostId`, `sessionId` when the video has a session | that video, over its session; the session list in an app that does not know the kind |
+| `stuck` | none | the session list |
 
 A page that waits for an answer is a `question` without `itemId`; it can only be
 answered in the session.
@@ -978,6 +981,12 @@ capability ends the nap, because its call button is the only one it has.
   every 30 s while Vega runs. The record is written before the notice leaves and
   has no expiry; a notice no phone took is tried again after 5 minutes. The story
   is in `data` only, because the lock screen shows the sealed words.
+- Stuck work on the board (`stuck`, a late video included) is told in the same
+  round: one notice for all that is new, with the title and the service's Turkish
+  `text` in the sealed words, since the owner has to know which video it is. An
+  entry is one `story` and `text`; `detail` changes with every look and does not
+  count. It is told once while it stays on the board, and again only after an hour
+  away from it. A board that cannot be read counts as no change.
 - Only the owner's tap decides about a video. The review routes take a paired
   iPhone's own bearer token and nothing else: the loopback credential of Vega and
   its agents, a browser session, a URL token, another machine's token and a tunnel
