@@ -524,6 +524,8 @@ const changeChat = ({ type, id = '', name = '', archived = true }: Incoming) => 
 /** Hands a sealed notice to the simulator in Apple's place. `simctl push` starts no service extension, so the words come opened. */
 const notify = async (notice: Notice) => {
   const device = process.env.VEGA_SIMULATOR;
+  // Apple can take a while to give a freshly installed app its address.
+  for (let i = 0; device && !pushKey && i < 80; i += 1) await Bun.sleep(250);
   if (!device || !pushKey) return console.error('no simulator or no registered phone');
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', Buffer.from(pushKey, 'base64'), nonce);
@@ -577,7 +579,8 @@ const scenes = {
   reviewRenewed: () => { const card = reviews?.[0]; if (card) Object.assign(card, { sha: 'b'.repeat(64), turn: card.turn + 1, renewed: true, group: 'waiting', undoable: false }); },
   noticeReview: () => {
     const card = reviews?.[0];
-    if (card) return notify({ title: 'Video onay bekliyor', body: card.title, data: { kind: 'review', story: card.story, sha: card.sha } });
+    // Answered at once: the test asks again after ten seconds, which would send a second notice.
+    if (card) void notify({ title: 'Video onay bekliyor', body: card.title, data: { kind: 'review', story: card.story, sha: card.sha } });
   },
   noticePermission: () => {
     waitsFor([{ ...pending.get('izin')!, jobId: 'wait_0', approvalType: undefined }]);

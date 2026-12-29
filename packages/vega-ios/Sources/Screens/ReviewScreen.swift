@@ -166,7 +166,7 @@ private struct ReviewPage: View {
             Label("Bu video değişti ya da kaldırıldı", systemImage: "arrow.triangle.2.circlepath")
         } actions: {
             if let newer = reviews.board?.newest(of: place.story) {
-                Button("Yeni videoyu aç") { reviews.path = [newer] }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                Button("Yeni videoyu aç") { reviews.path = [newer] }.buttonStyle(ReviewButton(fill: .white, ink: .black)).fixedSize().padding(.top, 12)
             }
         }
     }

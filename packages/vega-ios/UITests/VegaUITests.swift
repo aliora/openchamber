@@ -248,19 +248,22 @@ final class VegaUITests: XCTestCase {
         app.buttons["Kapat"].firstMatch.tap()
         openMenu()
         let row = app.buttons["Video onayı"]
-        reach(row)
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
         row.tap()
         XCTAssert(app.navigationBars["Video onayı"].waitForExistence(timeout: 5))
         app.buttons["Kapat"].firstMatch.tap()
 
         guard environment["VEGA_NOTICES"] != nil else { return }
-        // A tapped notice leads to its video, over a sheet that was open.
+        // A tapped notice leads to its video, over a sheet that was open. The phone registers once the
+        // computer has told it about notices.
+        try show("notices")
         openSettings()
+        XCTAssert(app.staticTexts["Bildirim izni açık"].waitForExistence(timeout: 5))
         XCUIDevice.shared.press(.home)
         try show("noticeReview")
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let notice = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Video onay bekliyor'")).firstMatch
-        XCTAssert(notice.waitForExistence(timeout: 15))
+        XCTAssert(notice.waitForExistence(timeout: 30))
         shoot("\(name)-onay-bildirim")
         notice.tap()
         XCTAssert(app.navigationBars["Fenerin son gecesi"].waitForExistence(timeout: 20))
