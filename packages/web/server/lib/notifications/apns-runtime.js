@@ -22,8 +22,10 @@ const APNS_HOST_PRODUCTION = 'https://api.push.apple.com';
 const APNS_HOST_SANDBOX = 'https://api.sandbox.push.apple.com';
 // APNs rejects auth tokens older than 1h; refresh well inside that window.
 const JWT_TTL_MS = 50 * 60 * 1000;
-// An agent waits for the answer of its notice.
-const APNS_TIMEOUT_MS = 10 * 1000;
+// Apple normally answers within half a second. An agent waits for the answer of its notice, so both tries
+// together stay within ten seconds.
+const APNS_ATTEMPT_TIMEOUT_MS = 5 * 1000;
+const APNS_ATTEMPTS = 2;
 const DEFAULT_BUNDLE_ID = 'com.agft.openchamber';
 const VEGA_APP = 'vega';
 const KEY_FILE_PATTERN = /^AuthKey_([A-Z0-9]+)\.p8$/;
@@ -426,8 +428,11 @@ export const createApnsRuntime = (deps) => {
     });
   };
 
-  /** Resolves to null when Apple accepted the push for this phone, else to why not. */
-  const sendOne = (client, deviceToken, body, jwt, config) =>
+  /**
+   * Resolves to `{}` when Apple accepted the push for this phone, to `{ refusal }` when it said no, and to
+   * `{ unanswered }` (why) when it said nothing.
+   */
+  const sendOne = (client, { deviceToken, apnsId }, body, jwt, config) =>
     new Promise((resolve) => {
       const headers = {
         ':method': 'POST',
@@ -436,17 +441,18 @@ export const createApnsRuntime = (deps) => {
         'apns-topic': config.bundleId,
         'apns-push-type': 'alert',
         'apns-priority': '10',
+        'apns-id': apnsId,
+        // Dedups like web-push tags; APNs caps it at 64 bytes. A push without a tag still needs one: when only
+        // Apple's answer was lost, the second try then replaces the notice on the phone.
+        'apns-collapse-id': config.tag ? config.tag.slice(0, 64) : apnsId,
       };
-      // collapse-id dedups like web-push tags; APNs caps it at 64 bytes.
-      const collapseId = typeof config.tag === 'string' ? config.tag.slice(0, 64) : undefined;
-      if (collapseId) headers['apns-collapse-id'] = collapseId;
 
       let req;
       try {
         req = client.request(headers);
       } catch (error) {
         console.warn('[APNs] request open failed:', error?.message ?? error);
-        resolve('request failed');
+        resolve({ unanswered: 'request failed' });
         return;
       }
 
@@ -460,8 +466,13 @@ export const createApnsRuntime = (deps) => {
         responseBody += chunk;
       });
       req.on('end', async () => {
+        // A connection that breaks also ends the request, with no answer in it.
+        if (status === 0) {
+          resolve({ unanswered: 'request failed' });
+          return;
+        }
         if (status === 200) {
-          resolve(null);
+          resolve({});
           return;
         }
         let reason = '';
@@ -478,13 +489,62 @@ export const createApnsRuntime = (deps) => {
         const isForgotten = isDead && await removeApnsTokenFromAllSessions(deviceToken, refusedAt);
         const since = refusedAt === undefined ? '' : ` since=${new Date(refusedAt).toISOString()}`;
         console.warn(`[APNs] push refused status=${status} reason=${reason || 'unknown'} environment=${config.environment}${since}${isForgotten ? '; phone forgotten' : ''}`);
-        resolve(`${status} ${reason || 'unknown'}`);
+        resolve({ refusal: `${status} ${reason || 'unknown'}` });
       });
       req.on('error', (error) => {
         console.warn('[APNs] request error:', error?.message ?? error);
-        resolve('request failed');
+        resolve({ unanswered: 'request failed' });
+      });
+      req.on('close', () => {
+        if (status === 0) resolve({ unanswered: 'request failed' });
       });
       req.end(body);
+    });
+
+  /** One try over a connection of its own. Resolves to what became of each push, in order (see `sendOne`). */
+  const sendOverOneConnection = (host, pushes, body, jwt, config) =>
+    new Promise((resolve) => {
+      const outcomes = pushes.map(() => null);
+      let client;
+      try {
+        client = http2.connect(host);
+      } catch (error) {
+        console.warn('[APNs] connect failed:', error?.message ?? error);
+        resolve(outcomes.map(() => ({ unanswered: 'Apple unreachable' })));
+        return;
+      }
+
+      let isConnected = false;
+      let settled = false;
+      const finish = (unanswered) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        try {
+          client.close();
+        } catch {
+          // ignore close errors
+        }
+        resolve(outcomes.map((outcome) => outcome ?? { unanswered }));
+      };
+      const timeout = setTimeout(() => {
+        console.warn(`[APNs] no answer from Apple in time (${isConnected ? 'connected' : 'never connected'})`);
+        finish('no answer in time');
+        client.destroy();
+      }, APNS_ATTEMPT_TIMEOUT_MS);
+      client.on('connect', () => {
+        isConnected = true;
+      });
+      client.on('error', (error) => {
+        console.warn('[APNs] session error:', error?.message ?? error);
+        finish('Apple unreachable');
+      });
+      Promise.all(pushes.map(async (push, index) => {
+        const outcome = await sendOne(client, push, body, jwt, config);
+        // A broken connection ends its requests first and names its own error right after.
+        if (outcome.unanswered) await new Promise((next) => setImmediate(next));
+        if (!settled) outcomes[index] = outcome;
+      })).finally(() => finish('request failed'));
     });
 
   // Relay mode (fallback without a key): the upstream app's APNs key lives in the central
@@ -559,62 +619,34 @@ export const createApnsRuntime = (deps) => {
     }
   };
 
-  /** Resolves to the number of phones Apple accepted the push for, and why it did not take the others. */
+  /**
+   * Resolves to the number of phones Apple accepted the push for, and why it did not take the others. A push
+   * Apple left without an answer goes out once more, with the same ids over a new connection.
+   */
   const sendViaDirectApns = async (tokenGroups, payload, config) => {
     let accepted = 0;
     const refusals = [];
     const jwt = getJwt(config);
     const body = buildBody(payload);
-    const sendConfig = { ...config, tag: typeof payload?.tag === 'string' ? payload.tag : undefined };
+    const tag = typeof payload?.tag === 'string' ? payload.tag : undefined;
 
     // One HTTP/2 session per APNs environment; a sandbox token sent to the production host
     // (or vice versa) gets BadDeviceToken and would be wrongly dropped as dead.
-    for (const [environment, deviceTokens] of tokenGroups) {
-      const effectiveEnvironment = config.environment ?? environment;
-      const host = effectiveEnvironment === 'sandbox' ? APNS_HOST_SANDBOX : APNS_HOST_PRODUCTION;
-
-      let client;
-      try {
-        client = http2.connect(host);
-      } catch (error) {
-        console.warn('[APNs] connect failed:', error?.message ?? error);
-        refusals.push('Apple unreachable');
-        continue;
+    for (const [registeredEnvironment, deviceTokens] of tokenGroups) {
+      const environment = config.environment ?? registeredEnvironment;
+      const host = environment === 'sandbox' ? APNS_HOST_SANDBOX : APNS_HOST_PRODUCTION;
+      let pushes = deviceTokens.map((deviceToken) => ({ deviceToken, apnsId: crypto.randomUUID() }));
+      for (let attempt = 1; pushes.length > 0; attempt += 1) {
+        const outcomes = await sendOverOneConnection(host, pushes, body, jwt, { ...config, tag, environment });
+        const isLast = attempt === APNS_ATTEMPTS;
+        for (const { refusal, unanswered } of outcomes) {
+          if (refusal) refusals.push(refusal);
+          else if (!unanswered) accepted += 1;
+          else if (isLast) refusals.push(unanswered);
+        }
+        pushes = isLast ? [] : pushes.filter((_, index) => outcomes[index].unanswered);
+        if (pushes.length > 0) console.warn(`[APNs] sending ${pushes.length} unanswered push(es) once more`);
       }
-
-      await new Promise((resolve) => {
-        let settled = false;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timeout);
-          try {
-            client.close();
-          } catch {
-            // ignore close errors
-          }
-          resolve();
-        };
-        const timeout = setTimeout(() => {
-          console.warn('[APNs] no answer from Apple in time');
-          refusals.push('no answer in time');
-          finish();
-          client.destroy();
-        }, APNS_TIMEOUT_MS);
-        client.on('error', (error) => {
-          console.warn('[APNs] session error:', error?.message ?? error);
-          if (!settled) refusals.push('Apple unreachable');
-          finish();
-        });
-        Promise.all(
-          deviceTokens.map(async (token) => {
-            const refusal = await sendOne(client, token, body, jwt, { ...sendConfig, environment: effectiveEnvironment });
-            if (settled) return;
-            if (refusal) refusals.push(refusal);
-            else accepted += 1;
-          }),
-        ).finally(finish);
-      });
     }
     return { accepted, refusals };
   };
