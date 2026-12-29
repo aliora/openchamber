@@ -106,11 +106,20 @@ when those change.
   others, such as iPhone 14, the microphone would hear her, so the two take turns (`TurnTaking`): while she speaks no
   sound reaches dictation or a service, and a tap on the cube, or "Sustur" on the lock screen and the island, stops her.
   VoiceOver says so on the cube. What was said meanwhile is lost.
-- A call has no panel. `CallBar` takes the place of the tab bar on all three pages while the call is open: the pages, the
-  cube, the microphone, the speaker and the end, in one row that keeps its place and height whatever Vega does. The cube
-  tells the state by its colour and movement, and VoiceOver by a word (`CallStatus`). Without a line the cube is a crossed
-  out Wi-Fi symbol, and in a nap "Uyandır" stands where the microphone and the speaker were.
-- During a call files are added from "Seçenekler" at the top. What was picked waits above the bar with its send button.
+- A call has no panel. The bar with the three pages is the app's own (`HomeBar`) and lies once over the tab view, so it is
+  the same piece on every page, with and without a call. In a call it gets narrower, the cube takes the place of Vega's
+  symbol, and the microphone and the end come out of it as round buttons left and right. The row keeps its height and
+  place whatever Vega does. The cube tells the state by its colour and movement, and VoiceOver by a word (`CallStatus`).
+  On another page a tap on the cube opens Vega's page, and there it silences her. Without a line the cube is a crossed out
+  Wi-Fi symbol, and in a nap "Uyandır" stands where the microphone was.
+- Everything that a call moves follows one spring (`Animation.call`), and the animation waits for nothing in the call. With
+  reduced motion it only fades. Colours in the cube and the wave are eased inside their drawings (`EasedColor`).
+- Vega's sound is switched off in "Seçenekler" on her page. A line above the bar then says so, with the way back.
+- `VoiceWave` shows the talk above the cube: the level of Vega's voice while she speaks, otherwise the microphone's. It is
+  a row of dots in silence, and still and pale with the microphone off, in a nap and without a line. The level changes with
+  every piece of sound, so only the wave and `LiveCube` read it, and the bar around them is not drawn again. Nothing
+  stands behind the wave, so what scrolls on a page fades out before it (`fadesUnderWave`).
+- During a call files are added from "Seçenekler" at the top. What was picked waits above the wave with its send button.
 - The microphone opens 0.15 s after her last sample plus the output's latency. For another 0.15 s sound cannot begin a
   sentence, but it is kept as the beginning of one. Within a turn the pauses do not open it, up to 2.5 s.
 - iOS does not tell a Bluetooth speaker or a car from headphones. `EchoWatch` compares the microphone with Vega's voice.
@@ -179,10 +188,11 @@ when those change.
   for the order. After a reconnect the services wait until the host has said whether Vega naps.
   What keeps Vega's own voice out of the microphone (`TurnTaking`, `EchoWatch`) works in a nap as in any call, so it becomes
   no note and wakes nobody.
-- On its side the phone shows the desk view (`Desk.swift`) over Vega's page: on the left the cube, what Vega does and the
-  buttons of the call, or the one that starts it, on the right the chat with the cards of what waits for a decision. It is
-  always dark, and a tap on the cube silences Vega. The other pages, a session, the
-  menu, a sheet and a picture stay upright. With the iPhone's own orientation lock on, the phone does not turn at all.
+- On its side the phone shows the desk view (`Desk.swift`) over Vega's page: on the left a thin column with the cube,
+  the wave and the buttons of the call, or the one that starts it, and in the rest the chat with the cards of what waits
+  for a decision. The column fits the lowest iPhone on its side, where the cube gives way. It is always dark, and a tap
+  on the cube silences Vega. The other pages, a session, the menu, a sheet and a picture stay upright. With the iPhone's
+  own orientation lock on, the phone does not turn at all.
   VoiceOver does not reach the page underneath.
 - The screen stays on while the app is in front and a call is open, also in a nap, or the desk view shows. It goes dark as
   usual once the call ends, the app leaves the screen or the phone is unpaired. StandBy, which iOS shows on a locked phone
@@ -283,8 +293,12 @@ when those change.
 - **Why the desk view hides the page from VoiceOver in UIKit and not with `accessibilityHidden`:** the modifier left the
   page's buttons within reach, around the navigation stack as well as inside each page. SwiftUI also resets
   `accessibilityElementsHidden` on the stack's own view, so the flag goes on the views UIKit put inside it.
-- **Why a bar of our own in a call and not `tabViewBottomAccessory`:** the system draws the accessory as a second row above
-  the tab bar and joins the two only after the page was scrolled. The user asked for one thin row.
+- **Why a bar of our own and not the system's tab bar:** the user asked for one row in a call, with the microphone and the
+  end beside the pages. The system draws a `tabViewBottomAccessory` as a second row above its bar. A bar of our own only
+  during a call would replace the system's at once, and nothing could turn from one into the other. So it stays outside a
+  call too, and does what the system's did: the badge, the tab bar trait and the selected page for VoiceOver, the large
+  picture on a long press, staying away while the keyboard is up, and scrolling the shown page to its start when it is
+  touched again.
 - **Why the delegate allows the turn and `Info.plist` stays portrait:** only Vega's page has something to show sideways.
 - **Why one list and not one per machine:** a machine with hundreds of sessions pushed the next one out of reach, and the
   user looks for a session, not for a machine.

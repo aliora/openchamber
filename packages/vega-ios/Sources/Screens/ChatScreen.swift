@@ -10,10 +10,12 @@ struct ChatScreen: View {
     /// Outlives the text field, which is away during a call.
     @State private var text = ""
     @State private var isSendingFiles = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Transcript(conversation: conversation)
             .id(conversation.chat.id)
+            .fadesUnderWave(conversation)
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 4) {
                     header
@@ -51,7 +53,7 @@ struct ChatScreen: View {
                         options
                     }
                     .disabled(isSendingFiles)
-                } else if conversation.canNap || conversation.activeChat != nil {
+                } else if conversation.isInCall || conversation.canNap || conversation.activeChat != nil {
                     Menu("Seçenekler", systemImage: "ellipsis") { options }.labelStyle(.iconOnly).symbolPlace().contentShape(.rect)
                 }
             }
@@ -70,6 +72,10 @@ struct ChatScreen: View {
     }
 
     @ViewBuilder private var options: some View {
+        if conversation.isInCall {
+            Button(conversation.isSpeakerOff ? "Vega'nın sesini aç" : "Vega'nın sesini kapat",
+                   systemImage: conversation.isSpeakerOff ? "speaker.wave.2" : "speaker.slash", action: conversation.toggleSpeaker)
+        }
         if conversation.canNap, conversation.nap == nil {
             Button("Uyut", systemImage: "moon.zzz") { conversation.setNap(true) }
         }
@@ -136,14 +142,14 @@ struct ChatScreen: View {
             }
             Notices(conversation: conversation, onPairAgain: onUnpair)
             if !conversation.isInCall {
-                Island(conversation: conversation, text: $text).transition(.blurReplace)
+                Island(conversation: conversation, text: $text).transition(reduceMotion ? .opacity : AnyTransition(Melt()))
             } else if !conversation.outbox.isEmpty {
                 CallFiles(conversation: conversation, isSending: $isSendingFiles).transition(.blurReplace)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .animation(.easeInOut(duration: 0.25), value: conversation.isInCall)
+        .animation(.call(reduceMotion), value: conversation.isInCall)
         .animation(.easeInOut(duration: 0.25), value: conversation.outbox.isEmpty)
     }
 
@@ -172,6 +178,17 @@ struct ChatScreen: View {
         case .connecting: .orange
         case .offline, .rejected: .red
         }
+    }
+}
+
+/// The text field sinks into the bar below it as a call begins, and rises out of it afterwards.
+private struct Melt: Transition {
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content
+            .scaleEffect(phase.isIdentity ? 1 : 0.7, anchor: .bottom)
+            .offset(y: phase.isIdentity ? 0 : 60)
+            .blur(radius: phase.isIdentity ? 0 : 8)
+            .opacity(phase.isIdentity ? 1 : 0)
     }
 }
 
@@ -243,6 +260,10 @@ struct Notices: View {
             }
             if let problem = conversation.voiceProblem, conversation.connection.status == .online {
                 row(problem, "speaker.slash")
+            }
+            // The button for it is in a menu, so the silence would have no reason on the screen.
+            if conversation.isInCall, conversation.isSpeakerOff {
+                row("Vega'nın sesi kapalı.", "speaker.slash", action: ("Sesi aç", conversation.toggleSpeaker))
             }
             switch conversation.dictation.status {
             case .downloading(let part):

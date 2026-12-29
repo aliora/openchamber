@@ -241,8 +241,8 @@ final class VegaUITests: XCTestCase {
         shoot("dinliyor")
         app.buttons["Mikrofonu kapat"].tap()
         // The room may still be making Vega talk.
-        XCTAssert(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Vega seni duymuyor'")).firstMatch.waitForExistence(timeout: 30))
-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Dinliyor'")).firstMatch.exists)
+        XCTAssert(cube(says: "Vega seni duymuyor").waitForExistence(timeout: 30))
+        XCTAssertFalse(cube(says: "Dinliyor").exists)
         shoot("mikrofon-kapali")
         try show("work")
         try show("thinking")
@@ -295,36 +295,46 @@ final class VegaUITests: XCTestCase {
         }
         try show("talk")
         shoot("\(name)-kapali")
+        let closed = homeBar.frame
         call()
         let speaking = cube(says: "Susturmak için küpe dokun")
         let listening = cube(says: "Dinliyor")
         // Sound in the room may make her ask to repeat it.
         XCTAssert(speaking.waitForNonExistence(timeout: 10))
         XCTAssert(listening.waitForExistence(timeout: 10))
-        let controls = ["Mikrofonu kapat", "Vega'nın sesini kapat", "Görüşmeyi bitir"].map { app.buttons[$0] }
+        let controls = ["Mikrofonu kapat", "Görüşmeyi bitir"].map { app.buttons[$0] }
         let places = controls.map(\.frame)
         let quiet = listening.frame
-        let pages = ["Oturumlar", "Vega", "Ayarlar"].map { app.otherElements["call-bar"].buttons[$0] }
-        let bar = app.otherElements["call-bar"].frame
+        let pages = ["Oturumlar", "Vega", "Ayarlar"].map(tab)
+        let bar = homeBar.frame
         XCTAssertLessThanOrEqual(bar.height, 64)
+        // It is the bar from before the call, only narrower.
+        XCTAssertLessThan(bar.width, closed.width)
+        for (now, before) in [(bar.minY, closed.minY), (bar.maxY, closed.maxY), (bar.midX, closed.midX)] { XCTAssertEqual(now, before, accuracy: 1) }
+        XCTAssertEqual(pages[1].frame, quiet)
+        XCTAssertEqual(quiet.midX, app.frame.midX, accuracy: 1)
+        for page in pages.map(\.frame) { XCTAssert(bar.contains(page)) }
+        // The microphone stands left of the bar and the end right of it, all in one row.
+        XCTAssertLessThan(places[0].maxX, bar.minX)
+        XCTAssertGreaterThan(places[1].minX, bar.maxX)
         for place in places + pages.map(\.frame) {
-            XCTAssertFalse(place.intersects(quiet))
             XCTAssertEqual(place.midY, quiet.midY, accuracy: 1)
-            XCTAssert(bar.contains(place) && app.frame.contains(place))
+            XCTAssert(app.frame.contains(place) && min(place.width, place.height) >= 44)
         }
-        XCTAssertFalse(tab("Vega").exists)
+        // The wave has its own room between the chat and the bar.
+        XCTAssertLessThan(try XCTUnwrap(app.scrollViews.firstMatch.staticTexts.allElementsBoundByIndex.last).frame.maxY, bar.minY - 30)
         shoot("\(name)-dinliyor")
 
         try show("longSpeech")
         XCTAssert(speaking.waitForExistence(timeout: 5))
-        XCTAssert(speaking.label.contains("Vega") && speaking.label.contains("Anlatıyor"))
+        XCTAssert((speaking.value as? String)?.hasPrefix("Anlatıyor") == true)
         XCTAssertFalse(app.buttons["Vega'yı sustur"].exists)
         XCTAssertEqual(controls.map(\.frame), places)
         XCTAssertEqual(speaking.frame, quiet)
         XCTAssert(controls.allSatisfy(\.isHittable))
-        shoot("\(name)-anlatiyor")
         // Past the first sentence: the pause between two may not open the microphone.
         sleep(3)
+        shoot("\(name)-anlatiyor")
         XCTAssert(speaking.exists)
         speaking.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssert(speaking.waitForNonExistence(timeout: 2))
@@ -339,10 +349,29 @@ final class VegaUITests: XCTestCase {
             page.tap()
             XCTAssert(page.waitForExistence(timeout: 5) && page.isSelected)
             sleep(1)
-            XCTAssertEqual(app.otherElements["call-bar"].frame, bar)
+            XCTAssertEqual(homeBar.frame, bar)
             shoot("\(name)-\(page.label)")
         }
         app.buttons["Mikrofonu aç"].tap()
+        XCTAssert(listening.waitForExistence(timeout: 5))
+
+        // The speaker is in the menu, and the chat says when it is off.
+        app.buttons["Seçenekler"].tap()
+        app.buttons["Vega'nın sesini kapat"].tap()
+        XCTAssert(app.staticTexts["Vega'nın sesi kapalı."].waitForExistence(timeout: 5))
+        shoot("\(name)-ses-kapali")
+        app.buttons["Sesi aç"].tap()
+        XCTAssert(app.staticTexts["Vega'nın sesi kapalı."].waitForNonExistence(timeout: 5))
+
+        // From another page the first tap on the cube leads to Vega and lets her talk.
+        pages[0].tap()
+        try show("longSpeech")
+        XCTAssert(cube(says: "Anlatıyor").waitForExistence(timeout: 5))
+        sleep(2)
+        shoot("\(name)-oturumlar-anlatiyor")
+        pages[1].tap()
+        XCTAssert(speaking.waitForExistence(timeout: 5) && pages[1].isSelected)
+        speaking.tap()
         XCTAssert(listening.waitForExistence(timeout: 5))
 
         try show("longSpeech")
@@ -362,6 +391,11 @@ final class VegaUITests: XCTestCase {
         XCTAssert(speaking.waitForNonExistence(timeout: 10))
         app.buttons["Görüşmeyi bitir"].tap()
         XCTAssert(app.textFields["composer"].waitForExistence(timeout: 15))
+        XCTAssert(app.buttons["call-cube"].waitForNonExistence(timeout: 5))
+        sleep(1)
+        XCTAssertEqual(homeBar.frame, closed)
+        for control in controls { XCTAssertFalse(control.exists) }
+        shoot("\(name)-bitti")
     }
 
     /// A question read out on the phone's speaker: the card is usable above the cube, and a tap on an option
@@ -495,8 +529,8 @@ final class VegaUITests: XCTestCase {
             sleep(2)
         }
         func shows(_ status: String) {
-            let shown = app.buttons.matching(NSPredicate(format: "identifier == 'desk-status' AND label BEGINSWITH %@", "Vega: \(status)")).firstMatch
-            XCTAssert(shown.waitForExistence(timeout: 30), "\(status), not \(desk.exists ? desk.label : "nothing")")
+            let shown = app.buttons.matching(NSPredicate(format: "identifier == 'desk-status' AND value BEGINSWITH %@", status)).firstMatch
+            XCTAssert(shown.waitForExistence(timeout: 30), "\(status), not \(desk.exists ? "\(desk.value ?? "")" : "nothing")")
             XCTAssert(app.frame.contains(shown.frame))
         }
 
@@ -518,6 +552,14 @@ final class VegaUITests: XCTestCase {
         call()
         shows("Dinliyor")
         for title in ["Mikrofonu kapat", "Vega'nın sesini kapat", "Görüşmeyi bitir"] { XCTAssert(onDesk.buttons[title].isHittable, title) }
+        // One thin column: the cube, then the buttons under each other, with the chat beside it.
+        let column = [desk] + ["Mikrofonu kapat", "Vega'nın sesini kapat", "Görüşmeyi bitir"].map { onDesk.buttons[$0] }
+        for (upper, lower) in zip(column.map(\.frame), column.dropFirst().map(\.frame)) {
+            XCTAssertLessThan(upper.maxY, lower.minY)
+            XCTAssertEqual(upper.midX, lower.midX, accuracy: 1)
+            XCTAssert(app.frame.contains(lower) && min(lower.width, lower.height) >= 44)
+        }
+        XCTAssertGreaterThan(onDesk.scrollViews.firstMatch.frame.width, app.frame.width * 0.6)
         onDesk.buttons["Mikrofonu kapat"].tap()
         shows("Mikrofon kapalı")
         shoot("\(name)-mikrofon-kapali")
@@ -550,6 +592,7 @@ final class VegaUITests: XCTestCase {
         shoot("\(name)-dinliyor")
         try show("longSpeech")
         shows("Anlatıyor")
+        sleep(2)
         shoot("\(name)-anlatiyor")
         try show("listening")
         try show("timedNap")
@@ -1701,9 +1744,9 @@ final class VegaUITests: XCTestCase {
         XCTAssert(end.waitForExistence(timeout: 20))
     }
 
-    /// The cube of a call, a button whose name holds what Vega does.
+    /// The cube of a call, a button whose value holds what Vega does.
     private func cube(says words: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+        app.buttons.matching(NSPredicate(format: "identifier IN {'call-cube', 'desk-status'} AND value CONTAINS %@", words)).firstMatch
     }
 
     private func show(_ scene: String) throws {
@@ -1770,7 +1813,39 @@ final class VegaUITests: XCTestCase {
         app.buttons["Eşleştirmeyi kaldır"].firstMatch.tap()
     }
 
-    private func tab(_ name: String) -> XCUIElement { app.tabBars.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch }
+    /// Touching the page that is already shown leads back to its start, as with the system's tab bar.
+    func testTouchingAPageAgain() throws {
+        guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        continueAfterFailure = false
+        app.launch()
+        pair(link)
+        XCTAssert(app.staticTexts["Deneme bilgisayarı"].waitForExistence(timeout: 20))
+        try show("newServer")
+        try show("long")
+        let first = line("Vega: Satır 1.")
+        XCTAssert(line("Vega: Satır 200.").waitForExistence(timeout: 10))
+        // At its end the chat follows the talk and stays there. Only one that was scrolled goes to its start.
+        for _ in 0..<3 { app.swipeDown(velocity: .fast) }
+        XCTAssertFalse(first.exists && first.isHittable)
+        tab("Vega").tap()
+        sleep(3)
+        XCTAssert(first.isHittable)
+        try show("manySessions")
+        openSessions()
+        let list = app.collectionViews.firstMatch
+        XCTAssert(list.waitForExistence(timeout: 10))
+        let top = list.cells.firstMatch.label, place = list.cells.firstMatch.frame.minY
+        list.swipeUp(velocity: .fast)
+        list.swipeUp(velocity: .fast)
+        tab("Oturumlar").tap()
+        sleep(2)
+        XCTAssertEqual(list.cells.firstMatch.label, top)
+        XCTAssertEqual(list.cells.firstMatch.frame.minY, place, accuracy: 1)
+    }
+
+    private func tab(_ name: String) -> XCUIElement { homeBar.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch }
+
+    private var homeBar: XCUIElement { app.descendants(matching: .any).matching(identifier: "home-bar").firstMatch }
 
     /// Every machine's sessions; the machine an earlier test chose is remembered.
     private func openSessions() {
@@ -1810,8 +1885,7 @@ final class VegaUITests: XCTestCase {
 
     /// `isHittable` stays true for a row behind the glass tab bar, and the tap then lands on the bar.
     private func isBehindTabBar(_ line: XCUIElement) -> Bool {
-        let bar = app.tabBars.firstMatch
-        return bar.exists && bar.isHittable && line.frame.maxY > bar.frame.minY
+        homeBar.exists && line.frame.maxY > homeBar.frame.minY
     }
 
     private func openFinishedSession() {

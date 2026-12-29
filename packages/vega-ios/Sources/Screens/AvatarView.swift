@@ -73,11 +73,13 @@ private final class AvatarClock {
     /// 0 asleep … 1 awake: dims the cube and turns the tiers from ink to accent.
     var awake = 0.0
     var glow = 0.0
+    var tint = EasedColor()
     var tiers = tierScales.map { _ in 0.0 }
 
-    func advance(to now: Date, state: AvatarState, level: Double, reduceMotion: Bool) -> Double {
+    func advance(to now: Date, state: AvatarState, level: Double, tint: Color.Resolved, reduceMotion: Bool) -> Double {
         let delta = min(lastTick.map { now.timeIntervalSince($0) } ?? 0, 0.1)
         lastTick = now
+        self.tint.move(to: tint, by: delta * lightEasePerSecond)
         smoothedLevel = ease(smoothedLevel, to: level, delta: delta, perSecond: 12)
         let isAwake = state != .asleep && state != .napping
         let voiced = !reduceMotion && (state == .speaking || state == .listening)
@@ -123,7 +125,7 @@ struct AvatarView: View {
             Canvas { context, size in
                 let now = timeline.date
                 let loudness = min(Double(level) * 8, 1)
-                let yaw = clock.advance(to: now, state: state, level: loudness, reduceMotion: reduceMotion)
+                let yaw = clock.advance(to: now, state: state, level: loudness, tint: tint.resolve(in: context.environment), reduceMotion: reduceMotion)
                 draw(in: &context, size: size, yaw: yaw)
             }
         }
@@ -146,7 +148,7 @@ struct AvatarView: View {
         let scale = min(size.width, size.height) * 0.45 / (1 + voiceGrowth) / 3.0.squareRoot() * clock.scale
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let ink = Color.primary
-        let accent = tint
+        let accent = clock.tint.shown
         let dim = asleepDim + (1 - asleepDim) * clock.awake
 
         let project: (Vector3) -> CGPoint = { point in

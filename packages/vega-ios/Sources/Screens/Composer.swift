@@ -69,16 +69,19 @@ struct RoundButton: View {
     let symbol: String
     var fill = Color(.secondarySystemFill)
     var ink = Color.primary
+    var size: CGFloat = 44
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.body.weight(.semibold))
-                .contentTransition(.symbolEffect(.replace))
-                .foregroundStyle(ink)
-                .symbolPlace()
-                .background(fill, in: .circle)
+            ZStack {
+                // The two symbols fade into each other. In glass the system's own replacement leaves the button empty for a moment.
+                Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(ink).id(symbol).transition(.opacity)
+            }
+            .symbolPlace(width: size, height: size)
+            .background(fill, in: .circle)
+            .contentShape(.circle)
+            .animation(.easeInOut(duration: 0.25), value: symbol)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)

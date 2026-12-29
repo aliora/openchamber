@@ -26,17 +26,17 @@ struct HomeScreen: View {
         NavigationStack(path: $path) {
             TabView(selection: $conversation.page) {
                 Tab("Oturumlar", systemImage: "rectangle.stack", value: HomePage.sessions) {
-                    SessionsPage(conversation: conversation, onMenu: openMenu).callBar(conversation, status: status)
+                    SessionsPage(conversation: conversation, onMenu: openMenu).aboveHomeBar(conversation)
                 }
-                .badge(conversation.workCount.waiting)
                 Tab("Vega", systemImage: "waveform", value: HomePage.vega) {
                     ChatScreen(conversation: conversation, onMenu: openMenu, onChats: { sheet = .chats }, phase: phase, onUnpair: onUnpair)
-                        .callBar(conversation, status: status)
+                        .aboveHomeBar(conversation)
                 }
                 Tab("Ayarlar", systemImage: "gearshape", value: HomePage.settings) {
-                    SettingsPage(conversation: conversation, onMenu: openMenu, onUnpair: onUnpair).callBar(conversation, status: status)
+                    SettingsPage(conversation: conversation, onMenu: openMenu, onUnpair: onUnpair).aboveHomeBar(conversation)
                 }
             }
+            .homeBar(conversation, status: status)
             .toolbarVisibility(.hidden, for: .navigationBar)
             .navigationDestination(for: SessionChat.self) { chat in
                 SessionChatScreen(chat: chat, conversation: conversation, onMenu: chat === conversation.sessions.first ? openMenu : nil)
