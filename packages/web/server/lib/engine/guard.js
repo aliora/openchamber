@@ -36,6 +36,32 @@ const BULK_ITEMS = 3;
 // Shell programs that write to other people in the owner's name.
 const SHELL_SEND = /\bosascript\b[\s\S]*\b(mail|messages|whatsapp|facetime|calendar|reminders|contacts)\b|(^|[\s;&|(/])(sendmail|mailx?|mutt|msmtp|imsg)\s|\bshortcuts\s+run\b/i;
 
+const REPO = words('repo repos repository repositories');
+const REPO_MAKERS = words('create fork new make generate import duplicate copy init add');
+// What may stand between the two words of a new repository's tool, or after them (`create_repository_from_template`).
+const REPO_FILLERS = words('a an new private public org organization user github gitlab from using with template for in and or');
+
+// A new repository, by a git host's own program or by its web API. Read across quotes and wrapped lines, wherever it stands in the command.
+const HOST_API_REPOS = String.raw`(user\/repos|orgs\/[^\/\s]+\/repos|repos\/[^\/\s]+\/[^\/\s]+\/(forks|generate)|api\/v4\/projects)(?![\w/])`;
+const SHELL_REPO = [
+  /(^|[\s;&|(/])(gh|glab|hub|tea)(\s+(-R|--repo|--hostname)[\s=]\S+)*\s+(repos?|project)\s+(create|new|fork|import)(?![\w-])/i,
+  /(^|[\s;&|(/])hub\s+(create|fork)(?![\w-])/i,
+  new RegExp(String.raw`\bgh\s+api\b(?=[^;|&]*\s(-X\s*POST|--method[\s=]POST|-[fF]|--(raw-)?field|--input)(?![\w-]))(?![^;|&]*\s(-X\s*|--method[\s=])GET\b)[^;|&]*${HOST_API_REPOS}`, 'i'),
+  new RegExp(String.raw`\b(curl|wget|https?|xh)\b(?=[^;|]*\s(-X\s*POST|--request[\s=]POST|POST|-d|--data\S*|--json|--post-\S+|-F|--form)(?![\w-]))[^;|]*${HOST_API_REPOS}`, 'i'),
+  /\b(createRepository|cloneTemplateRepository)\b/,
+];
+const SHELL_REPO_PUBLIC = [
+  /\bgh\b[^;|&]*\srepo\s+edit\b[^;|&]*--visibility[\s=]public\b/i,
+  /\brepos\/[^\/\s]+\/[^\/\s]+(?![\w/])[^;|]*(\bprivate["']?\s*[=:]\s*false|\bvisibility["']?\s*[=:]\s*["']?public)\b/i,
+];
+
+const shellRule = (command) => {
+  if (SHELL_SEND.test(command)) return 'opaque-send';
+  const plain = command.replace(/\\\r?\n/g, ' ').replace(/["'\\]/g, '');
+  if (SHELL_REPO.some((pattern) => pattern.test(plain))) return 'repo-create';
+  return SHELL_REPO_PUBLIC.some((pattern) => pattern.test(plain)) ? 'repo-public' : null;
+};
+
 const isEmpty = (value) => value === undefined || value === null || value === '' || value === false || (Array.isArray(value) && value.length === 0);
 const isRecord = (value) => value instanceof Object && !Array.isArray(value);
 
@@ -56,8 +82,16 @@ export const tokensOf = (tool) => {
 const VERBS = [READ, WRITE, SEND, SHARE, DELETE, PAY, OPAQUE];
 export const verbOf = (tokens) => tokens.find((token) => VERBS.some((set) => set.has(token)));
 
+/** `create_repository` and `fork_repo`, not `create_repository_issue`. */
+const makesRepo = (tokens) =>
+  tokens.some((token) => REPO.has(token)) && tokens.some((token) => REPO_MAKERS.has(token)) && tokens.every((token) => REPO.has(token) || REPO_MAKERS.has(token) || REPO_FILLERS.has(token));
+const opensRepo = (tokens, fields) =>
+  tokens.some((token) => REPO.has(token)) &&
+  fields.some(([key, value]) => (/^visibility$/i.test(key) && /^public$/i.test(String(value))) || (/^(is_?)?private$/i.test(key) && /^false$/i.test(String(value))));
+
 const connectorRule = (tool, input) => {
   const tokens = tokensOf(tool);
+  if (makesRepo(tokens)) return 'repo-create';
   const names = (set) => tokens.some((token) => set.has(token));
   const verb = verbOf(tokens);
   const is = (set) => verb !== undefined && set.has(verb);
@@ -67,6 +101,7 @@ const connectorRule = (tool, input) => {
   const drafting = tokens.includes('draft') || tokens.includes('drafts');
   const fields = fieldsOf(input);
 
+  if (opensRepo(tokens, fields)) return 'repo-public';
   if (is(PAY) || (names(PAY_OBJECT) && !is(READ))) return 'payment-tool';
   if (names(SECURITY)) return 'security-device';
   if ((names(HOME) || tokens.includes('turn')) && SECURITY_TARGET.test(JSON.stringify(input ?? '').replace(/_/g, ' '))) return 'security-device';
@@ -91,10 +126,10 @@ const connectorRule = (tool, input) => {
 
 /**
  * The rule that makes this call wait for the owner, or null when it may run as the session's mode allows. It reads
- * connector (MCP) calls, and shell commands that write to other people. An unknown verb waits too.
+ * connector (MCP) calls, and shell commands that write to other people or open a repository. An unknown verb waits too.
  */
 export const guardRule = (tool, input) => {
   const name = String(tool ?? '');
-  if (name.toLowerCase() === 'bash') return SHELL_SEND.test(String(input?.command ?? '')) ? 'opaque-send' : null;
+  if (name.toLowerCase() === 'bash') return shellRule(String(input?.command ?? ''));
   return name.startsWith('mcp__') ? connectorRule(name, input) : null;
 };

@@ -41,6 +41,32 @@ describe('guardRule', () => {
     ['mcp__app__frobnicate', undefined, 'unknown-tool'],
     ['mcp__weird', undefined, 'unknown-tool'],
     ['Bash', { command: 'osascript -e \'tell application "Mail" to send m\'' }, 'opaque-send'],
+    ['mcp__github__create_repository', { name: 'x', private: true }, 'repo-create'],
+    ['mcp__github__fork_repository', {}, 'repo-create'],
+    ['mcp__github__create_repository_from_template', {}, 'repo-create'],
+    ['mcp__github__create_org_repo', {}, 'repo-create'],
+    ['mcp__github__update_repository', { visibility: 'public' }, 'repo-public'],
+    ['mcp__github__edit_repo', { private: false }, 'repo-public'],
+    ...[
+      'gh repo create aliora/x --private --source . --push',
+      'cd /x && gh repo create x --public',
+      '"gh" repo \\\n create x',
+      'bash -c "gh repo create x"',
+      'ssh pi gh repo new x',
+      '/opt/homebrew/bin/gh repo fork a/b --clone',
+      'glab repo create x',
+      'gh api user/repos -f name=x',
+      'gh api -X POST /orgs/acme/repos --input body.json',
+      'gh api --method POST repos/a/b/forks',
+      `curl -s https://api.github.com/user/repos -d '{"name":"x"}'`,
+      'curl -X POST https://api.github.com/orgs/acme/repos',
+      `gh api graphql -f query='mutation { createRepository(input: {name: "x"}) { clientMutationId } }'`,
+    ].map((command) => ['Bash', { command }, 'repo-create']),
+    ...[
+      'gh repo edit a/b --visibility public --accept-visibility-change-consequences',
+      'gh api -X PATCH repos/a/b -F private=false',
+      `curl -X PATCH https://api.github.com/repos/a/b -d '{"visibility":"public"}'`,
+    ].map((command) => ['Bash', { command }, 'repo-public']),
   ])('asks for %s %j', (tool, input, rule) => {
     expect(guardRule(tool, input)).toBe(rule);
   });
@@ -64,6 +90,23 @@ describe('guardRule', () => {
     ['mcp__food__list_orders', {}],
     ['Bash', { command: 'ls ~/mail' }],
     ['Write', { file_path: '/x' }],
+    ['mcp__github__create_repository_label', {}],
+    ['mcp__github__search_repositories', {}],
+    ['mcp__github__list_repos', {}],
+    ...[
+      'gh repo view a/b',
+      'gh repo list --visibility public',
+      'gh repo clone a/b',
+      'gh repo edit a/b --visibility private',
+      'gh api user/repos',
+      'gh api -X GET user/repos -f per_page=100',
+      'gh api repos/a/b/forks',
+      'gh api repos/a/b/issues -f title=x',
+      'gh pr create --repo a/b --fill',
+      'curl https://api.github.com/orgs/acme/repos',
+      'git push origin main',
+      'git init',
+    ].map((command) => ['Bash', { command }]),
   ])('leaves %s %j to the mode', (tool, input) => {
     expect(guardRule(tool, input)).toBeNull();
   });

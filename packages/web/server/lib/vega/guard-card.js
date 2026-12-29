@@ -9,6 +9,8 @@ const TITLES = {
   'security-device': 'Kilit veya alarm değişsin mi?',
   'bulk-change': 'Toplu değişiklik yapılsın mı?',
   'share-publish': 'Paylaşılsın veya yayımlansın mı?',
+  'repo-create': 'Yeni repo açılsın mı?',
+  'repo-public': 'Repo herkese açılsın mı?',
   'critical-pattern': 'Kritik iş yapılsın mı?',
 };
 // What the owner has to see first: from whom, to whom, about what. Any other field keeps its own name and comes last.
