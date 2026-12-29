@@ -519,7 +519,8 @@ capability ends the nap, because its call button is the only one it has.
   options and other lines its context. A question without options stays open.
 - `open-questions.js` keeps at most one open question per chat, in the conversation
   log, so it survives a restart. Any answer, spoken, written or tapped, closes it, as do a new
-  subject, a context reset and twelve hours. During a nap with the call closed it is held back.
+  subject, a context reset and twelve hours. A sentence that already waited behind the work the
+  question came from closes it too, once that sentence is answered (`overtaken`). During a nap with the call closed it is held back.
 - The brain is told to ask with the block, but an engine may still open a form
   (`AskUserQuestion`). `askBrainForm` shows it as the same card and the answer returns to
   the form, so the brain goes on where it stopped; the narrator says nothing meanwhile.

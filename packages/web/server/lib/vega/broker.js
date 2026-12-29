@@ -2187,13 +2187,25 @@ export function createBroker({
   /** What the brain wrote after its last tool; the sentences before one only say what it is about to do. */
   const lastWords = (written, whole = '') => (written && whole.endsWith(written) ? written : whole);
 
-  const askFromBrain = (asked, { wakes = false, aloud = false, form } = {}) => {
+  /**
+   * The answer to a sentence that already waited when the question came: the talk went past the question, as it does
+   * with a sentence said after it. The question stays as a line and is not read out any more.
+   */
+  const closeOvertakenQuestion = () => {
+    const asked = openQuestions.current(chats?.here);
+    if (!asked?.overtaken) return;
+    showUnsaidQuestion(asked.id);
+    openQuestions.close(chats?.here, asked.id);
+  };
+
+  /** `overtaken`: words of the user already wait behind the work this question came from. */
+  const askFromBrain = (asked, { wakes = false, aloud = false, form, overtaken = false } = {}) => {
     const question = maskQuestion(asked);
     const id = nextId('question');
     const line = sanitizeSpeech(question.text).text;
     if (aloud) injectText(line, { role: 'vega', source: 'brain', wakes, asks: id });
     else showOrKeep('vega', line, { source: 'brain', asks: id });
-    openQuestions.open(chats?.here, { id, source: 'brain', question, form, ...(isHeardNapping() && { byTouch: true }) });
+    openQuestions.open(chats?.here, { id, source: 'brain', question, form, ...(overtaken && { overtaken }), ...(isHeardNapping() && { byTouch: true }) });
   };
 
   const formStep = ({ hostId, sessionId, form }) => `${workKey(hostId, sessionId)}:form:${form.id}`;
@@ -2225,7 +2237,7 @@ export function createBroker({
     settleState();
   };
 
-  const readBrainReply = async (hostId, sessionId, left) => {
+  const readBrainReply = async (hostId, sessionId, { left, wordsWait = false } = {}) => {
     // An order in the reply is obeyed only as the answer to the user's last words.
     const isLatest = Boolean(brainRequestId) && !pendingTurn && (!brainTurn || brainTurn === latestUtterance || !utterances.has(brainTurn.id));
     if (!left && brain.isBrain(hostId, sessionId)) endBrainRequest();
@@ -2244,10 +2256,11 @@ export function createBroker({
       const { order, text: awake } = takeSleep(speech, now());
       const { text: told, question } = takeQuestion(awake);
       const spoken = sanitizeSpeech(told);
+      closeOvertakenQuestion();
       // Sleep closes the brain; what it brings after that is only written, so that it does not wake Vega.
       if (left || !brainChat(hostId, sessionId)) {
         if (spoken.text || screen) showOrKeep('vega', maskSecrets(spoken.text), { source: 'brain', screen: screen || undefined });
-        if (question) askFromBrain(question);
+        if (question) askFromBrain(question, { overtaken: wordsWait });
         return;
       }
       if (brain.isBrain(hostId, sessionId)) lastBrainResult = [told, question?.text].filter(Boolean).join(' ');
@@ -2261,7 +2274,7 @@ export function createBroker({
       }
       if (spoken.text) injectText(spoken.text, { role: 'vega', source: 'brain', wakes: !chats || state !== 'asleep', screen: screen || undefined });
       else if (screen) showOrKeep('vega', '', { source: 'brain', screen });
-      if (question) askFromBrain(question, { wakes: !chats || state !== 'asleep', aloud: true });
+      if (question) askFromBrain(question, { wakes: !chats || state !== 'asleep', aloud: true, overtaken: wordsWait });
     } catch (error) {
       logger.warn('[vega] brain reply could not be read:', error.message);
     }
@@ -2355,7 +2368,7 @@ export function createBroker({
         return;
       case 'session.execution.succeeded':
         finish();
-        void readBrainReply(hostId, data.sessionID, { ...left });
+        void readBrainReply(hostId, data.sessionID, { left: { ...left } });
         return;
       default:
     }
@@ -2452,7 +2465,7 @@ export function createBroker({
       case 'session.execution.succeeded':
         reportFailedPage(sessionKey);
         if (isLive) notesRead();
-        void readBrainReply(hostId, data.sessionID);
+        void readBrainReply(hostId, data.sessionID, { wordsWait: ownerTurn().isOwners });
         return;
       default:
     }
