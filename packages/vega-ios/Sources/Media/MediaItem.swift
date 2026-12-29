@@ -88,7 +88,7 @@ enum MediaProblem: Error, Equatable {
     init(_ response: HostResponse) {
         let answer = try? response.decoded(Answer.self)
         self = switch (response.status, answer?.code) {
-        case (410, _): .gone
+        case (410, _), (404, "gone"): .gone
         case (403, "refused"), (413, _): .refused(answer?.error ?? "Bu dosya gösterilemiyor.")
         case (404, _): .failed("Bilgisayardaki OpenChamber sürümü dosya gönderemiyor.")
         default: .failed(answer?.error ?? "Dosya alınamadı.")

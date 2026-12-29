@@ -104,6 +104,7 @@ final class Conversation {
     } tell: { [weak self] in self?.tell($0) }
     let dictation = DictationModel()
     let media: MediaLibrary
+    let reviews: Reviews
     let player = MediaPlayer()
     let outbox: Outbox
     /// False with a host that cannot take files yet.
@@ -148,6 +149,7 @@ final class Conversation {
         self.connection = connection
         let media = MediaLibrary { try await connection.http($0) }
         self.media = media
+        reviews = Reviews { try await connection.http($0) }
         outbox = Outbox { try await media.patiently($0) }
         hearingAddress = HearingAddress { [weak connection] in connection?.send(.hearingToken(id: $0)) ?? false }
         PickedFile.discardAll()
@@ -227,7 +229,10 @@ final class Conversation {
 
     func enteredForeground() {
         isInForeground = true
-        if isOnline { session?.lineCameBack() }
+        if isOnline {
+            session?.lineCameBack()
+            refreshReviews()
+        }
         connection.start()
         directory.enteredForeground()
         audio.recover()
@@ -279,6 +284,7 @@ final class Conversation {
         player.stop()
         outbox.clear()
         media.forget()
+        reviews.forget()
     }
 
     // MARK: - Typing
@@ -436,6 +442,9 @@ final class Conversation {
             // Vega's own chat is behind it.
             goTo(.vega)
             draft = target.draft
+        } else if target.kind == "review", let story = target.story, let sha = target.sha {
+            panel = nil
+            reviews.show(ReviewPlace(story: story, sha: sha))
         } else if let place = SessionPlace(hostId: target.hostId, sessionId: target.sessionId), openSessionChat(place) {
             // What the phone kept of it does not wait for the line.
         } else {
@@ -450,6 +459,9 @@ final class Conversation {
         closeNewSession()
         visits += 1
     }
+
+    /// The lists are read again whenever they may have changed.
+    func refreshReviews() { Task { await reviews.refresh() } }
 
     /// False with a server that neither sends notices nor silences a session for OpenChamber.
     var canMute: Bool { directory.hasEverySession || notices != nil }
@@ -680,6 +692,7 @@ final class Conversation {
         isRegistered = false
         directory.lineOpened()
         outbox.cameOnline()
+        refreshReviews()
         panel?.lineCameBack()
         // A call goes on behind the lock screen, where no session is read.
         if isInForeground { session?.lineCameBack() }

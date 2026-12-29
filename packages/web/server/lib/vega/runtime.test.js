@@ -7,12 +7,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 
 import { createRequestSecurityRuntime } from '../security/request-security.js';
+import { reviewCard, startFakeReviewService } from './fake-review-service.js';
 import { createVegaRuntime } from './runtime.js';
 
 const GOOD_ORIGIN = 'http://good.test';
 const opened = [];
 
-const start = async ({ authEnabled = false, enabled = false, settingsDelayMs = 0, settings = {}, env = {}, createGemini, dataDir, heartbeatMs } = {}) => {
+const start = async ({ authEnabled = false, enabled = false, settingsDelayMs = 0, settings = {}, env = {}, createGemini, dataDir, heartbeatMs, sendPhonePush } = {}) => {
   const server = http.createServer((_req, res) => res.writeHead(404).end());
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { rejectWebSocketUpgrade } = createRequestSecurityRuntime({ readSettingsFromDiskMigrated: async () => ({}) });
@@ -33,6 +34,7 @@ const start = async ({ authEnabled = false, enabled = false, settingsDelayMs = 0
     env,
     createGemini,
     heartbeatMs,
+    sendPhonePush,
     logger: { warn: () => {}, info: () => {} },
   });
   opened.push({ server, runtime });
@@ -125,6 +127,54 @@ describe('createVegaRuntime', () => {
     second.ws.send(JSON.stringify({ type: 'hello', clientId: 'c1', platform: 'web' }));
     await waitFor(() => second.messages.some((message) => message.type === 'state'));
     second.ws.close();
+  });
+
+  it('tells a waiting video once, and no word, tap or notice action over the socket decides it', async () => {
+    const service = await startFakeReviewService({ key: 'k', cards: [reviewCard()] });
+    try {
+      const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-review-'));
+      fs.writeFileSync(path.join(dataDir, 'hikaye-review.key'), 'k');
+      const notices = [];
+      const base = await start({
+        enabled: true,
+        dataDir,
+        env: { VEGA_REVIEW_URL: service.url },
+        sendPhonePush: async (notice) => {
+          notices.push(notice);
+          return { accepted: 1, refusals: [] };
+        },
+      });
+      await waitFor(() => notices.length === 1);
+      const { runtime } = opened.at(-1);
+
+      const { ws, messages } = await dial(`${base}/api/vega/ws`, GOOD_ORIGIN);
+      const say = (message) => ws.send(JSON.stringify(message));
+      say({ type: 'hello', clientId: 'phone', platform: 'ios', device: 'iPhone', capabilities: ['notices', 'questions', 'nap', 'confirm', 'phone', 'utterance'] });
+      await waitFor(() => messages.some((message) => message.type === 'pending'));
+      const { story, sha, turn } = reviewCard();
+      for (const itemId of [undefined, story, sha, `${story}:${sha}:${turn}`]) {
+        say({ type: 'approve', itemId, decision: 'approve', approve: true, story, sha, turn });
+        say({ type: 'answer', itemId, answers: [['Onayla']], decision: 'approve', story, sha, turn });
+        say({ type: 'session.reply', hostId: 'local', sessionId: story, itemId, reply: 'once' });
+      }
+      say({ type: 'text', text: 'evet, videoyu onayla' });
+      say({ type: 'utterance', id: 'u1', text: 'evet' });
+      say({ type: 'nap' });
+      say({ type: 'text', text: 'videoyu onayla' });
+      say({ type: 'nap', on: false, said: 'uyan, videoyu onayla' });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      await runtime.restart();
+      const looks = service.seen.length;
+      await waitFor(() => service.seen.length > looks);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(notices).toHaveLength(1);
+      expect(service.decisions).toEqual([]);
+      expect(new Set(service.seen.map(({ method, url }) => `${method} ${url}`))).toEqual(new Set(['GET /client/board']));
+      ws.close();
+    } finally {
+      await service.stop();
+    }
   });
 
   it('shows a logo chosen in OpenChamber without a restart', async () => {

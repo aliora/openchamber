@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import http2 from 'node:http2';
 import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { agentPhoneNotice } from '../vega/phone-notices.js';
@@ -234,27 +235,142 @@ describe('sendApnsToVegaApps', () => {
     expect(await offline.sendApnsToVegaApps(NOTICE)).toEqual({ accepted: 0, refusals: ['Apple unreachable'] });
   });
 
-  it('gives up on an Apple that never answers', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const silent = http2.createServer();
-    const asked = new Promise((resolve) => silent.on('stream', (stream) => {
-      stream.on('error', () => {});
-      resolve();
-    }));
-    await new Promise((resolve) => silent.listen(0, '127.0.0.1', resolve));
-    const runtime = createRuntime({ connect: () => http2.connect(`http://127.0.0.1:${silent.address().port}`) });
-    await register(runtime, 'phone', { pushKey: PUSH_KEY });
+  describe('when Apple does not answer', () => {
+    /** An Apple that leaves the pushes of its first connections without an answer, the way `silence` does. */
+    const startSilentApple = async (silentConnections, silence = () => {}) => {
+      const asked = [];
+      const waiting = [];
+      let connections = 0;
+      const server = http2.createServer();
+      server.on('session', (session) => {
+        connections += 1;
+        const isSilent = connections <= silentConnections;
+        session.on('error', () => {});
+        session.on('stream', (stream, headers) => {
+          stream.on('error', () => {});
+          const token = headers[':path'].split('/').pop();
+          asked.push({ token, id: headers['apns-id'], collapseId: headers['apns-collapse-id'] });
+          waiting.shift()?.();
+          if (isSilent && token !== 'answered') {
+            silence(session, stream);
+            return;
+          }
+          stream.respond({ ':status': token === 'refused' ? 400 : 200 });
+          stream.end(token === 'refused' ? JSON.stringify({ reason: 'PayloadTooLarge' }) : undefined);
+        });
+      });
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      return {
+        asked,
+        nextPush: () => new Promise((resolve) => waiting.push(resolve)),
+        connect: () => http2.connect(`http://127.0.0.1:${server.address().port}`),
+        close: () => server.close(),
+      };
+    };
 
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      const sent = runtime.sendApnsToVegaApps(NOTICE);
-      await asked;
-      vi.advanceTimersByTime(10_000);
-      expect(await sent).toEqual({ accepted: 0, refusals: ['no answer in time'] });
-    } finally {
+    let silent;
+    beforeEach(() => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+    afterEach(() => {
       vi.useRealTimers();
       silent.close();
-    }
+    });
+
+    it('sends the notice once more over a new connection, as the same notice', async () => {
+      silent = await startSilentApple(1);
+      const runtime = createRuntime(silent);
+      await register(runtime, 'phone', { pushKey: PUSH_KEY });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+      const firstPush = silent.nextPush();
+      const sent = runtime.sendApnsToVegaApps(NOTICE);
+      await firstPush;
+      vi.advanceTimersByTime(5_000);
+
+      expect(await sent).toEqual({ accepted: 1, refusals: [] });
+      expect(silent.asked).toHaveLength(2);
+      expect(silent.asked[0].id).toMatch(/^[0-9a-f-]{36}$/);
+      expect(silent.asked[1]).toEqual(silent.asked[0]);
+      expect(silent.asked[0].collapseId).toBe('tag-1');
+      expect(console.warn).toHaveBeenCalledWith('[APNs] no answer from Apple in time (connected)');
+    });
+
+    it('gives a notice without a tag its own id to be replaced by, and every notice another one', async () => {
+      silent = await startSilentApple(1, (session) => session.destroy());
+      const runtime = createRuntime(silent);
+      await register(runtime, 'phone', { pushKey: PUSH_KEY });
+
+      await runtime.sendApnsToVegaApps({ ...NOTICE, tag: undefined });
+      await runtime.sendApnsToVegaApps({ ...NOTICE, tag: undefined });
+
+      const [first, again, next] = silent.asked;
+      expect(silent.asked).toHaveLength(3);
+      expect(first.collapseId).toBe(first.id);
+      expect(again).toEqual(first);
+      expect(next.id).not.toBe(first.id);
+    });
+
+    it.each([
+      ['the connection breaks', (session) => session.destroy()],
+      ['Apple drops the request', (_session, stream) => stream.close(http2.constants.NGHTTP2_REFUSED_STREAM)],
+      ['Apple cancels the request', (_session, stream) => stream.close(http2.constants.NGHTTP2_CANCEL)],
+    ])('does not wait for the time limit when %s', async (_name, silence) => {
+      silent = await startSilentApple(1, silence);
+      const runtime = createRuntime(silent);
+      await register(runtime, 'phone', { pushKey: PUSH_KEY });
+
+      const startedAt = Date.now();
+      expect(await runtime.sendApnsToVegaApps(NOTICE)).toEqual({ accepted: 1, refusals: [] });
+      expect(silent.asked).toHaveLength(2);
+      expect(Date.now() - startedAt).toBeLessThan(3_000);
+    });
+
+    it('gives up after the second try, within ten seconds', async () => {
+      silent = await startSilentApple(Infinity);
+      const runtime = createRuntime(silent);
+      await register(runtime, 'phone', { pushKey: PUSH_KEY });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+      const firstPush = silent.nextPush();
+      const sent = runtime.sendApnsToVegaApps(NOTICE);
+      await firstPush;
+      const secondPush = silent.nextPush();
+      vi.advanceTimersByTime(5_000);
+      await secondPush;
+      vi.advanceTimersByTime(5_000);
+
+      expect(await sent).toEqual({ accepted: 0, refusals: ['no answer in time'] });
+      expect(silent.asked).toHaveLength(2);
+    });
+
+    it('never repeats a push Apple answered', async () => {
+      silent = await startSilentApple(1);
+      const runtime = createRuntime(silent);
+      for (const token of ['answered', 'phone', 'refused']) await register(runtime, token, { app: null, session: token });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+      const allPushes = Promise.all([silent.nextPush(), silent.nextPush(), silent.nextPush()]);
+      const sent = runtime.sendApnsToAllUiSessions({ title: 'Ready', body: 'Task', tag: 'old' });
+      await allPushes;
+      // Lets the one answer arrive; this clock is not the faked one.
+      await wait(100);
+      vi.advanceTimersByTime(5_000);
+      await sent;
+
+      const tokens = silent.asked.map(({ token }) => token);
+      expect(tokens.slice(0, 3).sort()).toEqual(['answered', 'phone', 'refused']);
+      expect(tokens.slice(3).sort()).toEqual(['phone', 'refused']);
+    });
+
+    it('does not repeat a push Apple refused', async () => {
+      silent = await startSilentApple(0);
+      const runtime = createRuntime(silent);
+      await register(runtime, 'refused', { pushKey: PUSH_KEY });
+
+      expect(await runtime.sendApnsToVegaApps(NOTICE)).toEqual({ accepted: 0, refusals: ['400 PayloadTooLarge'] });
+      expect(silent.asked).toHaveLength(1);
+    });
   });
 
   it("carries an agent's words sealed, with the session a tap opens", async () => {

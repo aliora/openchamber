@@ -31,18 +31,20 @@ final class MediaLibrary {
 
     /// Small enough for a slow relay, large enough to keep a video going.
     nonisolated static let pieceSize = 512 * 1024
-    private static let route = "/api/vega/media"
     private static let pieceLimit = Duration.seconds(60)
     private nonisolated static let waits: [Duration] = [.seconds(1), .seconds(2), .seconds(4)]
     private nonisolated static let cacheLimit: Int64 = 500 << 20
 
     @ObservationIgnored let send: Send
+    /// Where the computer serves the files, each under its id.
+    @ObservationIgnored private let route: String
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private let waits: [Duration]
     @ObservationIgnored private var files: [String: MediaFile] = [:]
     @ObservationIgnored private let pictures = NSCache<NSString, UIImage>()
 
-    init(folder: URL = .cachesDirectory.appending(path: "media"), waits: [Duration] = MediaLibrary.waits, send: @escaping Send) {
+    init(route: String = "/api/vega/media", folder: URL = .cachesDirectory.appending(path: "media"), waits: [Duration] = MediaLibrary.waits, send: @escaping Send) {
+        self.route = route
         self.folder = folder
         self.waits = waits
         self.send = send
@@ -65,7 +67,7 @@ final class MediaLibrary {
 
     /// A dropped line is mostly back within seconds, so a part is asked for again before it counts as failed.
     func piece(of id: String, from offset: Int64, length: Int = pieceSize) async throws -> MediaPiece {
-        let request = HostRequest(path: "\(Self.route)/\(id)", headers: ["Range": "bytes=\(offset)-\(offset + Int64(length) - 1)"], limit: Self.pieceLimit)
+        let request = HostRequest(path: "\(route)/\(id)", headers: ["Range": "bytes=\(offset)-\(offset + Int64(length) - 1)"], limit: Self.pieceLimit)
         return try MediaPiece(await patiently(request))
     }
 

@@ -12,13 +12,14 @@ struct VegaApp: App {
         WindowGroup {
             Group {
                 if let conversation {
-                    HomeScreen(conversation: conversation, onUnpair: unpair)
+                    HomeScreen(conversation: conversation, onUnpair: unpair).reviews(conversation)
                 } else {
                     PairingScreen(onPaired: paired)
                 }
             }
             .onChange(of: scenePhase, initial: true) { phaseChanged() }
             .onChange(of: PhoneNotices.shared.tapped, initial: true) { followNotice() }
+            .onChange(of: PhoneNotices.shared.reviewsArrived) { conversation?.refreshReviews() }
         }
     }
 

@@ -31,6 +31,8 @@ import { readVegaSettings } from './settings.js';
 import { createVegaHome } from './vega-home.js';
 import { speakWithSay, synthesizeWithPiper } from './fallback-speech.js';
 import { createVegaVoice } from './voice.js';
+import { createReviewNotices } from './video-review-notices.js';
+import { createVideoReview } from './video-review.js';
 import { EXPLAIN_WARM_UP_PROMPT } from './tools.js';
 
 const VEGA_WS_PATH = '/api/vega/ws';
@@ -78,6 +80,10 @@ export function createVegaRuntime({
   const conversationLog = createConversationLog({ dir: path.join(vegaDir, 'conversations'), logger });
   const alwaysApprovals = createAlwaysApprovals({ file: path.join(vegaDir, 'always-approvals.json'), logger });
   const todayApprovals = createTodayApprovals({ file: path.join(vegaDir, 'today-approvals.json'), logger });
+  const videoReview = createVideoReview({ keyFile: path.join(dataDir, 'hikaye-review.key'), url: env.VEGA_REVIEW_URL || undefined });
+  const reviewNotices = sendPhonePush
+    ? createReviewNotices({ file: path.join(vegaDir, 'review-notices.json'), readBoard: videoReview.board, push: sendPhonePush, logger })
+    : null;
   const auditLogPath = path.join(vegaDir, 'auto-approvals.jsonl');
   let settings = readVegaSettings({});
   let broker = null;
@@ -262,6 +268,7 @@ export function createVegaRuntime({
     starting ??= startBroker().then(
       (created) => {
         broker = created;
+        if (!stopped) reviewNotices?.start();
         return created;
       },
       (error) => {
@@ -373,6 +380,18 @@ export function createVegaRuntime({
       const running = broker ?? (await starting?.catch(() => null));
       return running?.media ?? null;
     },
+    /** The videos that wait for the owner's decision; null while Vega is off. Only the phone's routes may decide. */
+    async videoReviews() {
+      if (!(broker ?? (await starting?.catch(() => null)))) return null;
+      return {
+        ...videoReview,
+        async decide(input) {
+          const board = await videoReview.decide(input);
+          if (input.decision === 'undo') reviewNotices?.known(board, input.story);
+          return board;
+        },
+      };
+    },
     /** Settings were saved; the logos of the machines are the ones a client sees at once. */
     async settingsChanged(changedKeys) {
       if (!changedKeys.some((key) => key === 'hostLogos' || key === 'hostLabels')) return;
@@ -389,6 +408,7 @@ export function createVegaRuntime({
       const previous = broker ?? (await starting?.catch(() => null));
       broker = null;
       starting = null;
+      reviewNotices?.stop();
       for (const client of wsServer.clients) client.close(1012, 'vega restarting');
       await previous?.stop();
       voice?.close();
@@ -396,6 +416,7 @@ export function createVegaRuntime({
     },
     async stop() {
       stopped = true;
+      reviewNotices?.stop();
       server.off('upgrade', upgradeHandler);
       for (const client of wsServer.clients) client.close(1001, 'server shutting down');
       wsServer.close();

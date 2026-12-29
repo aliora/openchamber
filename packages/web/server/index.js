@@ -70,6 +70,7 @@ import { createDictationRuntime } from './lib/dictation/runtime.js';
 import { registerVegaAlwaysApprovalsRoutes } from './lib/vega/always-approvals-routes.js';
 import { registerVegaHistoryRoutes } from './lib/vega/history-routes.js';
 import { registerVegaMediaRoutes } from './lib/vega/media-routes.js';
+import { registerVegaVideoReviewRoutes } from './lib/vega/video-review-routes.js';
 import { registerVegaConfigRoutes } from './lib/vega/config-routes.js';
 import { agentPhoneNotice } from './lib/vega/phone-notices.js';
 import { createVegaRuntime } from './lib/vega/runtime.js';
@@ -1617,6 +1618,7 @@ const bootstrapRuntime = createBootstrapRuntime({
   registerVegaAlwaysApprovalsRoutes,
   registerVegaHistoryRoutes,
   registerVegaMediaRoutes,
+  registerVegaVideoReviewRoutes,
   registerVegaConfigRoutes,
   registerNotificationRoutes,
   registerOpenChamberRoutes,

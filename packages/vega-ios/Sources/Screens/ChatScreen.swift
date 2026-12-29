@@ -20,6 +20,7 @@ struct ChatScreen: View {
                 VStack(spacing: 4) {
                     header
                     workPill
+                    ReviewPill(reviews: conversation.reviews)
                 }
             }
             .safeAreaBar(edge: .bottom, spacing: 0) { footer }

@@ -12,6 +12,9 @@ struct SealedNotice: Decodable, Equatable {
         var canReply: Bool?
         /// The words of a job that never reached its machine.
         var draft: String?
+        /// The video that waits for the owner.
+        var story: String?
+        var sha: String?
     }
 
     /// What the lock screen offers under a notice.

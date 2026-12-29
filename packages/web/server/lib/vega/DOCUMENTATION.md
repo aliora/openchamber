@@ -100,6 +100,10 @@ shows the conversation, the jobs and anything waiting for an answer.
   and their path boundary. `openchamber-tools.js` owns the OpenChamber tools
   (sessions, pending questions and permissions, scheduled tasks, settings):
   reads answered at once, writes prepared as actions for the broker's gate.
+  `video-review.js` is the client of the video review service on this machine
+  (`VEGA_REVIEW_URL`, `http://127.0.0.1:8096`), `video-review-routes.js` serves it
+  to the phone and `video-review-notices.js` tells the phone what waits;
+  `fake-review-service.js` stands in for it in tests.
   `turkish-words.js` folds Turkish text into words for matching. `accounts.js`
   reads Claude, Codex and Antigravity accounts with their 5-hour and weekly
   quota on every host (`/api/engines/:engine/accounts`, `/api/quota/:engine`),
@@ -195,6 +199,20 @@ Files travel over HTTP, by id (`media-routes.js`, behind the sign-in of `/api`):
 - An error is `{error, code}`: 410 `gone`, 403 `refused` (a key in the text),
   502 `unreachable` (the other machine), 413 `too-large`, 503 `stopped`. A 404 means
   a server older than the route.
+
+Videos of the review service go the same way (`video-review-routes.js`):
+
+- `GET /api/vega/reviews` answers `{waiting, approved, fix, trash, note_limit}`. A
+  card has `story`, `title`, `sha` (empty while there is no file), `has_video`,
+  `seconds`, `bytes`, `arrived_at`, `turn`, `note`, `at`, `text`, `renewed` and
+  `undoable`.
+- `GET /api/vega/reviews/:story/:sha` streams the MP4, with `Range` and `HEAD`.
+- `POST /api/vega/reviews/decision {story, decision, sha, turn, note?}`, with
+  `approve`, `fix`, `trash` or `undo`, answers with the new lists.
+- An error is `{error, code}`: 403 `phone-only`, 404 `off` (no key file on this
+  server), 404 `gone` (the video was replaced), 409 `changed` (read the lists
+  again), 400 `refused` (such as a missing note), 502 `unreachable` or
+  `unavailable` (the service), 503 `stopped`.
 
 `mic {on: false}` mutes the microphone of the client that holds the voice and
 nothing else: the server drops audio that still arrives from it, the sentence
@@ -458,6 +476,7 @@ the sealed part of a notice has a `kind` and what a tap opens:
 | `offline` | `hostId` | the machines |
 | `several` | none | the session list |
 | `agent` | `hostId`, `sessionId` | the session whose agent used its notify tool |
+| `review` | `story`, `sha` | that video; the session list in an app that does not know the kind |
 
 A page that waits for an answer is a `question` without `itemId`; it can only be
 answered in the session.
@@ -943,6 +962,22 @@ capability ends the nap, because its call button is the only one it has.
 - An agent's notify tool (`agentPhoneNotice`) goes to the phone at once. The
   settings, mutes and screen above do not hold it back: the agent has something
   to say now, and `agentNotifyToolEnabled` turns the whole tool off.
+- A video that waits for review is told once per story, `sha` and `turn`
+  (`video-review-notices.js`, `review-notices.json`), never while its `sha` is
+  empty and not when the owner put it back from the phone. The board is read
+  every 30 s while Vega runs. The record is written before the notice leaves and
+  has no expiry; a notice no phone took is tried again after 5 minutes. The story
+  is in `data` only, because the lock screen shows the sealed words.
+- Only the owner's tap decides about a video. The review routes take a paired
+  iPhone's own bearer token and nothing else: the loopback credential of Vega and
+  its agents, a browser session, a URL token, another machine's token and a tunnel
+  link get 403. The broker is never given the review client, so no spoken yes,
+  question card, nap note or notice action can reach it.
+- A request to the review service is built from nothing but the key and a checked
+  story, `sha`, range and decision. The key is read from
+  `$OPENCHAMBER_DATA_DIR/hikaye-review.key` for every request and never logged or
+  sent on; without the file there are no reviews. A video is piped, never held in
+  memory, and reading stops when the phone leaves.
 - Apple sees a fixed sentence per kind and hashed ids. Titles, machine names,
   text and session ids are inside the seal only.
 - During a nap no text, file or speech of the user reaches a model, starts work,
@@ -1325,6 +1360,15 @@ The app is paired with one server. A machine that sent its own notices would nee
 the phone's token and key and could not know what is on the phone's screen, what
 is muted, or that Vega already said it aloud. The price is that nothing arrives
 while that server is down.
+
+### Why the review routes read the bearer token and not the sign-in of `/api`
+
+The sign-in answers whether a caller may use this server. A browser tab, a
+desktop app, another machine's Vega and, without a password, any local program
+may, and agents run in those places. A decision about a video belongs to the
+owner, so the routes ask which client it is and take only a paired iPhone. A
+program that can read the data directory as the server's user can still read the
+key and ask the service itself; the routes cannot prevent that.
 
 ### Why a chat scope and not a `chatId` parameter
 

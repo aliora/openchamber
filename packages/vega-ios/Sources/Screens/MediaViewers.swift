@@ -147,7 +147,7 @@ struct VideoScreen: View {
     }
 }
 
-private struct PlayerView: UIViewControllerRepresentable {
+struct PlayerView: UIViewControllerRepresentable {
     let player: AVPlayer
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {

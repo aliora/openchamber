@@ -3953,7 +3953,7 @@ export function createBroker({
 
   const handleScreenReply = async (ws, message) => {
     const asked = openQuestions.current(chats?.activeId);
-    if (message.type === 'answer' && asked?.id === message.itemId) {
+    if (message.type === 'answer' && asked && asked.id === message.itemId) {
       await answerOpenQuestion(ws, message, asked);
       return;
     }
