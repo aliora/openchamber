@@ -102,7 +102,9 @@ shows the conversation, the jobs and anything waiting for an answer.
   reads answered at once, writes prepared as actions for the broker's gate.
   `video-review.js` is the client of the video review service on this machine
   (`VEGA_REVIEW_URL`, `http://127.0.0.1:8096`), `video-review-routes.js` serves it
-  to the phone and `video-review-notices.js` tells the phone what waits;
+  to the phone and `video-review-notices.js` tells the phone what waits.
+  `video-review-sessions.js` ties a video to the session that makes it and passes
+  the owner's decision on to that session;
   `fake-review-service.js` stands in for it in tests.
   `turkish-words.js` folds Turkish text into words for matching. `accounts.js`
   reads Claude, Codex and Antigravity accounts with their 5-hour and weekly
@@ -205,7 +207,8 @@ Videos of the review service go the same way (`video-review-routes.js`):
 - `GET /api/vega/reviews` answers `{waiting, approved, fix, trash, note_limit}`. A
   card has `story`, `title`, `sha` (empty while there is no file), `has_video`,
   `seconds`, `bytes`, `arrived_at`, `turn`, `note`, `at`, `text`, `renewed` and
-  `undoable`.
+  `undoable`. `session {hostId, sessionId, title?, hostLabel}` names the session
+  it belongs to and is missing when there is none.
 - `GET /api/vega/reviews/:story/:sha` streams the MP4, with `Range` and `HEAD`.
 - `POST /api/vega/reviews/decision {story, decision, sha, turn, note?}`, with
   `approve`, `fix`, `trash` or `undo`, answers with the new lists.
@@ -476,7 +479,7 @@ the sealed part of a notice has a `kind` and what a tap opens:
 | `offline` | `hostId` | the machines |
 | `several` | none | the session list |
 | `agent` | `hostId`, `sessionId` | the session whose agent used its notify tool |
-| `review` | `story`, `sha` | that video; the session list in an app that does not know the kind |
+| `review` | `story`, `sha`, and `hostId`, `sessionId` when the video has a session | that video, over its session; the session list in an app that does not know the kind |
 
 A page that waits for an answer is a `question` without `itemId`; it can only be
 answered in the session.
@@ -973,6 +976,16 @@ capability ends the nap, because its call button is the only one it has.
   its agents, a browser session, a URL token, another machine's token and a tunnel
   link get 403. The broker is never given the review client, so no spoken yes,
   question card, nap note or notice action can reach it.
+- A video belongs to the session its card names, otherwise to the one in
+  `$OPENCHAMBER_DATA_DIR/hikaye-review-session.json` (`{hostId, sessionId, title?}`,
+  read for every request). `hostId` is the machine's id in `vega-hosts.json`, or
+  `local`. Without the file a video has no session and nothing is passed on.
+- The review service holds the only record of a decision. Once it accepts one,
+  `video-review-sessions.js` writes a user message for the session to
+  `review-messages.json` and sends it under one message id until the session has
+  it, so it arrives once and in order. It tries again every minute, for 7 days or
+  until the session is gone (404). A message that does not arrive never changes
+  the decision or the answer to the phone.
 - A request to the review service is built from nothing but the key and a checked
   story, `sha`, range and decision. The key is read from
   `$OPENCHAMBER_DATA_DIR/hikaye-review.key` for every request and never logged or

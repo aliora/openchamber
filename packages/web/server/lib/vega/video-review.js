@@ -26,6 +26,8 @@ const cardSchema = z.object({
   text: z.string(),
   renewed: z.boolean(),
   undoable: z.boolean(),
+  /** The session that makes the video, once the service names one. */
+  session: z.object({ hostId: z.string().min(1), sessionId: z.string().min(1), title: z.string().optional() }).optional().catch(undefined),
 });
 const boardSchema = z.object({
   waiting: z.array(cardSchema),

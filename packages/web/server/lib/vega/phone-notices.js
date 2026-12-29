@@ -65,13 +65,13 @@ export const agentPhoneNotice = ({ title, body = '', sessionId }) => ({
 });
 
 /** A video that waits for the owner's decision. The phone shows the open seal on its lock screen, so the title stays out of the words. */
-export const reviewPhoneNotice = ({ story, sha, turn }) => ({
+export const reviewPhoneNotice = ({ story, sha, turn, session }) => ({
   title: 'Vega',
   body: PUBLIC_LINES.review,
   level: 'active',
   tag: opaque(`review:${story}:${sha}:${turn}`),
   threadId: opaque('review'),
-  sealed: { title: 'Video onayı', body: PUBLIC_LINES.review, data: { kind: 'review', story, sha } },
+  sealed: { title: 'Video onayı', body: PUBLIC_LINES.review, data: { kind: 'review', story, sha, ...(session && { hostId: session.hostId, sessionId: session.sessionId }) } },
 });
 
 const endingOf = ({ type, data }) => {

@@ -12,7 +12,7 @@ import { registerVegaVideoReviewRoutes } from './video-review-routes.js';
 import { createVideoReview } from './video-review.js';
 
 const SHA = 'a'.repeat(64);
-const PHONE = { authMethod: 'pairing', clientKind: 'mobile', devicePlatform: 'ios' };
+const PHONE = { label: 'Telefon', authMethod: 'pairing', clientKind: 'mobile', devicePlatform: 'ios' };
 const CLIENTS = {
   phone: PHONE,
   desktop: { authMethod: 'desktop-local', clientKind: 'desktop', devicePlatform: 'macos' },
@@ -154,6 +154,15 @@ describe('/api/vega/reviews', () => {
     expect(await answer(await decide({ ...approval, decision: 'publish' }))).toMatchObject([400, { code: 'refused' }]);
     expect(await answer(await decide({ ...approval, turn: '0' }))).toMatchObject([400, { code: 'refused' }]);
     expect(service.decisions).toEqual([]);
+  });
+
+  it('tells where the owner decided, whatever the request claims', async () => {
+    const decided = [];
+    const { decide } = await start({ reviews: { decide: async (...args) => { decided.push(args); return {}; } } });
+    await decide({ ...approval, device: { name: 'x' } });
+    expect(decided).toEqual([[{ ...approval, device: { name: 'x' } }, { name: 'Telefon', app: 'mobile', os: 'ios' }]]);
+    await decide(approval, { Authorization: 'Bearer desktop' });
+    expect(decided).toHaveLength(1);
   });
 
   it('reads the key for every request, and is off without the file', async () => {

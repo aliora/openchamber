@@ -48,6 +48,15 @@ const start = () => {
 const pass = (ms) => vi.advanceTimersByTimeAsync(ms);
 
 describe('createReviewNotices', () => {
+  it('names the session of the video inside the seal only', async () => {
+    world.waiting = [reviewCard({ session: { hostId: 'studio', sessionId: 'ses_video', hostLabel: 'Studio' } })];
+    start();
+    await pass(MINUTE);
+    const [{ sealed, ...open }] = world.sent;
+    expect(sealed.data).toEqual({ kind: 'review', story: world.waiting[0].story, sha: world.waiting[0].sha, hostId: 'studio', sessionId: 'ses_video' });
+    expect(JSON.stringify(open)).not.toMatch(/studio|ses_video/i);
+  });
+
   it('tells a waiting video once, also after a restart weeks later', async () => {
     const first = start();
     await pass(10 * MINUTE);

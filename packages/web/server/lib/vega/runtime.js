@@ -32,6 +32,7 @@ import { createVegaHome } from './vega-home.js';
 import { speakWithSay, synthesizeWithPiper } from './fallback-speech.js';
 import { createVegaVoice } from './voice.js';
 import { createReviewNotices } from './video-review-notices.js';
+import { createReviewSessions } from './video-review-sessions.js';
 import { createVideoReview } from './video-review.js';
 import { EXPLAIN_WARM_UP_PROMPT } from './tools.js';
 
@@ -81,12 +82,24 @@ export function createVegaRuntime({
   const alwaysApprovals = createAlwaysApprovals({ file: path.join(vegaDir, 'always-approvals.json'), logger });
   const todayApprovals = createTodayApprovals({ file: path.join(vegaDir, 'today-approvals.json'), logger });
   const videoReview = createVideoReview({ keyFile: path.join(dataDir, 'hikaye-review.key'), url: env.VEGA_REVIEW_URL || undefined });
+  const reviewSessions = createReviewSessions({
+    bindingFile: path.join(dataDir, 'hikaye-review-session.json'),
+    file: path.join(vegaDir, 'review-messages.json'),
+    reviews: videoReview,
+    send: async (message, device) => {
+      if (!broker) throw new Error('Vega is off');
+      return broker.sendToSession(message, device);
+    },
+    labelOf: (hostId) => hostLabelOf(hostId),
+    logger,
+  });
   const reviewNotices = sendPhonePush
-    ? createReviewNotices({ file: path.join(vegaDir, 'review-notices.json'), readBoard: videoReview.board, push: sendPhonePush, logger })
+    ? createReviewNotices({ file: path.join(vegaDir, 'review-notices.json'), readBoard: reviewSessions.board, push: sendPhonePush, logger })
     : null;
   const auditLogPath = path.join(vegaDir, 'auto-approvals.jsonl');
   let settings = readVegaSettings({});
   let broker = null;
+  let hostLabelOf = () => undefined;
   let voice = null;
   let starting = null;
   let stopped = false;
@@ -135,6 +148,7 @@ export function createVegaRuntime({
       speakerOf: () => broker?.speaker() ?? {},
     });
     const accountChoice = createAccountChoice(path.join(vegaDir, 'accounts.json'));
+    hostLabelOf = (hostId) => (hosts.has(hostId) ? hosts.labelOf(hostId) : undefined);
     const vegaHome = createVegaHome({ hosts, file: path.join(vegaDir, 'homes.json') });
     // The group only tidies the sidebar: a host that cannot make one still runs the session, at the top level.
     const homeFor = (hostId, directory) =>
@@ -268,7 +282,10 @@ export function createVegaRuntime({
     starting ??= startBroker().then(
       (created) => {
         broker = created;
-        if (!stopped) reviewNotices?.start();
+        if (!stopped) {
+          reviewNotices?.start();
+          reviewSessions.start();
+        }
         return created;
       },
       (error) => {
@@ -384,9 +401,9 @@ export function createVegaRuntime({
     async videoReviews() {
       if (!(broker ?? (await starting?.catch(() => null)))) return null;
       return {
-        ...videoReview,
-        async decide(input) {
-          const board = await videoReview.decide(input);
+        ...reviewSessions,
+        async decide(input, device) {
+          const board = await reviewSessions.decide(input, device);
           if (input.decision === 'undo') reviewNotices?.known(board, input.story);
           return board;
         },
@@ -409,6 +426,7 @@ export function createVegaRuntime({
       broker = null;
       starting = null;
       reviewNotices?.stop();
+      reviewSessions.stop();
       for (const client of wsServer.clients) client.close(1012, 'vega restarting');
       await previous?.stop();
       voice?.close();
@@ -417,6 +435,7 @@ export function createVegaRuntime({
     async stop() {
       stopped = true;
       reviewNotices?.stop();
+      reviewSessions.stop();
       server.off('upgrade', upgradeHandler);
       for (const client of wsServer.clients) client.close(1001, 'server shutting down');
       wsServer.close();

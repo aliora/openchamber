@@ -9,6 +9,7 @@ const ROUTE = '/api/vega/reviews';
 const PUBLIC_SCOPES = new Set(['tunnel', 'unknown-public']);
 const PASSED_HEADERS = ['content-length', 'content-range', 'accept-ranges'];
 
+const deviceOf = ({ label }) => ({ ...(label && { name: label }), app: 'mobile', os: 'ios' });
 const isPhone = (client) => client?.authMethod === 'pairing' && client.clientKind === 'mobile' && client.devicePlatform === 'ios';
 
 /**
@@ -17,19 +18,22 @@ const isPhone = (client) => client?.authMethod === 'pairing' && client.clientKin
  * token, another server's token and a tunnel link are refused, so no agent decides through this server.
  */
 export function registerVegaVideoReviewRoutes(app, { tunnelAuthController, remoteClientAuthRuntime, getVegaRuntime, logger = console }) {
-  const isFromPhone = async (req) => {
-    if (hasInternalCredential(req) || PUBLIC_SCOPES.has(tunnelAuthController.classifyRequestScope(req))) return false;
+  /** The paired phone that asks; null for anyone else. */
+  const phoneOf = async (req) => {
+    if (hasInternalCredential(req) || PUBLIC_SCOPES.has(tunnelAuthController.classifyRequestScope(req))) return null;
     const [, token] = /^Bearer (\S+)$/i.exec(req.headers.authorization ?? '') ?? [];
-    return Boolean(token) && isPhone((await remoteClientAuthRuntime.authenticateBearerToken(token, req))?.client);
+    const client = token ? (await remoteClientAuthRuntime.authenticateBearerToken(token, req))?.client : null;
+    return isPhone(client) ? client : null;
   };
 
   const handle = (work) => async (req, res) => {
     try {
-      if (!(await isFromPhone(req))) throw new ReviewError(403, 'phone-only', 'Video onayı yalnız eşleşmiş telefondan verilir.');
+      const phone = await phoneOf(req);
+      if (!phone) throw new ReviewError(403, 'phone-only', 'Video onayı yalnız eşleşmiş telefondan verilir.');
       const reviews = await getVegaRuntime()?.videoReviews();
       if (!reviews) throw new ReviewError(503, 'stopped', 'Vega çalışmıyor.');
       res.set('Cache-Control', 'private, no-store');
-      await work(reviews, req, res);
+      await work(reviews, req, res, phone);
     } catch (error) {
       if (res.destroyed) return;
       if (!(error instanceof ReviewError)) logger.warn('[vega] review request failed:', error.message);
@@ -43,8 +47,8 @@ export function registerVegaVideoReviewRoutes(app, { tunnelAuthController, remot
     res.json(await reviews.board());
   }));
 
-  app.post(`${ROUTE}/decision`, express.json({ limit: '20kb' }), handle(async (reviews, req, res) => {
-    res.json(await reviews.decide(req.body));
+  app.post(`${ROUTE}/decision`, express.json({ limit: '20kb' }), handle(async (reviews, req, res, phone) => {
+    res.json(await reviews.decide(req.body, deviceOf(phone)));
   }));
 
   app.get(`${ROUTE}/:story/:sha`, handle(async (reviews, req, res) => {
