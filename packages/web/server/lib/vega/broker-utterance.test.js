@@ -1266,6 +1266,71 @@ describe('a question Vega asks', () => {
     expect(lines(client, 'user').at(-1).reply).toBeUndefined();
   });
 
+  const WORK = { started: 'session.execution.started', succeeded: 'session.execution.succeeded' };
+
+  /** The photo and the sentence of 29 December: the second waited in the brain while the first was answered with a question. */
+  const askedWhileWordsWait = async (options) => {
+    const env = await setup({ capabilities: APP, ...options });
+    const brainWork = (type) => env.emit({ type: WORK[type], data: { sessionID: 'ses_b' } });
+    (await env.hear('u1', 'Şu fotoğrafa bak')).resolve({ status: 'slow' });
+    await vi.waitFor(() => expect(env.brain.sent).toHaveLength(1));
+    brainWork('started');
+    // Work seen under way is not taken back by the next sentence, which waits behind it.
+    env.emit({ type: 'session.tool.called', data: { sessionID: 'ses_b', id: 't1', input: {} } });
+    (await env.hear('u2', 'Taslağı aç')).resolve({ status: 'slow' });
+    await vi.waitFor(() => expect(env.brain.sent).toHaveLength(2));
+    brainSays(env, ASKED);
+    await vi.waitFor(() => expect(card(env.client)).not.toBeNull());
+    return { ...env, brainWork, item: card(env.client) };
+  };
+
+  it('goes when the sentence that already waited is answered', async () => {
+    const env = await askedWhileWordsWait();
+    await vi.waitFor(() => expect(env.voice.spoken).toContain(QUESTION.text));
+    env.brainWork('started');
+    expect(card(env.client)).toEqual(env.item);
+    brainSays(env, 'Taslağı açtım.');
+    await vi.waitFor(() => expect(env.voice.spoken).toContain('Taslağı açtım.'));
+    expect(card(env.client)).toBeNull();
+    const again = new Client();
+    env.broker.attachClient(again);
+    again.say({ type: 'hello', clientId: 'again', platform: 'ios', capabilities: APP });
+    await vi.waitFor(() => expect(again.of('question')).toHaveLength(1));
+    expect(card(again)).toBeNull();
+  });
+
+  it('is not read out any more, only written, when that answer comes before it was said', async () => {
+    const env = await askedWhileWordsWait({ createVoice: () => Object.assign(new Voice(), { speak(text) { this.spoken.push(text); } }) });
+    env.brainWork('started');
+    brainSays(env, 'Taslağı açtım.');
+    await vi.waitFor(() => expect(card(env.client)).toBeNull());
+    expect(env.voice.spoken).not.toContain(QUESTION.text);
+    expect(lines(env.client, 'vega').filter(({ asks }) => asks === env.item.id)).toHaveLength(1);
+  });
+
+  it('makes room for the question of that answer', async () => {
+    const env = await askedWhileWordsWait();
+    env.brainWork('started');
+    brainSays(env, 'Açtım. <soru>Göndereyim mi?\n- Evet\n- Hayır\n</soru>');
+    await vi.waitFor(() => expect(card(env.client)?.title).toBe('Göndereyim mi?'));
+  });
+
+  it('stays when the sentence that waited could not be answered', async () => {
+    const env = await askedWhileWordsWait();
+    env.brainWork('started');
+    env.emit({ type: 'session.execution.failed', data: { sessionID: 'ses_b', error: { message: 'boom' } } });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(card(env.client)).toEqual(env.item);
+  });
+
+  it('stays when a sub-session brings its result back and no sentence waited', async () => {
+    const env = await askedByBrain();
+    env.emit({ type: WORK.started, data: { sessionID: 'ses_b' } });
+    brainSays(env, 'Alt oturum bitti.');
+    await vi.waitFor(() => expect(env.voice.spoken).toContain('Alt oturum bitti.'));
+    expect(card(env.client)).toEqual(env.item);
+  });
+
   it('from the fast model is answered by the fast model', async () => {
     const { client, turns, item, brain } = await askedByTalker();
     expect(item.questions[0].options).toEqual([]);
