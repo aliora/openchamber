@@ -43,9 +43,9 @@ const start = () => {
         if (world.isAway) throw new ReviewError(502, 'unreachable', 'away');
         return board();
       },
-      decide: async ({ decision }) => {
+      decide: async ({ decision, question }) => {
         if (world.refusal) throw world.refusal;
-        world.group = GROUP_OF[decision];
+        if (decision !== 'approve' || question === world.card.question) world.group = GROUP_OF[decision];
         world.card = { ...world.card, turn: world.card.turn + 1 };
         if (world.lost) throw world.lost;
         return board();
@@ -100,10 +100,19 @@ describe('createReviewSessions', () => {
       'Karar geri alındı (ornek): video yeniden onay bekliyor.',
       'Çöpe at (ornek).',
       'Karar geri alındı (ornek): video yeniden onay bekliyor.',
-      'Onaylandı (ornek).',
+      'Onayla (ornek).',
     ]);
     expect(world.sent[0]).toMatchObject({ hostId: 'mac', sessionId: 'ses_story', device: PHONE, messageId: expect.stringMatching(/^msg_[0-9A-Za-z]{26}$/) });
     expect(new Set(world.sent.map(({ messageId }) => messageId)).size).toBe(5);
+  });
+
+  it('says publish only when the phone asked that, and nothing about an approval that did not count', async () => {
+    world.card = reviewCard({ question: 'publish', publish_at: 1_800_000_000 });
+    const sessions = start();
+    expect(await sessions.decide(order('approve'), PHONE)).toMatchObject({ approved: [], waiting: [{ turn: 1 }] });
+    await sessions.decide({ ...order('approve'), question: 'publish' }, PHONE);
+    await pass(DAY);
+    expect(firstLines()).toEqual(['Yayınla (ornek).']);
   });
 
   it('tries again under the same id, in order, also after a restart', async () => {

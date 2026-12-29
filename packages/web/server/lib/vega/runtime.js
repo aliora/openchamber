@@ -404,7 +404,7 @@ export function createVegaRuntime({
         ...reviewSessions,
         async decide(input, device) {
           const board = await reviewSessions.decide(input, device);
-          if (input.decision === 'undo') reviewNotices?.known(board, input.story);
+          reviewNotices?.known(board, input.story);
           return board;
         },
       };

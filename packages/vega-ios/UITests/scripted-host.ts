@@ -159,7 +159,7 @@ const ranged = (request: Request, body: Buffer) => {
 };
 
 // Videos that wait for the owner's word. Off until a scene asks for it, as most computers have none.
-type Review = { story: string; title: string; sha: string; has_video: boolean; seconds: number; bytes: number; arrived_at: number; turn: number; note: string; renewed: boolean; undoable: boolean; at: number; session?: Muted & { title?: string; hostLabel?: string }; group: 'waiting' | 'approved' | 'fix' | 'trash' };
+type Review = { story: string; title: string; sha: string; has_video: boolean; seconds: number; bytes: number; arrived_at: number; turn: number; note: string; renewed: boolean; undoable: boolean; at: number; question?: 'publish'; publish_at?: number; session?: Muted & { title?: string; hostLabel?: string }; group: 'waiting' | 'approved' | 'fix' | 'trash' };
 let reviews: Review[] | null = null;
 const STORIES = { hostId: 'a', sessionId: 'ses_video', title: 'Hikâye Shorts', hostLabel: LABEL };
 const review = (story: string, title: string, over: Partial<Review> = {}): Review => ({
@@ -168,20 +168,25 @@ const review = (story: string, title: string, over: Partial<Review> = {}): Revie
 });
 const reviewBoard = (cards: Review[]) => {
   const of = (group: Review['group']) => cards.filter((card) => card.group === group);
-  return Response.json({ waiting: of('waiting'), approved: of('approved'), fix: of('fix'), trash: of('trash'), note_limit: 1000 });
+  return Response.json({ waiting: of('waiting'), approved: of('approved'), fix: of('fix'), trash: of('trash'), uploads: [], stuck: [], note_limit: 1000 });
 };
 const serveReviews = async (request: Request, [story, sha]: string[]) => {
   if (!reviews) return Response.json({ error: 'off', code: 'off' }, { status: 404 });
   if (!story) return reviewBoard(reviews);
   if (request.method === 'POST') {
     // SAFETY: only the UI tests' own app posts here, with these fields.
-    const order = await request.json() as { story: string; sha: string; turn: number; decision: 'approve' | 'fix' | 'trash' | 'undo'; note: string };
+    const order = await request.json() as { story: string; sha: string; turn: number; decision: 'approve' | 'fix' | 'trash' | 'undo'; note: string; question?: 'publish' };
     const card = reviews.find((known) => known.story === order.story);
     if (!card || card.sha !== order.sha || card.turn !== order.turn) return Response.json({ error: 'Bu video değişti, listeye yeniden bak.', code: 'changed' }, { status: 409 });
+    // An approval that did not answer the question of the card leaves it waiting.
+    if (order.decision === 'approve' && order.question !== card.question) {
+      card.turn += 1;
+      return reviewBoard(reviews);
+    }
     const group = ({ approve: 'approved', fix: 'fix', trash: 'trash', undo: 'waiting' } as const)[order.decision];
     Object.assign(card, { group, turn: card.turn + 1, note: order.decision === 'fix' ? order.note : '', undoable: group !== 'waiting', at: Date.now() / 1000 });
     // The computer tells the session, as the owner's message.
-    const words = { approve: `Onaylandı (${card.story}).`, fix: `Düzelt (${card.story}): ${order.note}`, trash: `Çöpe at (${card.story}).`, undo: `Karar geri alındı (${card.story}): video yeniden onay bekliyor.` }[order.decision];
+    const words = { approve: `${order.question ? 'Yayınla' : 'Onayla'} (${card.story}).`, fix: `Düzelt (${card.story}): ${order.note}`, trash: `Çöpe at (${card.story}).`, undo: `Karar geri alındı (${card.story}): video yeniden onay bekliyor.` }[order.decision];
     if (card.session && hosts.some(({ id, online }) => online && id === card.session?.hostId)) void writeTo(card.session.sessionId, `r${card.story}${card.turn}`, `${words}\n\nKarar onay servisinde kayıtlı.`);
     return reviewBoard(reviews);
   }
@@ -453,7 +458,7 @@ const showReviews = (next: Review[], others: Session[] = []) => {
   sessionTalk.set(STORIES.sessionId, [
     { id: 'v1', role: 'user', at: Date.now() - 95_000_000, text: 'Kayık hikâyesini de hazırla', files: [] },
     { id: 'v2', role: 'assistant', at: Date.now() - 94_000_000, parts: [{ type: 'text', text: 'Kayık videosu hazır, onayına gönderdim.' }] },
-    { id: 'v3', role: 'user', at: Date.now() - 90_000_000, text: 'Onaylandı (kayik).\n\nKarar onay servisinde kayıtlı.', files: [] },
+    { id: 'v3', role: 'user', at: Date.now() - 90_000_000, text: 'Onayla (kayik).\n\nKarar onay servisinde kayıtlı.', files: [] },
     { id: 'v4', role: 'assistant', at: Date.now() - 700_000, parts: [{ type: 'steps', count: 6, seconds: 95 }, { type: 'text', text: 'Yükleme sıraya girdi. Fener videosu da bitti, onayına gönderdim.' }] },
   ]);
   showSessions([{ ...sessionHosts()[0], sessions: [{ id: STORIES.sessionId, title: STORIES.title, status: 'done', updatedAt: Date.now() - 600_000 }, ...others] }, ...sessionHosts().slice(1)]);
@@ -590,6 +595,8 @@ const scenes = {
     review('fener', 'Fenerin son gecesi'),
     review('pusula', 'Kuzeyi göstermeyen pusula', { renewed: true, note: 'Son cümle daha yavaş okunsun', arrived_at: Date.now() / 1000 - 7200 }),
   ]),
+  /** Asks whether the video goes out, tomorrow at eight in the evening. */
+  reviewPublish: () => showReviews([review('fener', 'Fenerin son gecesi', { question: 'publish', publish_at: new Date(Date.now() + 86_400_000).setHours(20, 0, 0, 0) / 1000 })]),
   /** The machine is off and told nothing of the session. */
   reviewAway: () => {
     opened.set('ses_far', { lines: [], failed: 'unreachable', message: 'Oyun bilgisayarı şu an cevap vermiyor.' });

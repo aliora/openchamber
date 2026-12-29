@@ -208,10 +208,16 @@ Videos of the review service go the same way (`video-review-routes.js`):
   card has `story`, `title`, `sha` (empty while there is no file), `has_video`,
   `seconds`, `bytes`, `arrived_at`, `turn`, `note`, `at`, `text`, `renewed` and
   `undoable`. `session {hostId, sessionId, title?, hostLabel}` names the session
-  it belongs to and is missing when there is none.
+  it belongs to and is missing when there is none. `question: "publish"` asks
+  whether the video goes out, at `publish_at` (Unix seconds) when a time is known;
+  without it the owner is asked about the video itself.
 - `GET /api/vega/reviews/:story/:sha` streams the MP4, with `Range` and `HEAD`.
-- `POST /api/vega/reviews/decision {story, decision, sha, turn, note?}`, with
-  `approve`, `fix`, `trash` or `undo`, answers with the new lists.
+- `POST /api/vega/reviews/decision {story, decision, sha, turn, note?, question?}`, with
+  `approve`, `fix`, `trash` or `undo`, answers with the new lists. `question` is
+  the one the phone showed. The server passes it on and never adds it, so an
+  approval from an app that did not ask about publishing carries none. The
+  review service leaves such a card in `waiting` with the next `turn`, and its
+  session hears nothing.
 - An error is `{error, code}`: 403 `phone-only`, 404 `off` (no key file on this
   server), 404 `gone` (the video was replaced), 409 `changed` (read the lists
   again), 400 `refused` (such as a missing note), 502 `unreachable` or

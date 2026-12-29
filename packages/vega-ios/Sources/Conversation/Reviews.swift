@@ -21,8 +21,13 @@ struct ReviewCard: Decodable, Equatable, Identifiable {
     var at: Double?
     /// The session that is asked for it. A computer that ties none to it, or an older one, leaves it out.
     var session: ReviewSession?
+    /// What is asked about the video, "publish" or nothing. A decision names it, so only an app that asked about publishing says yes to it.
+    var question: String?
+    /// When the video is to go out.
+    var publishAt: Double?
 
     var id: String { story }
+    var isForPublishing: Bool { question == "publish" }
     var place: ReviewPlace { ReviewPlace(story: story, sha: sha) }
     var sessionPlace: SessionPlace { session.map { SessionPlace(hostId: $0.hostId, sessionId: $0.sessionId) } ?? .videos }
 
@@ -32,9 +37,19 @@ struct ReviewCard: Decodable, Equatable, Identifiable {
         return MediaItem(id: "\(story)/\(sha)", kind: .video, name: "\(story).mp4", mime: "video/mp4", size: bytes, width: 1080, height: 1920, duration: seconds)
     }
 
+    /// "Çarşamba 20:00", with the date when that day is not one of the coming week.
+    func publishTime(_ now: Date = .now) -> String? {
+        guard isForPublishing, let publishAt else { return nil }
+        let date = Date(timeIntervalSince1970: publishAt), turkish = Locale(identifier: "tr_TR")
+        let time = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(turkish))
+        let isNear = date >= now && date < Calendar.current.startOfDay(for: now).addingTimeInterval(6 * 86_400)
+        let day = date.formatted(isNear ? .dateTime.weekday(.wide).locale(turkish) : .dateTime.day().month(.wide).weekday(.wide).locale(turkish))
+        return "\(day) \(time)"
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case story, title, sha, seconds, bytes, turn, note, renewed, undoable, at, session
-        case hasVideo = "has_video", arrivedAt = "arrived_at"
+        case story, title, sha, seconds, bytes, turn, note, renewed, undoable, at, session, question
+        case hasVideo = "has_video", arrivedAt = "arrived_at", publishAt = "publish_at"
     }
 }
 
@@ -67,9 +82,11 @@ struct ReviewItem: Equatable, Identifiable {
 
     /// The message by which the session heard of the decision, unless one after it took the decision back.
     func message(in messages: [SessionMessage]) -> String? {
-        func says(_ message: SessionMessage, _ word: String) -> Bool { message.isUser && message.text?.hasPrefix("\(word) (\(card.story))") == true }
-        guard let word = group.spoken, let last = messages.last(where: { says($0, word) || says($0, "Karar geri alındı") }) else { return nil }
-        return says(last, word) ? last.id : nil
+        func says(_ message: SessionMessage, _ words: [String]) -> Bool {
+            message.isUser && words.contains { message.text?.hasPrefix("\($0) (\(card.story))") == true }
+        }
+        guard let last = messages.last(where: { says($0, group.spoken + ["Karar geri alındı"]) }) else { return nil }
+        return says(last, group.spoken) ? last.id : nil
     }
 
     /// Without that message a decision stays at the end of the session for a day.
@@ -98,6 +115,12 @@ struct ReviewBoard: Decodable, Equatable {
 
     func newest(of story: String) -> ReviewPlace? { items.first { $0.card.story == story }?.card.place }
 
+    /// What was decided within a day and has nothing waiting beside it, the last one first.
+    fileprivate var decided: [ReviewCard] {
+        let waiting = Set(waiting.filter { $0.video != nil }.map(\.sessionPlace))
+        return items.filter { $0.isRecent() }.map(\.card).filter { !waiting.contains($0.sessionPlace) }.sorted { ($0.at ?? 0) > ($1.at ?? 0) }
+    }
+
     func items(in place: SessionPlace) -> [ReviewItem] { items.filter { $0.card.sessionPlace == place } }
 }
 
@@ -105,25 +128,24 @@ enum ReviewGroup {
     case waiting, approved, fix, trash
 
     /// How the computer begins the message that tells the session.
-    fileprivate var spoken: String? {
+    fileprivate var spoken: [String] {
         switch self {
-        case .waiting: nil
-        case .approved: "Onaylandı"
-        case .fix: "Düzelt"
-        case .trash: "Çöpe at"
+        case .waiting: []
+        case .approved: ["Onayla", "Yayınla"]
+        case .fix: ["Düzelt"]
+        case .trash: ["Çöpe at"]
         }
     }
 }
 
 extension [SessionHost] {
     /// A session whose video waits for the owner waits like one that asks something. It is a row also when its machine is away or
-    /// no longer has it, and the videos without a session have one of their own while there is something to decide or take back.
+    /// no longer has it, while there is something to decide or take back. The videos without a session have one of their own.
     func asking(for board: ReviewBoard?) -> [SessionHost] {
         guard let board else { return self }
         var hosts = self
         for card in board.waiting.reversed() where card.video != nil { hosts.wait(for: card) }
-        let loose = board.items(in: .videos).filter { $0.isRecent() }
-        if let last = loose.first, !loose.contains(where: { $0.group == .waiting }) { hosts.wait(for: last.card, isDecided: true) }
+        for card in board.decided { hosts.wait(for: card, isDecided: true) }
         return hosts
     }
 
@@ -214,10 +236,16 @@ final class Reviews {
         defer { deciding = nil }
         round += 1
         do {
-            let order = Order(story: card.story, decision: decision.rawValue, sha: card.sha, turn: card.turn, note: note)
+            let order = Order(story: card.story, decision: decision.rawValue, sha: card.sha, turn: card.turn, note: note,
+                              question: decision == .undo ? nil : card.question)
             let request = HostRequest(method: "POST", path: "\(Self.route)/decision", headers: ["Content-Type": "application/json"],
                                       body: try JSONEncoder().encode(order), limit: Self.limit)
             (board, problem) = (try await ask(request), nil)
+            // The computer asks something else by now, so this approval was no answer to it.
+            if decision == .approve, board?.waiting.contains(where: { $0.place == card.place }) == true {
+                refusal = (card.story, "Soru değişti, onayın sayılmadı. Yeniden bak.")
+                return false
+            }
             return true
         } catch let problem as ReviewProblem {
             await read()
@@ -243,7 +271,7 @@ final class Reviews {
     }
 
     private struct Order: Encodable {
-        let story: String, decision: String, sha: String, turn: Int, note: String
+        let story: String, decision: String, sha: String, turn: Int, note: String, question: String?
     }
 
     private struct Answer: Decodable { let error: String?, code: String? }

@@ -54,11 +54,11 @@ struct ReviewBlock: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 Label(card.session == nil ? "Onayını bekliyor" : "Bu oturum soruyor", systemImage: "questionmark.bubble.fill").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
-                Text("Bu videoyu onaylıyor musun?").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Text(card.isForPublishing ? "Bu video YouTube'da yayınlansın mı?" : "Bu videoyu onaylıyor musun?").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
             }
             .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 8) {
-                option("Onayla") { reviews.settle(.approve, card) }
+                option(card.approval, card.publishTime()) { reviews.settle(.approve, card) }
                 option("Düzelt", "Ne değişsin, notunu yaz") { isWritingNote = true }
                 option("Çöpe at") { isTrashing = true }
                     .foregroundStyle(.red)
@@ -82,7 +82,7 @@ struct ReviewBlock: View {
     private var decided: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Label { Text(item.group.label).foregroundStyle(.secondary) } icon: { Image(systemName: "checkmark").foregroundStyle(.green) }
+                Label { Text(item.label).foregroundStyle(.secondary) } icon: { Image(systemName: "checkmark").foregroundStyle(.green) }
                     .font(.subheadline)
                 Spacer()
                 if isOnItsWay {
@@ -140,7 +140,7 @@ private extension Reviews {
     func settle(_ decision: ReviewDecision, _ card: ReviewCard, note: String = "") {
         Task {
             let counts = await decide(decision, card, note: note)
-            AccessibilityNotification.Announcement(counts ? decision.group.label : refusal(for: card) ?? "").post()
+            AccessibilityNotification.Announcement(counts ? ReviewItem(group: decision.group, card: card).label : refusal(for: card) ?? "").post()
         }
     }
 }
@@ -204,6 +204,10 @@ private struct ReviewPage: View {
             if !card.note.isEmpty {
                 Text("Notun: \(card.note)").font(.footnote).foregroundStyle(.secondary).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
             }
+            if group == .waiting, card.isForPublishing {
+                Text(["YouTube'da yayınlansın mı?", card.publishTime()].compactMap(\.self).joined(separator: " "))
+                    .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+            }
             if group == .waiting { choices(card) } else { decided(group, card) }
         }
         .padding(.horizontal, 16)
@@ -227,13 +231,13 @@ private struct ReviewPage: View {
                     Button("Vazgeç", role: .cancel) {}
                 }
             Button("Düzelt") { isWritingNote = true }.buttonStyle(ReviewButton(fill: .white.opacity(0.14), ink: .white))
-            Button("Onayla") { reviews.settle(.approve, card) }.buttonStyle(ReviewButton(fill: .white, ink: .black))
+            Button(card.approval) { reviews.settle(.approve, card) }.buttonStyle(ReviewButton(fill: .white, ink: .black))
         }
     }
 
     private func decided(_ group: ReviewGroup, _ card: ReviewCard) -> some View {
         HStack {
-            Label(group.label, systemImage: group.symbol).font(.body.weight(.medium)).frame(minHeight: 48)
+            Label(ReviewItem(group: group, card: card).label, systemImage: group.symbol).font(.body.weight(.medium)).frame(minHeight: 48)
             Spacer()
             if card.undoable {
                 Button("Geri al") { reviews.settle(.undo, card) }.buttonStyle(ReviewButton(fill: .white.opacity(0.14), ink: .white)).fixedSize()
@@ -300,6 +304,14 @@ private struct NoteSheet: View {
         .presentationDetents([.medium, .large])
         .onAppear { isFocused = true }
     }
+}
+
+private extension ReviewCard {
+    var approval: String { isForPublishing ? "Yayınla" : "Onayla" }
+}
+
+private extension ReviewItem {
+    var label: String { group == .approved && card.isForPublishing ? "Yayınla dedin" : group.label }
 }
 
 private extension ReviewGroup {

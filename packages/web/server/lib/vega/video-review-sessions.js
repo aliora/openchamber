@@ -23,9 +23,9 @@ const messageSchema = z.object({
   at: z.number(),
 });
 
-const said = ({ story, decision, note }) => {
+const said = ({ story, decision, note, question }) => {
   const words = {
-    approve: `Onaylandı (${story}).`,
+    approve: `${question === 'publish' ? 'Yayınla' : 'Onayla'} (${story}).`,
     fix: `Düzelt (${story}): ${String(note ?? '').trim()}`,
     trash: `Çöpe at (${story}).`,
     undo: `Karar geri alındı (${story}): video yeniden onay bekliyor.`,
@@ -137,7 +137,8 @@ export function createReviewSessions({ bindingFile, file, reviews, send, labelOf
     /** `device` is where the owner decided. */
     async decide(input, device = {}) {
       const board = await tie(await settle(input));
-      const session = GROUPS.flatMap((group) => board[group]).find(({ story }) => story === input.story)?.session;
+      // An approval that did not answer the question of the card leaves it waiting, so there is nothing to tell.
+      const session = board[GROUP_OF[input.decision]].find(({ story }) => story === input.story)?.session;
       if (!session) return board;
       try {
         messages = [...messages, { id: createMessageId(now()), hostId: session.hostId, sessionId: session.sessionId, text: said(input), device, at: now() }];

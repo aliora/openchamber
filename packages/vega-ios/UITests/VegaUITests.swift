@@ -246,7 +246,7 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.staticTexts["Onayladın"].waitForExistence(timeout: 5))
         shoot("\(name)-onay-onaylandi")
         app.buttons["Kapat"].firstMatch.tap()
-        XCTAssert(line("Sen: Onaylandı (fener)").waitForExistence(timeout: 5))
+        XCTAssert(line("Sen: Onayla (fener)").waitForExistence(timeout: 5))
         leaveSession()
 
         // Two videos of one session are one that waits, and it opens at once.
@@ -260,13 +260,39 @@ final class VegaUITests: XCTestCase {
         shoot("\(name)-onay-iki")
         leaveSession()
 
-        // The machine of the session is away, and the video is decided all the same.
+        // Whether it goes out is a question of its own, in the session and over the whole screen.
+        try show("reviewPublish")
+        XCTAssert(one.waitForExistence(timeout: 20))
+        one.tap()
+        let publish = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Yayınla'")).firstMatch
+        XCTAssert(publish.waitForExistence(timeout: 10))
+        XCTAssert(app.staticTexts["Bu video YouTube'da yayınlansın mı?"].exists)
+        XCTAssert(publish.label.hasSuffix("20:00"))
+        XCTAssertFalse(approve.exists)
+        sleep(2)
+        shoot("\(name)-onay-yayin")
+        reach(video)
+        XCTAssert(app.navigationBars["Fenerin son gecesi"].waitForExistence(timeout: 5))
+        sleep(2)
+        shoot("\(name)-onay-yayin-video")
+        reach(app.buttons["Yayınla"].firstMatch)
+        XCTAssert(app.staticTexts["Yayınla dedin"].waitForExistence(timeout: 5))
+        app.buttons["Kapat"].firstMatch.tap()
+        XCTAssert(line("Sen: Yayınla (fener)").waitForExistence(timeout: 5))
+        shoot("\(name)-onay-yayinla-dedin")
+        leaveSession()
+
+        // The machine of the session is away, and the video is watched and decided all the same.
         try show("reviewAway")
         XCTAssert(one.waitForExistence(timeout: 20))
         one.tap()
         XCTAssert(approve.waitForExistence(timeout: 10))
         XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'ulaşılamıyor'")).firstMatch.waitForExistence(timeout: 5))
         shoot("\(name)-onay-uzak")
+        reach(video)
+        XCTAssert(app.navigationBars["Fenerin son gecesi"].waitForExistence(timeout: 5))
+        app.buttons["Kapat"].firstMatch.tap()
+        XCTAssert(approve.waitForExistence(timeout: 5))
         reach(approve)
         XCTAssert(undo.waitForExistence(timeout: 5))
         leaveSession()

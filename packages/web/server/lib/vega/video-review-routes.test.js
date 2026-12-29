@@ -78,6 +78,23 @@ describe('/api/vega/reviews', () => {
     expect(service.decisions).toEqual([{ ...approval, note: '' }, { ...approval, decision: 'undo', turn: 1, note: '' }]);
   });
 
+  it('passes the question on only when the phone answered it, and only one it knows', async () => {
+    service.cards = [reviewCard({ question: 'publish', publish_at: 1_800_000_000 }), reviewCard({ story: 'baska', question: 'sell', publish_at: null })];
+    const { get, decide } = await start();
+    const { waiting, ...lists } = await (await get()).json();
+    expect(Object.keys(lists).sort()).toEqual(['approved', 'fix', 'note_limit', 'trash']);
+    expect(waiting[0]).toMatchObject({ question: 'publish', publish_at: 1_800_000_000 });
+    expect(waiting[1]).not.toHaveProperty('question');
+    expect(waiting[1]).not.toHaveProperty('publish_at');
+    // An app from before the question approves the same card, which goes on waiting.
+    expect(await (await decide(approval)).json()).toMatchObject({ approved: [], waiting: [{ story: 'ornek', turn: 1 }, {}] });
+    expect(service.decisions).toEqual([{ ...approval, note: '' }]);
+    expect((await decide({ ...approval, turn: 1, question: 'sell' })).status).toBe(400);
+    expect(service.decisions).toHaveLength(1);
+    expect(await (await decide({ ...approval, turn: 1, question: 'publish' })).json()).toMatchObject({ approved: [{ story: 'ornek', turn: 2 }] });
+    expect(service.decisions[1]).toEqual({ ...approval, turn: 1, note: '', question: 'publish' });
+  });
+
   it.each([
     ["Vega's brain and agents, by the loopback credential", 'local', { ...AS_PHONE, ...internalAuthHeaders() }],
     ['a caller on this machine without a token', 'local', {}],

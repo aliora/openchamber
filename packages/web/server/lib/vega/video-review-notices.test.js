@@ -57,6 +57,19 @@ describe('createReviewNotices', () => {
     expect(JSON.stringify(open)).not.toMatch(/studio|ses_video/i);
   });
 
+  it('asks about publishing when the card does', async () => {
+    world.waiting = [reviewCard({ question: 'publish', publish_at: 1_800_000_000 })];
+    start();
+    await pass(MINUTE);
+    const [{ sealed, ...open }] = world.sent;
+    expect(open.body).toBe('Bir video yayın kararını bekliyor.');
+    expect(sealed).toMatchObject({ title: 'Video yayını', body: 'Bir video yayın kararını bekliyor.' });
+    // The same video with another question is no news.
+    world.waiting = [reviewCard()];
+    await pass(MINUTE);
+    expect(world.sent).toHaveLength(1);
+  });
+
   it('tells a waiting video once, also after a restart weeks later', async () => {
     const first = start();
     await pass(10 * MINUTE);

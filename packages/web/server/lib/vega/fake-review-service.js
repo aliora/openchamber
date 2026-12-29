@@ -19,7 +19,7 @@ export async function startFakeReviewService({ key, cards = [], video = Buffer.f
   const service = { key, cards, seen: [], decisions: [], open: 0, sent: 0 };
 
   const board = () => {
-    const groups = { waiting: [], approved: [], fix: [], trash: [], note_limit: NOTE_LIMIT };
+    const groups = { waiting: [], approved: [], fix: [], trash: [], uploads: [{ story: 'eski', state: 'scheduled' }], stuck: [{ story: 'eski', text: 'takıldı' }], note_limit: NOTE_LIMIT };
     for (const { group = 'waiting', ...card } of service.cards) groups[group].push({ ...card, bytes: card.sha ? video.length : 0, extra: 'ignored' });
     return groups;
   };
@@ -53,7 +53,12 @@ export async function startFakeReviewService({ key, cards = [], video = Buffer.f
     const card = service.cards.find((entry) => entry.story === input.story);
     if (!card || card.sha !== input.sha || card.turn !== input.turn) return [409, { error: 'Bu video değişti.' }];
     if (input.decision === 'fix' && !input.note.trim()) return [400, { error: 'Düzeltme notu gerekli.' }];
+    if (![undefined, 'publish'].includes(input.question)) return [400, { error: 'Soru tanınmadı.' }];
     service.decisions.push(input);
+    if (input.decision === 'approve' && card.question !== input.question) {
+      card.turn += 1;
+      return [200, board()];
+    }
     Object.assign(card, { group: GROUP_OF[input.decision], note: input.note, turn: card.turn + 1, undoable: input.decision !== 'undo' });
     return [200, board()];
   };

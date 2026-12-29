@@ -17,12 +17,12 @@ import Testing
     var sent: [HostRequest] { asked.filter { $0.method == "POST" } }
 }
 
-private func card(sha: String = "ab", turn: Int = 1, story: String = "fener", undoable: Bool = false, at: Double? = nil, session: String? = nil) -> String {
-    #"{"story":"\#(story)","title":"Fener","sha":"\#(sha)","has_video":\#(!sha.isEmpty),"seconds":null,"bytes":10,"arrived_at":1.5,"turn":\#(turn),"note":"","at":\#(at.map { "\($0)" } ?? "null"),"text":"","renewed":false,"undoable":\#(undoable),"session":\#(session.map { #"{"hostId":"h","sessionId":"\#($0)","title":"Hikâye","hostLabel":"Ev"}"# } ?? "null")}"#
+private func card(sha: String = "ab", turn: Int = 1, story: String = "fener", undoable: Bool = false, at: Double? = nil, session: String? = nil, extra: String = "") -> String {
+    #"{"story":"\#(story)","title":"Fener","sha":"\#(sha)","has_video":\#(!sha.isEmpty),"seconds":null,"bytes":10,"arrived_at":1.5,"turn":\#(turn),"note":"","at":\#(at.map { "\($0)" } ?? "null"),"text":"","renewed":false,"undoable":\#(undoable),"session":\#(session.map { #"{"hostId":"h","sessionId":"\#($0)","title":"Hikâye","hostLabel":"Ev"}"# } ?? "null")\#(extra)}"#
 }
 
 private func board(waiting: String = "", approved: String = "", fix: String = "") -> String {
-    #"{"waiting":[\#(waiting)],"approved":[\#(approved)],"fix":[\#(fix)],"trash":[],"note_limit":1000}"#
+    #"{"waiting":[\#(waiting)],"approved":[\#(approved)],"fix":[\#(fix)],"trash":[],"uploads":[{"story":"eski","state":"scheduled"}],"stuck":[{"story":"eski"}],"note_limit":1000}"#
 }
 
 @MainActor struct ReviewTests {
@@ -49,6 +49,28 @@ private func board(waiting: String = "", approved: String = "", fix: String = ""
         #expect(body["story"] as? String == "fener" && body["sha"] as? String == "ab" && body["turn"] as? Int == 1)
         #expect(body["decision"] as? String == "fix" && body["note"] as? String == "Ses kısık")
         #expect(reviews.board?.waiting.isEmpty == true && reviews.board?.fix.first?.undoable == true)
+    }
+
+    @Test func answersTheQuestionThatWasShown() async throws {
+        func question(at index: Int) throws -> String? {
+            try #require(try JSONSerialization.jsonObject(with: host.sent[index].body ?? Data()) as? [String: Any])["question"] as? String
+        }
+        let publish = #","question":"publish""#
+        let plain = try await waiting()
+        // The computer asks about publishing by now, but the owner still saw the old question.
+        host.say(board(waiting: card(extra: publish)))
+        await reviews.refresh()
+        host.say(board(waiting: card(turn: 2, extra: publish)))
+        #expect(await reviews.decide(.approve, plain) == false)
+        #expect(reviews.refusal?.text == "Soru değişti, onayın sayılmadı. Yeniden bak.")
+        #expect(try question(at: 0) == nil)
+        let asked = try #require(reviews.board?.waiting.first)
+        host.say(board(approved: card(turn: 3, undoable: true, extra: publish)))
+        #expect(await reviews.decide(.approve, asked))
+        #expect(try question(at: 1) == "publish")
+        host.say(board(waiting: card(turn: 4, extra: publish)))
+        #expect(await reviews.decide(.undo, try #require(reviews.board?.approved.first)))
+        #expect(try question(at: 2) == nil)
     }
 
     @Test func lookingAndOpeningDecideNothing() async throws {
@@ -148,6 +170,27 @@ struct ReviewSessionTests {
         #expect(hosts.onlyWaiting == SessionPlace(hostId: "h", sessionId: "s"))
     }
 
+    @Test func aDecisionCanBeTakenBackWhileTheMachineIsAway() throws {
+        let now = Date.now.timeIntervalSince1970
+        let done = try read(board(approved: card(turn: 2, undoable: true, at: now - 60, session: "s")))
+        let hosts = [SessionHost]().asking(for: done)
+        #expect(hosts.first?.sessions.map(\.id) == ["s"] && WorkCount(cards: [], hosts: hosts).waiting == 0)
+        #expect([host].asking(for: done) == [host])
+    }
+
+    @Test func tellsWhenTheVideoGoesOut() throws {
+        func time(_ day: Int, question: String = "publish") throws -> String? {
+            let at = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: day, hour: 20))).timeIntervalSince1970
+            let one = try read(board(waiting: card(extra: #","question":"\#(question)","publish_at":\#(at)"#)))
+            return one.waiting[0].publishTime(try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 9))))
+        }
+        #expect(try time(16) == "Çarşamba 20:00")
+        #expect(try time(23) == "23 Aralık Çarşamba 20:00")
+        #expect(try time(14) == "14 Aralık Pazartesi 20:00")
+        #expect(try time(16, question: "") == nil)
+        #expect(try read(board(waiting: card(extra: #","question":"publish","publish_at":null"#))).waiting[0].publishTime() == nil)
+    }
+
     @Test func videosWithoutASessionHaveARowUntilADayAfterTheDecision() throws {
         #expect([SessionHost]().asking(for: try read(board(waiting: card()))).onlyWaiting == .videos)
         let now = Date.now.timeIntervalSince1970
@@ -169,6 +212,9 @@ struct ReviewSessionTests {
         let first = try user("1", "Düzelt (fener): kısık"), other = try user("2", "Düzelt (pusula): kısık")
         let back = try user("3", "Karar geri alındı (fener): video yeniden onay bekliyor."), again = try user("4", "Düzelt (fener): yavaş")
         #expect(item.message(in: [first, other]) == "1")
+        let approved = try #require(try read(board(approved: card(turn: 2, session: "s"))).items(in: SessionPlace(hostId: "h", sessionId: "s")).first)
+        let publish = try user("5", "Yayınla (fener)."), plain = try user("6", "Onayla (fener).")
+        #expect(approved.message(in: [publish]) == "5" && approved.message(in: [plain]) == "6")
         #expect(item.message(in: [first, back]) == nil && item.message(in: [first, back, again]) == "4" && item.message(in: [other]) == nil)
     }
 }
