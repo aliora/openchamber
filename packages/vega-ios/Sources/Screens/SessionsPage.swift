@@ -59,7 +59,6 @@ struct SessionsPage: View {
                 .accessibilityIdentifier("open-search")
                 if conversation.canStartSessions { newSession }
             }
-            CallMark(conversation: conversation)
             if isSearching { field }
             if conversation.machines.count > 1 { machines }
         }

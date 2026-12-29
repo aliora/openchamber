@@ -110,6 +110,7 @@ struct AvatarView: View {
     let state: AvatarState
     /// Microphone level while listening, Vega's voice level while speaking; 0…1 RMS.
     let level: Float
+    var tint = Color.accentColor
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -145,7 +146,7 @@ struct AvatarView: View {
         let scale = min(size.width, size.height) * 0.45 / (1 + voiceGrowth) / 3.0.squareRoot() * clock.scale
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let ink = Color.primary
-        let accent = Color.accentColor
+        let accent = tint
         let dim = asleepDim + (1 - asleepDim) * clock.awake
 
         let project: (Vector3) -> CGPoint = { point in

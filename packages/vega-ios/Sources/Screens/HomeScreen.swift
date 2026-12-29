@@ -5,6 +5,7 @@ struct HomeScreen: View {
     @Bindable var conversation: Conversation
     let onUnpair: () -> Void
     @State private var isMenuOpen = false
+    @State private var phase = CallPhase.connecting
     @State private var sheet: HomeSheet?
     /// A copy, because a stack bound to `sessions` itself misses one that a notice opens while the app comes to the front.
     @State private var path: [SessionChat] = []
@@ -25,14 +26,15 @@ struct HomeScreen: View {
         NavigationStack(path: $path) {
             TabView(selection: $conversation.page) {
                 Tab("Oturumlar", systemImage: "rectangle.stack", value: HomePage.sessions) {
-                    SessionsPage(conversation: conversation, onMenu: openMenu)
+                    SessionsPage(conversation: conversation, onMenu: openMenu).callBar(conversation, status: status)
                 }
                 .badge(conversation.workCount.waiting)
                 Tab("Vega", systemImage: "waveform", value: HomePage.vega) {
-                    ChatScreen(conversation: conversation, onMenu: openMenu, onChats: { sheet = .chats }, onUnpair: onUnpair)
+                    ChatScreen(conversation: conversation, onMenu: openMenu, onChats: { sheet = .chats }, phase: phase, onUnpair: onUnpair)
+                        .callBar(conversation, status: status)
                 }
                 Tab("Ayarlar", systemImage: "gearshape", value: HomePage.settings) {
-                    SettingsPage(conversation: conversation, onMenu: openMenu, onUnpair: onUnpair)
+                    SettingsPage(conversation: conversation, onMenu: openMenu, onUnpair: onUnpair).callBar(conversation, status: status)
                 }
             }
             .toolbarVisibility(.hidden, for: .navigationBar)
@@ -44,7 +46,8 @@ struct HomeScreen: View {
         .sideMenu(isOpen: $isMenuOpen, canBePulled: conversation.sessions.count < 2) {
             SideMenu(conversation: conversation, onChats: { sheet = .chats }) { isMenuOpen = false }
         }
-        .desk(for: conversation, isAllowed: conversation.page == .vega && conversation.sessions.isEmpty && !isMenuOpen && shownSheet.wrappedValue == nil)
+        .task(id: conversation.isInCall) { await followCall() }
+        .desk(for: conversation, status: status, onUnpair: onUnpair, isAllowed: conversation.page == .vega && conversation.sessions.isEmpty && !isMenuOpen && shownSheet.wrappedValue == nil)
         .sheet(item: shownSheet) { sheet in
             switch sheet {
             case .chats: ChatsSheet(conversation: conversation)
@@ -60,6 +63,17 @@ struct HomeScreen: View {
     }
 
     private func openMenu() { isMenuOpen = true }
+
+    private var status: CallStatus { CallStatus(conversation, phase: phase) }
+
+    /// The end of Vega's voice is read off the audio clock, which nothing announces.
+    private func followCall() async {
+        phase = conversation.phase
+        while conversation.isInCall, !Task.isCancelled {
+            if phase != conversation.phase { phase = conversation.phase }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
 }
 
 private enum HomeSheet: Identifiable {

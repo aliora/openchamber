@@ -53,7 +53,7 @@ type Outgoing =
   | { type: 'pending'; item: Item | null }
   | { type: 'question'; item: Item | null }
   | { type: 'approve.request'; itemId: string }
-  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; sessionPanel: true; sessions?: boolean; sessionLive?: boolean; sessionCatalog?: boolean; phoneNotices: boolean; nap: Nap | null; napNotes: true }
+  | { type: 'state'; state: string; voiceAvailable: boolean; reason: null; files: true; sessionPanel: true; sessions?: boolean; sessionLive?: boolean; sessionCatalog?: boolean; phoneNotices: boolean; nap: Nap | null; napNotes: true; voiceStages?: { hearing: null; speech: { stage: string; note: string } } }
   | { type: 'notices'; settings: typeof noticeSettings; muted: Muted[] }
   | ({ type: 'transcript' } & Line);
 type Nap = { since: number; until?: number };
@@ -173,9 +173,11 @@ let noticeSettings = { asks: true, finished: true, failed: true, undelivered: tr
 let mutedSessions: Muted[] = [];
 const stateMessage = (name: string): Outgoing => {
   voiceState = name;
-  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, sessions: hasChats || undefined, sessionLive: hasChats || undefined, sessionCatalog: hasChats || undefined, sessionCreate: canCreate || undefined, phoneNotices, nap, napNotes: true };
+  return { type: 'state', state: name, voiceAvailable: true, reason: null, files: true, sessionPanel: true, sessions: hasChats || undefined, sessionLive: hasChats || undefined, sessionCatalog: hasChats || undefined, sessionCreate: canCreate || undefined, phoneNotices, nap, napNotes: true, voiceStages: voiceNote ? { hearing: null, speech: { stage: 'google', note: voiceNote } } : undefined };
 };
 const showNotices = () => show({ type: 'notices', settings: noticeSettings, muted: mutedSessions });
+/** Which service speaks instead of the first choice, once a scene asks for it. */
+let voiceNote: string | undefined;
 const setState = (name: string) => show(stateMessage(name));
 const setNap = (next: Nap | null) => {
   nap = next;
@@ -522,6 +524,7 @@ const scenes = {
     [chats, opened, sessionTalk, changed, goneSessions].forEach((known) => known.clear());
     hasComposer = false;
     canCreate = false;
+    voiceNote = undefined;
     olderFailures = 0;
     setups.clear();
     [olderCount, olderOfFirst] = [OLDER.length, 3];
@@ -621,6 +624,7 @@ const scenes = {
   timedNap: () => setNap({ since: Date.now(), until: new Date().setHours(23, 30, 0, 0) }),
   awake: () => setNap(null),
   hangup: () => setState('asleep'),
+  otherVoice: () => { voiceNote = 'Konuşma: yedek ses'; setState('asleep'); },
   // As long as a conversation gets, with rows of very different heights.
   long: () => {
     const [images, videos, sounds, documents] = ['image', 'video', 'audio', 'file'].map(mediaOf);

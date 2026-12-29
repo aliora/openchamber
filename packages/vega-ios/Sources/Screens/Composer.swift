@@ -2,8 +2,7 @@ import SwiftUI
 
 struct Composer: View {
     let conversation: Conversation
-    let shapes: Namespace.ID
-    @State private var text = ""
+    @Binding var text: String
     @State private var isSending = false
     @FocusState private var isFocused: Bool
 
@@ -27,7 +26,6 @@ struct Composer: View {
                     isFocused = false
                     Task { await conversation.startCall() }
                 }
-                .matchedGeometryEffect(id: "voice", in: shapes)
             } else {
                 SendButton(isSending: isSending, action: send)
             }

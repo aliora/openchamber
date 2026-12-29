@@ -1,12 +1,15 @@
 import SwiftUI
 
-/// The active chat with Vega, with the island floating over its end.
+/// The active chat with Vega, with the island floating over its end. In a call the call bar takes the island's place.
 struct ChatScreen: View {
     let conversation: Conversation
     let onMenu: () -> Void
     let onChats: () -> Void
+    let phase: CallPhase
     let onUnpair: () -> Void
-    @State private var phase = CallPhase.connecting
+    /// Outlives the text field, which is away during a call.
+    @State private var text = ""
+    @State private var isSendingFiles = false
 
     var body: some View {
         Transcript(conversation: conversation)
@@ -21,7 +24,6 @@ struct ChatScreen: View {
             .background { Backlight(mood: mood) }
             .animation(.easeInOut(duration: 0.2), value: conversation.notice)
             .animation(.easeInOut(duration: 0.2), value: conversation.chatNotice)
-            .task(id: conversation.isInCall) { await followCall() }
             .sensoryFeedback(trigger: conversation.chat.currentWork) { before, after in
                 if after?.status == .waiting, before?.status != .waiting { return .warning }
                 return before != nil && after == nil ? .success : nil
@@ -42,7 +44,16 @@ struct ChatScreen: View {
                         .contentShape(.rect)
                         .disabled(chat.empty)
                 }
-                if conversation.canNap || conversation.activeChat != nil { options }
+                if conversation.isInCall, conversation.canSendFiles {
+                    AttachMenu(conversation: conversation, outbox: conversation.outbox, title: "Seçenekler") {
+                        Image(systemName: "ellipsis").symbolPlace().contentShape(.rect)
+                    } more: {
+                        options
+                    }
+                    .disabled(isSendingFiles)
+                } else if conversation.canNap || conversation.activeChat != nil {
+                    Menu("Seçenekler", systemImage: "ellipsis") { options }.labelStyle(.iconOnly).symbolPlace().contentShape(.rect)
+                }
             }
             .frame(width: 88, alignment: .trailing)
         }
@@ -58,21 +69,13 @@ struct ChatScreen: View {
         }
     }
 
-    private var options: some View {
-        Menu("Seçenekler", systemImage: "ellipsis") {
-            if conversation.canNap, conversation.nap == nil {
-                Button("Uyut", systemImage: "moon.zzz") { conversation.setNap(true) }
-            }
-            if conversation.nap != nil, conversation.isInCall {
-                Button("Görüşmeyi bitir", systemImage: "xmark", action: conversation.endCall)
-            }
-            if let chat = conversation.activeChat {
-                Button("Bağlamı sıfırla", systemImage: "arrow.counterclockwise", action: conversation.resetChat).disabled(chat.empty)
-            }
+    @ViewBuilder private var options: some View {
+        if conversation.canNap, conversation.nap == nil {
+            Button("Uyut", systemImage: "moon.zzz") { conversation.setNap(true) }
         }
-        .labelStyle(.iconOnly)
-        .symbolPlace()
-        .contentShape(.rect)
+        if let chat = conversation.activeChat {
+            Button("Bağlamı sıfırla", systemImage: "arrow.counterclockwise", action: conversation.resetChat).disabled(chat.empty)
+        }
     }
 
     @ViewBuilder private var title: some View {
@@ -132,11 +135,16 @@ struct ChatScreen: View {
                 ChatNoticeRow(notice: notice) { conversation.open(notice.chatId) }.transition(.blurReplace)
             }
             Notices(conversation: conversation, onPairAgain: onUnpair)
-            if conversation.isInCall, conversation.canSendFiles { CallFiles(conversation: conversation).transition(.blurReplace) }
-            Island(conversation: conversation, phase: conversation.isDeaf ? .speaking : phase)
+            if !conversation.isInCall {
+                Island(conversation: conversation, text: $text).transition(.blurReplace)
+            } else if !conversation.outbox.isEmpty {
+                CallFiles(conversation: conversation, isSending: $isSendingFiles).transition(.blurReplace)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .animation(.easeInOut(duration: 0.25), value: conversation.isInCall)
+        .animation(.easeInOut(duration: 0.25), value: conversation.outbox.isEmpty)
     }
 
     private var mood: Backlight.Mood {
@@ -146,15 +154,6 @@ struct ChatScreen: View {
         case .waiting: .call(.waiting)
         case .running: .call(.working)
         default: .rest
-        }
-    }
-
-    /// The end of Vega's voice is read off the audio clock, which nothing announces.
-    private func followCall() async {
-        phase = conversation.phase
-        while conversation.isInCall, !Task.isCancelled {
-            if phase != conversation.phase { phase = conversation.phase }
-            try? await Task.sleep(for: .milliseconds(200))
         }
     }
 
@@ -176,30 +175,25 @@ struct ChatScreen: View {
     }
 }
 
-/// Files during a call: picked and sent from above the call's own buttons.
+/// The files picked during a call, which has no text field to send them with.
 private struct CallFiles: View {
     let conversation: Conversation
-    @State private var isSending = false
+    @Binding var isSending: Bool
 
     var body: some View {
         HStack(spacing: 8) {
-            Spacer()
-            AttachMenu(conversation: conversation, outbox: conversation.outbox) {
-                Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Color.primary)
-                    .symbolPlace().glassEffect(.regular.interactive(), in: .circle)
-            }
-            .disabled(isSending)
-            if !conversation.outbox.isEmpty {
-                SendButton(isSending: isSending) {
-                    isSending = true
-                    Task {
-                        _ = await conversation.writeWithFiles("")
-                        isSending = false
-                    }
+            AttachmentStrip(outbox: conversation.outbox).disabled(isSending)
+            SendButton(isSending: isSending) {
+                isSending = true
+                Task {
+                    _ = await conversation.writeWithFiles("")
+                    isSending = false
                 }
             }
         }
-        .padding(.trailing, 8)
+        .padding(8)
+        .clipShape(.rect(cornerRadius: 24))
+        .glassEffect(.regular, in: .rect(cornerRadius: 24))
     }
 }
 
@@ -234,7 +228,7 @@ private struct ChatNoticeRow: View {
 }
 
 /// What stands in the way right now, one line each, above the text field.
-private struct Notices: View {
+struct Notices: View {
     let conversation: Conversation
     let onPairAgain: () -> Void
     @Environment(\.openURL) private var openURL
@@ -249,9 +243,6 @@ private struct Notices: View {
             }
             if let problem = conversation.voiceProblem, conversation.connection.status == .online {
                 row(problem, "speaker.slash")
-            }
-            if let note = conversation.voiceNote, conversation.connection.status == .online {
-                row(note, "waveform")
             }
             switch conversation.dictation.status {
             case .downloading(let part):
