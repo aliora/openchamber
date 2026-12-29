@@ -120,6 +120,7 @@ extension SessionRow {
     fileprivate var request: SessionList.Line.Note {
         switch asks {
         case "approval": .init(text: "Onayını bekliyor", symbol: "checkmark.shield")
+        case "video": .init(text: "Videosu onayını bekliyor", symbol: "play.rectangle")
         case "answer": .init(text: "Cevabını bekliyor", symbol: "questionmark.bubble")
         default: .init(text: "Seni bekliyor", symbol: "hand.raised")
         }
@@ -141,11 +142,19 @@ extension SessionRow {
 extension SessionHost {
     var machine: SessionMachine { SessionMachine(id: id, label: label, logo: logo) }
 
-    /// A session that waits for its sub-session is not one of them.
+    /// A session that waits for its sub-session is not one of them, unless its own video waits too.
     var waiting: [SessionRow] {
         let rows = sessions.filter { $0.status == .waiting }
         let parents = Set(rows.compactMap(\.parentID))
-        return rows.filter { !parents.contains($0.id) }
+        return rows.filter { !parents.contains($0.id) || $0.asks == "video" }
+    }
+}
+
+extension WorkCount {
+    /// A card's sub-session is also in the list of its machine, so the two are never added up.
+    init(cards: [WorkCard], hosts: [SessionHost]) {
+        self.init(active: max(cards.count { $0.status.isActive }, hosts.flatMap(\.roots).count { $0.status.isActive }),
+                  waiting: max(cards.count { $0.status == .waiting }, hosts.flatMap(\.waiting).count))
     }
 }
 

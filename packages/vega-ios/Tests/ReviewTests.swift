@@ -17,8 +17,8 @@ import Testing
     var sent: [HostRequest] { asked.filter { $0.method == "POST" } }
 }
 
-private func card(sha: String = "ab", turn: Int = 1, story: String = "fener", undoable: Bool = false) -> String {
-    #"{"story":"\#(story)","title":"Fener","sha":"\#(sha)","has_video":\#(!sha.isEmpty),"seconds":null,"bytes":10,"arrived_at":1.5,"turn":\#(turn),"note":"","at":null,"text":"","renewed":false,"undoable":\#(undoable)}"#
+private func card(sha: String = "ab", turn: Int = 1, story: String = "fener", undoable: Bool = false, at: Double? = nil, session: String? = nil) -> String {
+    #"{"story":"\#(story)","title":"Fener","sha":"\#(sha)","has_video":\#(!sha.isEmpty),"seconds":null,"bytes":10,"arrived_at":1.5,"turn":\#(turn),"note":"","at":\#(at.map { "\($0)" } ?? "null"),"text":"","renewed":false,"undoable":\#(undoable),"session":\#(session.map { #"{"hostId":"h","sessionId":"\#($0)","title":"Hikâye","hostLabel":"Ev"}"# } ?? "null")}"#
 }
 
 private func board(waiting: String = "", approved: String = "", fix: String = "") -> String {
@@ -53,23 +53,10 @@ private func board(waiting: String = "", approved: String = "", fix: String = ""
 
     @Test func lookingAndOpeningDecideNothing() async throws {
         let seen = try await waiting()
-        reviews.open()
-        reviews.show(seen.place)
+        reviews.shown = seen.place
         await reviews.refresh()
-        reviews.close()
+        reviews.shown = nil
         #expect(host.sent.isEmpty)
-    }
-
-    @Test func opensTheOnlyVideoAndOtherwiseTheList() async throws {
-        let only = try await waiting()
-        reviews.open()
-        #expect(reviews.path == [only.place])
-        _ = try await waiting(card() + "," + card(story: "pusula"))
-        reviews.open()
-        #expect(reviews.path.isEmpty && reviews.isOpen)
-        _ = try await waiting(card(sha: ""))
-        reviews.open()
-        #expect(reviews.path.isEmpty)
     }
 
     @Test func aChangedVideoIsReadAgainAndNotDecided() async throws {
@@ -77,7 +64,7 @@ private func board(waiting: String = "", approved: String = "", fix: String = ""
         host.say(#"{"error":"Bu video değişti.","code":"changed"}"#, status: 409)
         host.say(board(waiting: card(sha: "cd", turn: 2)))
         #expect(await reviews.decide(.approve, seen) == false)
-        #expect(reviews.refusal == "Bu video değişti." && host.sent.count == 1)
+        #expect(reviews.refusal?.text == "Bu video değişti." && host.sent.count == 1)
         #expect(reviews.board?.find(seen.place) == nil && reviews.board?.newest(of: "fener")?.sha == "cd")
     }
 
@@ -94,13 +81,13 @@ private func board(waiting: String = "", approved: String = "", fix: String = ""
         host.drop()
         host.say(board(waiting: card()))
         #expect(await reviews.decide(.approve, seen) == false)
-        #expect(reviews.refusal == "Kararın gitmedi. Yeniden dene." && host.sent.count == 1)
+        #expect(reviews.refusal?.text == "Kararın gitmedi. Yeniden dene." && host.sent.count == 1)
     }
 
     @Test func withoutTheLineTheOutcomeStaysOpen() async throws {
         let seen = try await waiting()
         #expect(await reviews.decide(.trash, seen) == false)
-        #expect(reviews.refusal?.contains("bağlantı dönünce") == true && host.sent.count == 1)
+        #expect(reviews.refusal?.text.contains("bağlantı dönünce") == true && host.sent.count == 1)
         #expect(reviews.board?.waiting.count == 1)
     }
 
@@ -128,6 +115,60 @@ private func board(waiting: String = "", approved: String = "", fix: String = ""
         _ = try await waiting()
         host.drop()
         await reviews.refresh()
-        #expect(reviews.board?.waitingLabel == "1 video onay bekliyor")
+        #expect(reviews.board?.waiting.count == 1)
+    }
+}
+
+struct ReviewSessionTests {
+    private let host = SessionHost(id: "h", label: "Ev", online: true, sessions: [session("s", .done, at: 1), session("ask", .waiting)])
+
+    private func read(_ text: String) throws -> ReviewBoard { try JSONDecoder().decode(ReviewBoard.self, from: Data(text.utf8)) }
+
+    @Test func aSessionWithVideosWaitsOnce() throws {
+        let two = try read(board(waiting: card(session: "s") + "," + card(story: "pusula", session: "s")))
+        let hosts = [host].asking(for: two)
+        #expect(hosts[0].sessions.map(\.id) == ["s", "ask"] && hosts[0].sessions[0].status == .waiting && hosts[0].sessions[0].asks == "video")
+        #expect(WorkCount(cards: [], hosts: hosts).label == "2 oturum seni bekliyor")
+        // It asks something of its own too.
+        let same = try read(board(waiting: card(session: "ask")))
+        #expect(WorkCount(cards: [], hosts: [host].asking(for: same)).waiting == 1)
+        #expect([host].asking(for: nil) == [host] && [host].asking(for: ReviewBoard()) == [host])
+    }
+
+    @Test func aParentWithAVideoAndItsWaitingChildAreTwo() throws {
+        let host = SessionHost(id: "h", label: "Ev", online: true, sessions: [session("s"), session("child", .waiting, parent: "s")])
+        let hosts = [host].asking(for: try read(board(waiting: card(session: "s"))))
+        #expect(WorkCount(cards: [], hosts: hosts).waiting == 2)
+    }
+
+    @Test func aMachineThatIsAwayStillHasItsVideo() throws {
+        let one = try read(board(waiting: card(session: "s")))
+        let hosts = [SessionHost]().asking(for: one)
+        #expect(hosts.map(\.label) == ["Ev"] && hosts[0].online == false && hosts[0].sessions.map(\.title) == ["Hikâye"])
+        #expect(hosts.onlyWaiting == SessionPlace(hostId: "h", sessionId: "s"))
+    }
+
+    @Test func videosWithoutASessionHaveARowUntilADayAfterTheDecision() throws {
+        #expect([SessionHost]().asking(for: try read(board(waiting: card()))).onlyWaiting == .videos)
+        let now = Date.now.timeIntervalSince1970
+        let decided = [SessionHost]().asking(for: try read(board(approved: card(turn: 2, at: now - 60))))
+        #expect(decided.first?.sessions.map(\.status) == [.done] && WorkCount(cards: [], hosts: decided).waiting == 0)
+        #expect([SessionHost]().asking(for: try read(board(approved: card(turn: 2, at: now - 90_000)))).isEmpty)
+    }
+
+    @Test func aVideoThatCannotBeWatchedDoesNotWait() throws {
+        #expect([host].asking(for: try read(board(waiting: card(sha: "", session: "s")))) == [host])
+    }
+
+    @Test func aDecisionStandsAtItsMessageUntilItIsTakenBack() throws {
+        func user(_ id: String, _ text: String) throws -> SessionMessage {
+            let data = try JSONSerialization.data(withJSONObject: ["id": id, "role": "user", "at": 1, "text": text, "files": []])
+            return try JSONDecoder().decode(SessionMessage.self, from: data)
+        }
+        let item = try #require(try read(board(fix: card(turn: 2, session: "s"))).items(in: SessionPlace(hostId: "h", sessionId: "s")).first)
+        let first = try user("1", "Düzelt (fener): kısık"), other = try user("2", "Düzelt (pusula): kısık")
+        let back = try user("3", "Karar geri alındı (fener): video yeniden onay bekliyor."), again = try user("4", "Düzelt (fener): yavaş")
+        #expect(item.message(in: [first, other]) == "1")
+        #expect(item.message(in: [first, back]) == nil && item.message(in: [first, back, again]) == "4" && item.message(in: [other]) == nil)
     }
 }

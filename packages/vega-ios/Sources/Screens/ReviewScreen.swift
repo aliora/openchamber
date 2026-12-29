@@ -1,122 +1,147 @@
 import SwiftUI
 
 extension View {
-    /// The review of finished videos, over everything else.
-    func reviews(_ conversation: Conversation) -> some View {
-        fullScreenCover(isPresented: Bindable(conversation.reviews).isOpen) { ReviewScreen(conversation: conversation, reviews: conversation.reviews) }
-    }
-}
-
-/// Stands at the top of the chat only while a video waits.
-struct ReviewPill: View {
-    let reviews: Reviews
-
-    var body: some View {
-        Group {
-            if let label = reviews.board?.waitingLabel {
-                Button(action: reviews.open) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "play.rectangle.fill").font(.system(size: 11)).foregroundStyle(.orange)
-                        Text(label).font(.footnote.weight(.medium)).lineLimit(1).contentTransition(.numericText())
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 34)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                .accessibilityHint("Videoyu açar")
-                .transition(.blurReplace)
+    /// The video under review over the whole screen.
+    func showsReview(_ conversation: Conversation) -> some View {
+        fullScreenCover(item: Bindable(conversation.reviews).shown) { place in
+            NavigationStack {
+                ReviewPage(place: place, conversation: conversation, reviews: conversation.reviews)
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Kapat", systemImage: "xmark", role: .close) { conversation.reviews.shown = nil } } }
             }
+            // A newer file of the story starts from its own beginning.
+            .id(place)
         }
-        .animation(.spring(duration: 0.4), value: reviews.board?.waitingLabel)
     }
 }
 
-/// The list of videos, and one of them with the owner's decision.
-struct ReviewScreen: View {
+/// A video in the chat of its session: under it the question, and after the answer what was decided.
+struct ReviewBlock: View {
+    let item: ReviewItem
+    /// The session has the decision as a message of its own, with the note in it.
+    let isTold: Bool
     let conversation: Conversation
-    @Bindable var reviews: Reviews
+    @State private var isTrashing = false
+    @State private var isWritingNote = false
+
+    private var card: ReviewCard { item.card }
+    private var reviews: Reviews { conversation.reviews }
+    private var isWaiting: Bool { item.group == .waiting }
 
     var body: some View {
-        NavigationStack(path: $reviews.path) {
-            list
-                .navigationTitle("Video onayı")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { closeButton } }
-                .navigationDestination(for: ReviewPlace.self) { place in
-                    ReviewPage(place: place, conversation: conversation, reviews: reviews)
-                        .toolbar { ToolbarItem(placement: .topBarTrailing) { closeButton } }
-                        // A newer file of the story starts from its own beginning.
-                        .id(place)
+        VStack(alignment: .leading, spacing: 12) {
+            if isWaiting {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("“\(card.title)” videosu \(card.renewed ? "yenilendi" : "hazır").")
+                    if card.renewed, !card.note.isEmpty { Text("Notun: \(card.note)").font(.footnote).foregroundStyle(.secondary) }
                 }
-        }
-        .task(id: conversation.isOnline) { if conversation.isOnline { await reviews.refresh() } }
-    }
-
-    private var closeButton: some View { Button("Kapat", systemImage: "xmark", role: .close, action: reviews.close) }
-
-    private var list: some View {
-        List {
-            if let board = reviews.board {
-                section("Onay bekliyor", board.waiting)
-                section("Düzeltilecek", board.fix)
-                section("Onaylandı", board.approved)
-                section("Çöpte", board.trash)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if let video = card.video {
+                ReviewPoster(video: video, title: card.title, width: isWaiting ? 162 : 108, conversation: conversation) { reviews.shown = card.place }
+            }
+            if isWaiting { question } else { decided }
+            if let refusal = reviews.refusal(for: card) {
+                Label(refusal, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
             }
         }
-        .refreshable { await reviews.refresh() }
-        .overlay {
-            if reviews.board == nil {
-                if let problem = reviews.problem { ContentUnavailableView(problem, systemImage: "exclamationmark.triangle") } else { ProgressView() }
-            } else if reviews.board?.isEmpty == true {
-                ContentUnavailableView("Bekleyen video yok", systemImage: "checkmark.circle")
-            }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .sheet(isPresented: $isWritingNote) {
+            NoteSheet(limit: reviews.board?.noteLimit ?? 1000) { reviews.settle(.fix, card, note: $0) }
         }
     }
 
-    @ViewBuilder private func section(_ title: String, _ cards: [ReviewCard]) -> some View {
-        if !cards.isEmpty {
-            Section(title) {
-                ForEach(cards) { card in
-                    NavigationLink(value: card.place) { ReviewRow(card: card, reviews: reviews) }.disabled(card.video == nil)
+    private var question: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(card.session == nil ? "Onayını bekliyor" : "Bu oturum soruyor", systemImage: "questionmark.bubble.fill").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+                Text("Bu videoyu onaylıyor musun?").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 8) {
+                option("Onayla") { reviews.settle(.approve, card) }
+                option("Düzelt", "Ne değişsin, notunu yaz") { isWritingNote = true }
+                option("Çöpe at") { isTrashing = true }
+                    .foregroundStyle(.red)
+                    .confirmationDialog("Bu video çöpe atılsın mı?", isPresented: $isTrashing, titleVisibility: .visible) {
+                        Button("Çöpe at", role: .destructive) { reviews.settle(.trash, card) }
+                        Button("Vazgeç", role: .cancel) {}
+                    }
+            }
+            if !conversation.isOnline { Text("Bağlantı yok. Gelince cevaplayabilirsin.").font(.footnote) }
+        }
+        .disabled(isShut)
+        .opacity(isShut ? 0.6 : 1)
+        .overlay { if isOnItsWay { ProgressView() } }
+        .card(tint: .accentColor)
+    }
+
+    private func option(_ label: String, _ description: String? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) { OptionRow(option: .init(value: label, label: label, description: description)) }.buttonStyle(OptionStyle())
+    }
+
+    private var decided: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Label { Text(item.group.label).foregroundStyle(.secondary) } icon: { Image(systemName: "checkmark").foregroundStyle(.green) }
+                    .font(.subheadline)
+                Spacer()
+                if isOnItsWay {
+                    ProgressView()
+                } else if card.undoable {
+                    Button("Geri al") { reviews.settle(.undo, card) }.font(.subheadline.weight(.semibold)).frame(minHeight: 44).disabled(isShut)
                 }
             }
+            .frame(minHeight: 44)
+            if !isTold, !card.note.isEmpty { Text("Notun: \(card.note)").font(.footnote).foregroundStyle(.secondary) }
         }
     }
+
+    private var isShut: Bool { reviews.isDeciding || !conversation.isOnline }
+    private var isOnItsWay: Bool { reviews.deciding == card.story }
 }
 
-private struct ReviewRow: View {
-    let card: ReviewCard
-    let reviews: Reviews
+private struct ReviewPoster: View {
+    let video: MediaItem
+    let title: String
+    let width: CGFloat
+    let conversation: Conversation
+    let onOpen: () -> Void
     @State private var poster: UIImage?
 
-    var body: some View {
-        HStack(spacing: 12) {
-            Color.primary.opacity(0.06)
-                .overlay { if let poster { Image(uiImage: poster).resizable().scaledToFill() } else { Image(systemName: "film").foregroundStyle(.secondary) } }
-                .frame(width: 45, height: 80)
-                .clipShape(.rect(cornerRadius: 8))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(card.title).font(.body.weight(.medium)).lineLimit(2)
-                Text(detail).font(.subheadline).foregroundStyle(.secondary)
-                if !card.note.isEmpty { Text(card.note).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .task(id: card.place) {
-            guard let video = card.video else { return }
-            poster = reviews.library.readyPoster(video)
-            if poster == nil { poster = try? await reviews.library.poster(video) }
-        }
+    private struct Demand: Equatable {
+        let id: String
+        let isOnline: Bool
     }
 
-    private var detail: String {
-        let parts = [card.video == nil ? "Video yok" : card.video?.durationLabel, Date(timeIntervalSince1970: card.arrivedAt).listTime, card.renewed ? "Yenilendi" : nil]
-        return parts.compactMap { $0 }.joined(separator: " · ")
+    var body: some View {
+        Button(action: onOpen) {
+            Color.primary.opacity(0.06)
+                .overlay { if let poster { Image(uiImage: poster).resizable().scaledToFill() } }
+                .overlay { PlayMark() }
+                .overlay(alignment: .bottomTrailing) { LengthMark(item: video) }
+                .frame(width: width, height: width * 16 / 9)
+                .clipShape(.rect(cornerRadius: 14))
+                .contentShape(.rect(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Video: \(title)")
+        .accessibilityValue(video.durationLabel ?? "")
+        .accessibilityHint("Tam ekran oynatır")
+        .task(id: Demand(id: video.id, isOnline: conversation.isOnline)) {
+            let library = conversation.reviews.library
+            poster = library.readyPoster(video)
+            if poster == nil, conversation.isOnline { poster = try? await library.poster(video) }
+        }
+    }
+}
+
+private extension Reviews {
+    /// The owner's tap.
+    func settle(_ decision: ReviewDecision, _ card: ReviewCard, note: String = "") {
+        Task {
+            let counts = await decide(decision, card, note: note)
+            AccessibilityNotification.Announcement(counts ? decision.group.label : refusal(for: card) ?? "").post()
+        }
     }
 }
 
@@ -128,7 +153,7 @@ private struct ReviewPage: View {
     @State private var isTrashing = false
     @State private var isWritingNote = false
 
-    private var found: (group: ReviewGroup, card: ReviewCard)? { reviews.board?.find(place) }
+    private var found: ReviewItem? { reviews.board?.find(place) }
 
     var body: some View {
         ZStack {
@@ -157,7 +182,7 @@ private struct ReviewPage: View {
         }
         .onDisappear { if conversation.player.item?.id == "\(place.story)/\(place.sha)" { conversation.player.stop() } }
         .sheet(isPresented: $isWritingNote) {
-            if let card = found?.card { NoteSheet(limit: reviews.board?.noteLimit ?? 1000) { note in decide(.fix, card, note: note) } }
+            if let card = found?.card { NoteSheet(limit: reviews.board?.noteLimit ?? 1000) { reviews.settle(.fix, card, note: $0) } }
         }
     }
 
@@ -166,14 +191,14 @@ private struct ReviewPage: View {
             Label("Bu video değişti ya da kaldırıldı", systemImage: "arrow.triangle.2.circlepath")
         } actions: {
             if let newer = reviews.board?.newest(of: place.story) {
-                Button("Yeni videoyu aç") { reviews.path = [newer] }.buttonStyle(ReviewButton(fill: .white, ink: .black)).fixedSize().padding(.top, 12)
+                Button("Yeni videoyu aç") { reviews.shown = newer }.buttonStyle(ReviewButton(fill: .white, ink: .black)).fixedSize().padding(.top, 12)
             }
         }
     }
 
     private func footer(_ group: ReviewGroup, _ card: ReviewCard) -> some View {
         VStack(spacing: 10) {
-            if let refusal = reviews.refusal {
+            if let refusal = reviews.refusal(for: card) {
                 Label(refusal, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.leading)
             }
             if !card.note.isEmpty {
@@ -198,11 +223,11 @@ private struct ReviewPage: View {
                 .buttonStyle(ReviewButton(fill: .white.opacity(0.14), ink: .white))
                 .frame(width: 56)
                 .confirmationDialog("Bu video çöpe atılsın mı?", isPresented: $isTrashing, titleVisibility: .visible) {
-                    Button("Çöpe at", role: .destructive) { decide(.trash, card) }
+                    Button("Çöpe at", role: .destructive) { reviews.settle(.trash, card) }
                     Button("Vazgeç", role: .cancel) {}
                 }
             Button("Düzelt") { isWritingNote = true }.buttonStyle(ReviewButton(fill: .white.opacity(0.14), ink: .white))
-            Button("Onayla") { decide(.approve, card) }.buttonStyle(ReviewButton(fill: .white, ink: .black))
+            Button("Onayla") { reviews.settle(.approve, card) }.buttonStyle(ReviewButton(fill: .white, ink: .black))
         }
     }
 
@@ -211,19 +236,12 @@ private struct ReviewPage: View {
             Label(group.label, systemImage: group.symbol).font(.body.weight(.medium)).frame(minHeight: 48)
             Spacer()
             if card.undoable {
-                Button("Geri al") { decide(.undo, card) }.buttonStyle(ReviewButton(fill: .white.opacity(0.14), ink: .white)).fixedSize()
+                Button("Geri al") { reviews.settle(.undo, card) }.buttonStyle(ReviewButton(fill: .white.opacity(0.14), ink: .white)).fixedSize()
             }
         }
     }
 
     private func play(_ video: MediaItem) { conversation.player.play(video, from: reviews.library) }
-
-    private func decide(_ decision: ReviewDecision, _ card: ReviewCard, note: String = "") {
-        Task {
-            let counts = await reviews.decide(decision, card, note: note)
-            AccessibilityNotification.Announcement(counts ? decision.group.label : reviews.refusal ?? "").post()
-        }
-    }
 }
 
 private struct ReviewButton: ButtonStyle {
@@ -288,9 +306,9 @@ private extension ReviewGroup {
     var label: String {
         switch self {
         case .waiting: "Onay bekliyor"
-        case .approved: "Onaylandı"
-        case .fix: "Düzeltilecek"
-        case .trash: "Çöpe atıldı"
+        case .approved: "Onayladın"
+        case .fix: "Düzelt dedin"
+        case .trash: "Çöpe attın"
         }
     }
 

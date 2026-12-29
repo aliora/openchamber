@@ -196,7 +196,9 @@ final class Conversation {
     var isOnline: Bool { connection.status == .online }
     var activeChat: ChatRow? { chats?.first { $0.id == activeChatId } }
     var isAnotherChatWaiting: Bool { chats?.contains { $0.state == .waiting && $0.id != activeChatId } ?? false }
-    var workCount: WorkCount { WorkCount(cards: chat.cards ?? [], hosts: hosts) }
+    var workCount: WorkCount { WorkCount(cards: chat.cards ?? [], hosts: hosts.asking(for: reviews.board)) }
+    /// The session behind `workCount` when it is the only one that waits.
+    var onlyWaiting: SessionPlace? { workCount.waiting == 1 ? hosts.asking(for: reviews.board).onlyWaiting : nil }
 
     var phase: CallPhase { CallPhase(avatar, isWaiting: isWaiting, hasWork: chat.currentWork != nil) }
 
@@ -369,10 +371,12 @@ final class Conversation {
 
     /// `onTop` keeps the session it was opened from under it. False when the host cannot show it as a chat.
     func openSessionChat(_ place: SessionPlace, onTop: Bool = false) -> Bool {
-        guard canChatWithSessions || !knowsServer else { return false }
+        guard canChatWithSessions || !knowsServer || place == .videos else { return false }
         guard session?.place != place else { return true }
         panel = nil
-        let chat = SessionChat(place: place, row: row(place), approval: approval.another(), outbox: sessionOutbox, store: storedChats) { [weak self] in self?.connection.send($0) ?? false }
+        let chat = SessionChat(place: place, row: row(place) ?? reviewRow(place), approval: approval.another(), outbox: sessionOutbox, store: storedChats) { [weak self] in
+            place == .videos ? false : self?.connection.send($0) ?? false
+        }
         sessions = (onTop ? sessions : []) + [chat]
         return true
     }
@@ -406,6 +410,13 @@ final class Conversation {
         machines.first { $0.id == place.hostId }?.sessions.first { $0.id == place.sessionId }
     }
 
+    /// A session that only its video names.
+    private func reviewRow(_ place: SessionPlace) -> SessionRow? {
+        var row = listed.first { $0.id == place.hostId }?.sessions.first { $0.id == place.sessionId }
+        row?.status = .done
+        return row
+    }
+
     /// Opens the session as a chat, or its panel with a host that cannot send a chat.
     @discardableResult
     func show(_ place: SessionPlace) -> Bool { openSessionChat(place) || openSession(place) }
@@ -414,8 +425,10 @@ final class Conversation {
         machines.first { $0.id == place.hostId }?.sessions.filter { $0.parentID == place.sessionId } ?? []
     }
 
-    /// What the list of sessions shows.
     var machines: [SessionHost] { directory.hasEverySession ? directory.machines.withSteps(of: hosts) : hosts }
+
+    /// What the list of sessions shows: the machines, and in them the videos that wait.
+    var listed: [SessionHost] { machines.asking(for: reviews.board) }
 
     /// The machine of a session, also when only the session's own words name it.
     func machine(_ id: String, label: String?) -> SessionMachine? {
@@ -443,8 +456,10 @@ final class Conversation {
             goTo(.vega)
             draft = target.draft
         } else if target.kind == "review", let story = target.story, let sha = target.sha {
+            let video = ReviewPlace(story: story, sha: sha)
+            _ = openSessionChat(reviews.board?.find(video)?.card.sessionPlace ?? SessionPlace(hostId: target.hostId, sessionId: target.sessionId) ?? .videos)
             panel = nil
-            reviews.show(ReviewPlace(story: story, sha: sha))
+            reviews.shown = video
         } else if let place = SessionPlace(hostId: target.hostId, sessionId: target.sessionId), openSessionChat(place) {
             // What the phone kept of it does not wait for the line.
         } else {
@@ -486,7 +501,7 @@ final class Conversation {
     }
 
     private func reportScreen() {
-        if notices != nil { connection.send(.onScreen(isInForeground, session?.place ?? panel?.place)) }
+        if notices != nil { connection.send(.onScreen(isInForeground, session.flatMap { $0.place == .videos ? nil : $0.place } ?? panel?.place)) }
     }
 
     // MARK: - The chats

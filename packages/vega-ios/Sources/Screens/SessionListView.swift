@@ -15,7 +15,7 @@ struct SessionListView<Top: View>: View {
 
     var body: some View {
         let hosts = conversation.machines.filter { machine == nil || $0.id == machine }
-        let list = SessionList(hosts, search: search, older: search.isEmpty ? older : max(older, Self.piece))
+        let list = SessionList(conversation.listed, machine: machine, search: search, older: search.isEmpty ? older : max(older, Self.piece))
         List {
             if let stale = staleness(of: hosts) {
                 Label(stale, systemImage: "wifi.slash").font(.subheadline).foregroundStyle(Color.quiet).plainRow()
@@ -137,16 +137,19 @@ struct SessionListRow: View {
             SessionLine(line: line, group: group, isMuted: isMuted, isShown: conversation.session?.place == line.place, isReachable: line.isOnline && conversation.isOnline)
         }
         .tint(.primary)
-        .contextMenu { actions(isMuted) }
+        .contextMenu { if !isLoose { actions(isMuted) } }
         .swipeActions(allowsFullSwipe: false) {
-            if conversation.directory.hasEverySession {
+            if conversation.directory.hasEverySession, !isLoose {
                 Button("Arşivle", systemImage: "archivebox") { conversation.directory.order(.archive, line.place) }.tint(.indigo)
             }
-            if conversation.canMute { mute(isMuted).tint(.gray) }
+            if conversation.canMute, !isLoose { mute(isMuted).tint(.gray) }
         }
         .plainRow(vertical: group == .waiting ? 14 : 10)
         .listRowBackground(background)
     }
+
+    /// No machine has a session behind it.
+    private var isLoose: Bool { line.place == .videos }
 
     @ViewBuilder private var background: some View {
         if group == .waiting {

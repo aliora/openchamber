@@ -106,12 +106,12 @@ struct QuestionCard: View {
     }
 }
 
-private struct OptionRow: View {
+struct OptionRow: View {
     let option: Question.Option
-    let isPicked: Bool
+    var isPicked = false
     /// Nil when a tap answers at once.
-    let mark: String?
-    let emptyMark: String
+    var mark: String?
+    var emptyMark = "circle"
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -131,8 +131,8 @@ private struct OptionRow: View {
     }
 }
 
-private struct OptionStyle: ButtonStyle {
-    let isPicked: Bool
+struct OptionStyle: ButtonStyle {
+    var isPicked = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

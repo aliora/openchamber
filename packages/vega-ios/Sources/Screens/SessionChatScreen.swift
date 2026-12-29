@@ -27,6 +27,15 @@ struct SessionChatScreen: View {
 
     private var isOnline: Bool { conversation.isOnline }
     private var detail: SessionDetail? { chat.panel.detail }
+    /// Only videos are here, and no session.
+    private var isLoose: Bool { chat.place == .videos }
+
+    /// Its videos by the message that told the session of the decision. Under nil are those at the end: what waits and what was just decided.
+    private var videos: [String?: [ReviewItem]] {
+        let messages = chat.messages ?? []
+        let items = (conversation.reviews.board?.items(in: chat.place) ?? []).map { (message: $0.message(in: messages), item: $0) }
+        return Dictionary(grouping: items.filter { $0.message != nil || $0.item.isRecent() }, by: \.message).mapValues { $0.map(\.item) }
+    }
 
     var body: some View {
         ScrollView {
@@ -34,7 +43,9 @@ struct SessionChatScreen: View {
             VStack(alignment: .leading, spacing: 12) {
                 if chat.hasOlder { start }
                 ForEach(chat.older) { ChunkRow(chunk: $0, chat: chat, conversation: conversation).equatable() }
+                let videos = videos
                 ForEach(chat.messages ?? []) { message in
+                    ForEach(videos[message.id] ?? []) { ReviewBlock(item: $0, isTold: true, conversation: conversation) }
                     let isLive = isOnline && chat.isRunning && message.id == chat.messages?.last?.id
                     SessionMessageRow(message: message, isLive: isLive, chat: chat, conversation: conversation).equatable()
                 }
@@ -45,10 +56,11 @@ struct SessionChatScreen: View {
                     Label { Text("Çalışıyor") } icon: { ProgressView().controlSize(.small) }.font(.footnote).foregroundStyle(.secondary)
                 }
                 request
+                ForEach(videos[nil] ?? []) { ReviewBlock(item: $0, isTold: false, conversation: conversation) }
                 if let notice = chat.panel.notice { note(notice, symbol: "info.circle") }
                 if let problem = chat.problem { note(problem, symbol: "exclamationmark.triangle") }
                 if let stale { note(stale, symbol: chat.isGone ? "questionmark.folder" : "wifi.slash") }
-                if isOnline, detail?.failed != nil, !chat.isGone {
+                if isOnline, detail?.failed != nil, !chat.isGone, !isLoose {
                     Button("Yeniden dene", action: chat.panel.refresh).buttonStyle(WideButton(fill: .accentColor.opacity(0.16), ink: .primary))
                 }
             }
@@ -72,7 +84,9 @@ struct SessionChatScreen: View {
             chat.loadOlder()
         }
         .onChange(of: chat.mail.last?.id) { _, id in if id != nil { follow() } }
-        .overlay { if chat.messages == nil, chat.mail.isEmpty, isOnline, detail?.failed == nil { ProgressView() } }
+        // A video can be here first and fill the screen; the messages that come in above it would leave it far below.
+        .onChange(of: chat.messages == nil) { if isFollowing { position.scrollTo(edge: .bottom) } }
+        .overlay { if chat.messages == nil, chat.mail.isEmpty, videos.isEmpty, !isLoose, isOnline, detail?.failed == nil { ProgressView() } }
         .overlay(alignment: .bottomTrailing) {
             if !isFollowing, !isNearEnd {
                 RoundButton(title: "En son mesaja in", symbol: "arrow.down", fill: Color(.systemGray5)) { follow() }.padding(12)
@@ -81,7 +95,7 @@ struct SessionChatScreen: View {
         // The title is text on the messages, which a soft edge leaves readable under it.
         .scrollEdgeEffectStyle(.hard, for: .top)
         .safeAreaBar(edge: .bottom, spacing: 0) {
-            SessionComposer(chat: chat, conversation: conversation).padding(.horizontal, 12).padding(.bottom, 8)
+            if !isLoose { SessionComposer(chat: chat, conversation: conversation).padding(.horizontal, 12).padding(.bottom, 8) }
         }
         .safeAreaInset(edge: .top, spacing: 0) { CallMark(conversation: conversation) }
         .navigationBarTitleDisplayMode(.inline)
@@ -89,11 +103,13 @@ struct SessionChatScreen: View {
         .toolbar {
             if let onMenu { ToolbarItem(placement: .topBarLeading) { Button("Menü", systemImage: "line.3.horizontal", action: onMenu) } }
             ToolbarItem(placement: .principal) { title }
-            ToolbarItem(placement: .topBarTrailing) { menu }
+            if !isLoose { ToolbarItem(placement: .topBarTrailing) { menu } }
         }
         // Whether it is silenced and what its sub-sessions are stand in the whole list.
         .onAppear(perform: conversation.directory.appeared)
         .onDisappear(perform: conversation.directory.disappeared)
+        .task(id: isOnline) { if isOnline, conversation.reviews.board != nil { await conversation.reviews.refresh() } }
+        .onDisappear(perform: conversation.reviews.dropRefusal)
         .opensInOpenChamber($elsewhere)
         .asksAboutSession($question, conversation: conversation)
         .choosesForSession($choosing, chat: chat, conversation: conversation)
@@ -175,6 +191,7 @@ struct SessionChatScreen: View {
 
     /// Why what is on the screen may be behind the session.
     private var stale: String? {
+        if isLoose { return isOnline ? nil : "Bağlantı yok." }
         if chat.isGone { return "Bu oturum artık yok." }
         guard let readAt = chat.readAt else {
             if !isOnline { return "Bağlantı yok. Bu oturum telefonda saklı değil, bağlantı gelince açılacak." }

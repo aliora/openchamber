@@ -125,7 +125,7 @@ struct SessionCountTests {
         #expect(WorkCount(cards: [card("w")], hosts: []) == WorkCount(active: 1, waiting: 0))
         #expect(WorkCount(cards: [card("w", .done)], hosts: []).label == nil)
         #expect(WorkCount(active: 2, waiting: 0).label == "2 iş çalışıyor")
-        #expect(WorkCount(active: 2, waiting: 1).label == "1 iş seni bekliyor")
+        #expect(WorkCount(active: 2, waiting: 1).label == "1 oturum seni bekliyor")
     }
 }
 

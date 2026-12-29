@@ -164,8 +164,10 @@ struct NoticeVisitTests {
 
     @Test func aVideoOpensBeforeTheLineAndIsNotDecided() {
         conversation.follow(.init(kind: "review", story: "fener", sha: "ab"))
-        #expect(conversation.reviews.isOpen && conversation.reviews.path == [ReviewPlace(story: "fener", sha: "ab")])
-        #expect(conversation.visits == 1 && !conversation.reviews.isDeciding && conversation.session == nil)
+        #expect(conversation.reviews.shown == ReviewPlace(story: "fener", sha: "ab") && conversation.session?.place == .videos)
+        #expect(conversation.visits == 1 && !conversation.reviews.isDeciding)
+        conversation.follow(.init(kind: "review", hostId: "h", sessionId: "s", story: "fener", sha: "ab"))
+        #expect(conversation.session?.place == SessionPlace(hostId: "h", sessionId: "s"))
     }
 
     @Test func aServerWithoutNoticesOffersNone() {

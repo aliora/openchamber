@@ -17,9 +17,14 @@ struct ReviewCard: Decodable, Equatable, Identifiable {
     /// Another video took the place of one that was sent back; `note` is what it was sent back with.
     let renewed: Bool
     let undoable: Bool
+    /// When the last decision was made; 0 before the first.
+    var at: Double?
+    /// The session that is asked for it. A computer that ties none to it, or an older one, leaves it out.
+    var session: ReviewSession?
 
     var id: String { story }
     var place: ReviewPlace { ReviewPlace(story: story, sha: sha) }
+    var sessionPlace: SessionPlace { session.map { SessionPlace(hostId: $0.hostId, sessionId: $0.sessionId) } ?? .videos }
 
     /// The file for the player. Its id is also its path on the computer and its folder in the cache.
     var video: MediaItem? {
@@ -28,15 +33,47 @@ struct ReviewCard: Decodable, Equatable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case story, title, sha, seconds, bytes, turn, note, renewed, undoable
+        case story, title, sha, seconds, bytes, turn, note, renewed, undoable, at, session
         case hasVideo = "has_video", arrivedAt = "arrived_at"
     }
 }
 
+struct ReviewSession: Decodable, Equatable {
+    let hostId: String
+    let sessionId: String
+    var title: String?
+    var hostLabel: String?
+}
+
+extension SessionPlace {
+    /// Where the videos without a session are. No machine knows it.
+    static let videos = SessionPlace(hostId: "", sessionId: "videos")
+}
+
 /// The video that is on the screen. A newer file of the same story is another place.
-struct ReviewPlace: Hashable {
+struct ReviewPlace: Hashable, Identifiable {
     let story: String
     let sha: String
+
+    var id: Self { self }
+}
+
+/// A video with where it stands.
+struct ReviewItem: Equatable, Identifiable {
+    let group: ReviewGroup
+    let card: ReviewCard
+
+    var id: String { card.id }
+
+    /// The message by which the session heard of the decision, unless one after it took the decision back.
+    func message(in messages: [SessionMessage]) -> String? {
+        func says(_ message: SessionMessage, _ word: String) -> Bool { message.isUser && message.text?.hasPrefix("\(word) (\(card.story))") == true }
+        guard let word = group.spoken, let last = messages.last(where: { says($0, word) || says($0, "Karar geri alındı") }) else { return nil }
+        return says(last, word) ? last.id : nil
+    }
+
+    /// Without that message a decision stays at the end of the session for a day.
+    func isRecent(_ now: Date = .now) -> Bool { group == .waiting || now.timeIntervalSince1970 - (card.at ?? 0) < 86_400 }
 }
 
 struct ReviewBoard: Decodable, Equatable {
@@ -51,23 +88,55 @@ struct ReviewBoard: Decodable, Equatable {
         case noteLimit = "note_limit"
     }
 
-    private var groups: [(ReviewGroup, [ReviewCard])] { [(.waiting, waiting), (.approved, approved), (.fix, fix), (.trash, trash)] }
-
-    func find(_ place: ReviewPlace) -> (group: ReviewGroup, card: ReviewCard)? {
-        for (group, cards) in groups {
-            if let card = cards.first(where: { $0.place == place }) { return (group, card) }
-        }
-        return nil
+    /// Every video that can be watched, what waits last.
+    private var items: [ReviewItem] {
+        let groups: [(ReviewGroup, [ReviewCard])] = [(.approved, approved), (.fix, fix), (.trash, trash), (.waiting, waiting)]
+        return groups.flatMap { group, cards in cards.filter { $0.video != nil }.map { ReviewItem(group: group, card: $0) } }
     }
 
-    func newest(of story: String) -> ReviewPlace? { groups.flatMap(\.1).first { $0.story == story && !$0.sha.isEmpty }?.place }
+    func find(_ place: ReviewPlace) -> ReviewItem? { items.first { $0.card.place == place } }
 
-    var isEmpty: Bool { groups.allSatisfy { $0.1.isEmpty } }
-    var waitingLabel: String? { waiting.isEmpty ? nil : "\(waiting.count) video onay bekliyor" }
+    func newest(of story: String) -> ReviewPlace? { items.first { $0.card.story == story }?.card.place }
+
+    func items(in place: SessionPlace) -> [ReviewItem] { items.filter { $0.card.sessionPlace == place } }
 }
 
 enum ReviewGroup {
     case waiting, approved, fix, trash
+
+    /// How the computer begins the message that tells the session.
+    fileprivate var spoken: String? {
+        switch self {
+        case .waiting: nil
+        case .approved: "Onaylandı"
+        case .fix: "Düzelt"
+        case .trash: "Çöpe at"
+        }
+    }
+}
+
+extension [SessionHost] {
+    /// A session whose video waits for the owner waits like one that asks something. It is a row also when its machine is away or
+    /// no longer has it, and the videos without a session have one of their own while there is something to decide or take back.
+    func asking(for board: ReviewBoard?) -> [SessionHost] {
+        guard let board else { return self }
+        var hosts = self
+        for card in board.waiting.reversed() where card.video != nil { hosts.wait(for: card) }
+        let loose = board.items(in: .videos).filter { $0.isRecent() }
+        if let last = loose.first, !loose.contains(where: { $0.group == .waiting }) { hosts.wait(for: last.card, isDecided: true) }
+        return hosts
+    }
+
+    private mutating func wait(for card: ReviewCard, isDecided: Bool = false) {
+        let place = card.sessionPlace
+        let host = firstIndex { $0.id == place.hostId } ?? endIndex
+        if host == endIndex { append(SessionHost(id: place.hostId, label: card.session?.hostLabel ?? "Vega", online: card.session == nil, sessions: [])) }
+        let row = self[host].sessions.firstIndex { $0.id == place.sessionId } ?? self[host].sessions.endIndex
+        if row == self[host].sessions.endIndex {
+            self[host].sessions.append(SessionRow(id: place.sessionId, title: card.session?.title ?? "Video onayı", status: .done, updatedAt: (isDecided ? card.at ?? 0 : card.arrivedAt) * 1000))
+        }
+        if !isDecided { (self[host].sessions[row].status, self[host].sessions[row].asks) = (.waiting, "video") }
+    }
 }
 
 enum ReviewDecision: String {
@@ -84,7 +153,7 @@ enum ReviewDecision: String {
     }
 }
 
-/// The videos that wait for the owner's word. Only a tap on `ReviewScreen` calls `decide`: no spoken word, notice button or
+/// The videos that wait for the owner's word. Only a tap on the card in its session or on the video itself calls `decide`: no spoken word, notice button or
 /// message of the server leads there.
 @MainActor @Observable
 final class Reviews {
@@ -96,14 +165,13 @@ final class Reviews {
     private(set) var board: ReviewBoard?
     /// Why the lists could not be read.
     private(set) var problem: String?
-    /// Why the last decision does not count.
-    private(set) var refusal: String?
-    private(set) var isDeciding = false
-    var isOpen = false
-    /// The video opened from the list; empty shows the list.
-    var path: [ReviewPlace] = [] {
-        didSet { refusal = nil }
-    }
+    /// Why the last decision does not count, and for which story.
+    private(set) var refusal: (story: String, text: String)?
+    /// The story whose decision is on its way.
+    private(set) var deciding: String?
+    var isDeciding: Bool { deciding != nil }
+    /// The video over the whole screen.
+    var shown: ReviewPlace?
     let library: MediaLibrary
 
     @ObservationIgnored private let send: MediaLibrary.Send
@@ -115,17 +183,9 @@ final class Reviews {
         library = MediaLibrary(route: Self.route, folder: folder, send: send)
     }
 
-    /// Straight to the video when it is the only one.
-    func open() {
-        let only = board?.waiting.count == 1 ? board?.waiting.first : nil
-        show(only.flatMap { $0.video == nil ? nil : $0.place })
-    }
+    func refusal(for card: ReviewCard) -> String? { refusal?.story == card.story ? refusal?.text : nil }
 
-    func show(_ place: ReviewPlace?) {
-        (path, isOpen) = (place.map { [$0] } ?? [], true)
-    }
-
-    func close() { (path, isOpen) = ([], false) }
+    func dropRefusal() { refusal = nil }
 
     /// Left out while a decision is on its way: its answer brings the lists.
     func refresh() async {
@@ -150,8 +210,8 @@ final class Reviews {
     @discardableResult
     func decide(_ decision: ReviewDecision, _ card: ReviewCard, note: String = "") async -> Bool {
         guard !isDeciding else { return false }
-        (isDeciding, refusal) = (true, nil)
-        defer { isDeciding = false }
+        (deciding, refusal) = (card.story, nil)
+        defer { deciding = nil }
         round += 1
         do {
             let order = Order(story: card.story, decision: decision.rawValue, sha: card.sha, turn: card.turn, note: note)
@@ -161,25 +221,24 @@ final class Reviews {
             return true
         } catch let problem as ReviewProblem {
             await read()
-            refusal = Self.words(problem)
+            refusal = (card.story, Self.words(problem))
             return false
         } catch {
             // The answer got lost, perhaps not the decision, so the list tells.
             await read()
             guard problem == nil, let now = board?.find(card.place) else {
-                refusal = "Bağlantı koptu. Kararın ulaşıp ulaşmadığı bağlantı dönünce burada görünür."
+                refusal = (card.story, "Bağlantı koptu. Kararın ulaşıp ulaşmadığı bağlantı dönünce burada görünür.")
                 return false
             }
             if now.group == decision.group, now.card.turn > card.turn { return true }
-            refusal = "Kararın gitmedi. Yeniden dene."
+            refusal = (card.story, "Kararın gitmedi. Yeniden dene.")
             return false
         }
     }
 
     func forget() {
         round += 1
-        close()
-        (board, problem) = (nil, nil)
+        (board, problem, refusal, shown) = (nil, nil, nil, nil)
         library.forget()
     }
 
