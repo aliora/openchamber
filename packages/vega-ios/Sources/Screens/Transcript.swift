@@ -14,6 +14,7 @@ struct Transcript: View {
     @State private var hasCards = false
     @State private var hasPhoneCards = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var height
 
     private static let endZone: CGFloat = 60
     private static let rows = "rows"
@@ -104,9 +105,13 @@ struct Transcript: View {
 
     private var empty: some View {
         VStack(spacing: 12) {
-            AvatarView(state: conversation.connection.status == .online ? .listening : .asleep, level: 0).frame(width: 112, height: 112)
+            // The desk view has a cube of its own, and no text field.
+            if height != .compact {
+                AvatarView(state: conversation.connection.status == .online ? .listening : .asleep, level: 0).frame(width: 112, height: 112)
+            }
             Text("Ne yapalım?").font(.title2.weight(.semibold))
-            Text("Yaz ya da dalgaya dokunup konuş.").font(.subheadline).foregroundStyle(.secondary)
+            Text(conversation.isInCall ? "Söylemen yeterli." : height == .compact ? "Dalgaya dokunup konuş." : "Yaz ya da dalgaya dokunup konuş.")
+                .font(.subheadline).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 24)
         .multilineTextAlignment(.center)

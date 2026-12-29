@@ -93,8 +93,8 @@ when those change.
   the beginning is not lost and silence is not sent.
 - A service that fails while the user speaks hands the whole sentence to the next one. After the last word the app waits
   1.2 s for the final text and then sends dictation's. A dropped service rests for 15 s, doubling up to 5 minutes, and
-  one with an account problem for 10 minutes. The conversation shows which service hears and why, only when it is not
-  the first.
+  one with an account problem for 10 minutes. Ayarlar says which service hears and why, only when it is not
+  the first. The conversation says it only when there is no voice at all.
 - With `voiceStages.hearing` missing or null (an older server, or hearing set to stay local) no sound leaves the phone.
 - A sentence ends after 700 ms of silence. The app sends an empty partial `utterance` as soon as the user
   speaks, and the server joins every sentence said before Vega's answer was heard into one turn.
@@ -105,8 +105,12 @@ when those change.
 - With headphones, and on phones that offer echo cancelled input, the user can speak over Vega. On the speaker of the
   others, such as iPhone 14, the microphone would hear her, so the two take turns (`TurnTaking`): while she speaks no
   sound reaches dictation or a service, and a tap on the cube, or "Sustur" on the lock screen and the island, stops her.
-  The line under the cube says so. What was said meanwhile is lost.
-- The cube stands in the middle of the call panel, and the panel keeps its height whatever Vega does, so no button moves.
+  VoiceOver says so on the cube. What was said meanwhile is lost.
+- A call has no panel. `CallBar` takes the place of the tab bar on all three pages while the call is open: the pages, the
+  cube, the microphone, the speaker and the end, in one row that keeps its place and height whatever Vega does. The cube
+  tells the state by its colour and movement, and VoiceOver by a word (`CallStatus`). Without a line the cube is a crossed
+  out Wi-Fi symbol, and in a nap "Uyandır" stands where the microphone and the speaker were.
+- During a call files are added from "Seçenekler" at the top. What was picked waits above the bar with its send button.
 - The microphone opens 0.15 s after her last sample plus the output's latency. For another 0.15 s sound cannot begin a
   sentence, but it is kept as the beginning of one. Within a turn the pauses do not open it, up to 2.5 s.
 - iOS does not tell a Bluetooth speaker or a car from headphones. `EchoWatch` compares the microphone with Vega's voice.
@@ -164,8 +168,8 @@ when those change.
   during the nap becomes a note (`NapEar`): its text goes to the server marked `nap`, which writes it down and answers
   nothing. `NapNotes` keeps a note on the disk until its line comes back, so neither a dropped connection nor a restarted
   app loses or doubles one. A server that leaves `napNotes` out of its state gets no notes, and the sentence stays here.
-  The order to wake needs one of the two names ("Vega uyan", "Vex uyan"), with the same words as `nap-words.js`. The order, the button on the
-  island and the button of the live notification all send `nap` off; the order takes its sentence along, because
+  The order to wake needs one of the two names ("Vega uyan", "Vex uyan"), with the same words as `nap-words.js`. The order, the button in
+  the app and the button of the live notification all send `nap` off; the order takes its sentence along, because
   "dediklerimi yap" may stand in it. Outside a call the microphone is closed: nothing is written down and only a button
   or the hour the owner named wakes Vega.
 - The chat gathers the notes of a nap under "Uyurken söylediklerin", in the order they were said, the last six and the
@@ -175,10 +179,11 @@ when those change.
   for the order. After a reconnect the services wait until the host has said whether Vega naps.
   What keeps Vega's own voice out of the microphone (`TurnTaking`, `EchoWatch`) works in a nap as in any call, so it becomes
   no note and wakes nobody.
-- On its side the phone shows the desk view (`Desk.swift`) over Vega's page: the cube, what Vega does, the last words, or the
-  cards of what waits for a decision. It is always dark, and a tap on the cube silences Vega. The other pages, a session, the
+- On its side the phone shows the desk view (`Desk.swift`) over Vega's page: on the left the cube, what Vega does and the
+  buttons of the call, or the one that starts it, on the right the chat with the cards of what waits for a decision. It is
+  always dark, and a tap on the cube silences Vega. The other pages, a session, the
   menu, a sheet and a picture stay upright. With the iPhone's own orientation lock on, the phone does not turn at all.
-  Known defect: the page underneath stays in the accessibility tree, so VoiceOver may reach it. `testDesk` expects it.
+  VoiceOver does not reach the page underneath.
 - The screen stays on while the app is in front and a call is open, also in a nap, or the desk view shows. It goes dark as
   usual once the call ends, the app leaves the screen or the phone is unpaired. StandBy, which iOS shows on a locked phone
   that charges, is not the app's: its display follows the iPhone's settings.
@@ -275,6 +280,11 @@ when those change.
 
 - **Why the desk view lies over the chat and does not replace it:** the chat would lose a half-written message and its place
   at every turn. Its cube rests meanwhile.
+- **Why the desk view hides the page from VoiceOver in UIKit and not with `accessibilityHidden`:** the modifier left the
+  page's buttons within reach, around the navigation stack as well as inside each page. SwiftUI also resets
+  `accessibilityElementsHidden` on the stack's own view, so the flag goes on the views UIKit put inside it.
+- **Why a bar of our own in a call and not `tabViewBottomAccessory`:** the system draws the accessory as a second row above
+  the tab bar and joins the two only after the page was scrolled. The user asked for one thin row.
 - **Why the delegate allows the turn and `Info.plist` stays portrait:** only Vega's page has something to show sideways.
 - **Why one list and not one per machine:** a machine with hundreds of sessions pushed the next one out of reach, and the
   user looks for a session, not for a machine.

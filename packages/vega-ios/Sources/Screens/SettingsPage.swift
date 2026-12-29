@@ -26,6 +26,9 @@ struct SettingsPage: View {
                     .accessibilityElement(children: .combine)
                 }
             }
+            if let note = conversation.voiceNote, conversation.isOnline {
+                Section("Ses") { Text(note) }
+            }
             Section {
                 Button("Eşleştirmeyi kaldır", role: .destructive) { asksToUnpair = true }
             } footer: {
@@ -41,12 +44,9 @@ struct SettingsPage: View {
     }
 
     private var header: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 0) {
-                MenuButton(action: onMenu)
-                Text("Ayarlar").font(.title.bold()).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
-            }
-            CallMark(conversation: conversation)
+        HStack(spacing: 0) {
+            MenuButton(action: onMenu)
+            Text("Ayarlar").font(.title.bold()).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 8)

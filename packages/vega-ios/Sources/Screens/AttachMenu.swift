@@ -4,12 +4,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The ways to add a file to a message: the photo library, the camera, the files app and the pasteboard.
-struct AttachMenu<Label: View>: View {
+struct AttachMenu<Label: View, More: View>: View {
     let conversation: Conversation
     let outbox: Outbox
     /// Takes pasted words; without it only files are pasted.
     var onText: ((String) -> Void)?
+    /// How the button is called. It is another one where the menu also holds `more`.
+    var title = "Ekle"
     @ViewBuilder let label: Label
+    @ViewBuilder let more: More
 
     @State private var showsPhotos = false
     @State private var showsCamera = false
@@ -26,11 +29,12 @@ struct AttachMenu<Label: View>: View {
             }
             Button("Dosyalar", systemImage: "folder") { showsFiles = true }
             Button("Yapıştır", systemImage: "doc.on.clipboard", action: paste)
+            Section { more }
         } label: {
             label
         }
         .menuOrder(.fixed)
-        .accessibilityLabel("Ekle")
+        .accessibilityLabel(title)
         .accessibilityIdentifier("attach")
         .photosPicker(isPresented: $showsPhotos, selection: $photos, maxSelectionCount: max(1, outbox.room), matching: .any(of: [.images, .videos]),
                       preferredItemEncoding: .current)
@@ -89,6 +93,12 @@ struct AttachMenu<Label: View>: View {
         if found { return }
         if let onText, let text = board.string, !text.isEmpty { return onText(text) }
         conversation.tell("Panoda eklenecek bir şey yok.")
+    }
+}
+
+extension AttachMenu where More == EmptyView {
+    init(conversation: Conversation, outbox: Outbox, onText: ((String) -> Void)? = nil, @ViewBuilder label: () -> Label) {
+        self.init(conversation: conversation, outbox: outbox, onText: onText, label: label) { EmptyView() }
     }
 }
 
