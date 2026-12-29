@@ -6,7 +6,7 @@ const MAX_NOTICE_CHARS = 140;
  * What the broker keeps apart for each chat, and what a client is told about all of them. Without `chats` there is
  * one conversation and everything is on the screen.
  */
-export function createChatDesk({ chats, now, savedWork, publishCard, saveCard, publishChats, publishNotice, isWaiting }) {
+export function createChatDesk({ chats, now, savedWork, publishCard, saveCard, publishChats, publishNotice, isWaiting, onWork = () => {} }) {
   const cards = new Map();
   let published = '';
 
@@ -23,6 +23,7 @@ export function createChatDesk({ chats, now, savedWork, publishCard, saveCard, p
           saved: savedWork(chatId),
           publish: (card) => {
             if (!chats || chatId === chats.activeId) publishCard(card);
+            onWork();
             publish();
           },
           save: (card) => saveCard(card, chatId),
@@ -69,6 +70,8 @@ export function createChatDesk({ chats, now, savedWork, publishCard, saveCard, p
     cardsOf,
     /** The work cards of every chat that did something since the start. */
     allCards: () => [...cards.values()].flatMap((own) => own.list()),
+    /** The ids of the work of every chat that a restart would cut off. */
+    underWay: () => [...cards.values()].flatMap((own) => own.underWay()),
     /** Whether that chat's work goes on right now. */
     isRunning,
     run: (chatId, work) => (chats && chatId ? chats.run(chatId, work) : work()),

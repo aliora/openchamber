@@ -442,6 +442,24 @@ describe('chats and the nap', () => {
     await vi.waitFor(() => expect(after.voice.spoken.at(-1)).toBe('Diski ölç işi yarıda kaldı.'), { timeout: 4000 });
   });
 
+  it('does not count old records and answered work as cut off by a restart', async () => {
+    const before = await setup({ capabilities: APP });
+    await before.call();
+    await before.ask('Durum ne');
+    before.event('session.execution.started', 'ses_1');
+    await before.ask('Detay ver');
+    before.event('session.execution.succeeded', 'ses_1');
+    // Left open on disk by an earlier version.
+    const chatFile = path.join(before.dir, 'chats', `${before.chats.activeId}.jsonl`);
+    fs.appendFileSync(chatFile, `${JSON.stringify({ at: new Date().toISOString(), type: 'work', card: { id: 'work-old', title: 'Eski iş', status: 'queued', startedAt: 1, steps: [] } })}\n`);
+    await before.nap(true);
+    await before.stop();
+    const after = await setup({ dir: before.dir, capabilities: APP });
+    await after.nap(false);
+    await vi.waitFor(() => expect(after.voice.spoken.length).toBeGreaterThan(0), { timeout: 4000 });
+    expect(after.voice.spoken.join(' ')).not.toContain('yarıda');
+  });
+
   it('keeps an open approval card through a chat change and a nap, in its own chat', async () => {
     const { ask, call, nap, move, event, askPermission, client, chats, voice, hosts } = await setup({ capabilities: APP });
     await call();

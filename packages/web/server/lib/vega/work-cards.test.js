@@ -57,6 +57,55 @@ describe('createWorkCards', () => {
     expect(last()).toMatchObject({ title: 'İkinci', status: 'running' });
   });
 
+  it('closes work that was answered along with other work, once the session is idle', () => {
+    const { cards, clock } = setup();
+    cards.open('Durum ne?');
+    cards.workStarted();
+    cards.open('Detay ver');
+    cards.open('Bir de hava');
+    expect(cards.underWay()).toHaveLength(3);
+    clock.now = 2000;
+    cards.workEnded('done');
+    expect(cards.underWay()).toEqual([]);
+    clock.now = 60_000;
+    const id = cards.open('Yeni iş');
+    expect(cards.underWay()).toEqual([id]);
+    cards.workStarted();
+    expect(cards.list()).toMatchObject([
+      { status: 'done', endedAt: 2000 },
+      { status: 'done', endedAt: 2000 },
+      { status: 'done', endedAt: 2000 },
+      { title: 'Yeni iş', status: 'running' },
+    ]);
+  });
+
+  it('keeps work waiting that no turn can have answered yet', () => {
+    const { cards, clock } = setup();
+    cards.open('Birinci');
+    cards.workStarted();
+    clock.now = 2000;
+    cards.workEnded('done');
+    clock.now = 30_000;
+    const first = cards.open('Uzaktaki makineye giden');
+    clock.now = 60_000;
+    const second = cards.open('Ardından gelen');
+    expect(cards.underWay()).toEqual([first, second]);
+    expect(cards.list().slice(1).map(({ status }) => status)).toEqual(['running', 'queued']);
+  });
+
+  it('counts sub-sessions and work left behind as under way until they end', () => {
+    const { cards } = setup();
+    const id = cards.open('Uzun iş');
+    cards.workStarted();
+    const next = cards.open('Sıradaki iş');
+    cards.detach('old');
+    cards.syncJobs([job()]);
+    expect(cards.underWay()).toEqual([id, next, 'work-job-1']);
+    cards.detachedEnded('old', 'done');
+    cards.syncJobs([job({ status: 'done' })]);
+    expect(cards.underWay()).toEqual([next]);
+  });
+
   it('nests a sub-session and stays open until it ends', () => {
     const { cards, last } = setup();
     cards.open('Uygulamayı güncelle');

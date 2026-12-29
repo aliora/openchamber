@@ -5,6 +5,8 @@ import { maskSecrets } from './secret-mask.js';
 const MAX_TITLE_LENGTH = 72;
 const MAX_STEPS = 60;
 const MAX_CARDS = 40;
+// The next turn of a session with words waiting in it starts at once.
+const IDLE_MS = 10 * 1000;
 const OPEN = new Set(['queued', 'running', 'waiting']);
 
 export const cardTitle = (text) => {
@@ -28,6 +30,8 @@ export function createWorkCards({ publish, save, saved = [], now = Date.now }) {
   let queue = [];
   let active = null;
   let latest = null;
+  /** How the last turn of the session ended, and when. */
+  let lastTurn = null;
 
   const show = (card, { keep = false } = {}) => {
     const shown = structuredClone(card);
@@ -58,6 +62,19 @@ export function createWorkCards({ publish, save, saved = [], now = Date.now }) {
     const asks = card === active && [...running.values()].some((step) => step.status === 'waiting');
     card.status = asks || open.some((child) => child.waiting) ? 'waiting' : 'running';
     show(card);
+  };
+
+  const givenBeforeLastTurnEnded = (card) => Boolean(lastTurn) && card.startedAt <= lastTurn.at;
+
+  /** A session answers words that came during a turn within that turn or the next. Idle, it has none left, so these cards end like its last turn. */
+  const closeAnswered = () => {
+    if (active || !lastTurn || now() - lastTurn.at < IDLE_MS) return;
+    const answered = queue.filter(givenBeforeLastTurnEnded);
+    queue = queue.filter((card) => !answered.includes(card));
+    for (const card of answered) {
+      Object.assign(card, { status: lastTurn.status, endedAt: lastTurn.at });
+      show(card, { keep: true });
+    }
   };
 
   const startStep = (owner, tools, toolKey, text, status = 'running') => {
@@ -121,6 +138,7 @@ export function createWorkCards({ publish, save, saved = [], now = Date.now }) {
   return {
     /** Work was handed over; it waits when the work before it is still going on. */
     open(task) {
+      closeAnswered();
       const card = add({ title: cardTitle(task), status: active || queue.length > 0 ? 'queued' : 'running', startedAt: now() });
       queue.push(card);
       return card.id;
@@ -140,6 +158,7 @@ export function createWorkCards({ publish, save, saved = [], now = Date.now }) {
     /** Without new work, a turn is the result of a sub-session coming back to the work that started it. */
     workStarted() {
       if (active) return;
+      closeAnswered();
       active = queue.shift() ?? (latest?.steps.some((step) => step.steps) && cards.has(latest.id) ? latest : null);
       if (!active) return;
       latest = active;
@@ -172,6 +191,7 @@ export function createWorkCards({ publish, save, saved = [], now = Date.now }) {
         if (status === 'done') finishAll(running);
         running = new Map();
         active = null;
+        lastTurn = { status, at: now() };
       }
       card.outcome = status;
       settle(card);
@@ -234,6 +254,13 @@ export function createWorkCards({ publish, save, saved = [], now = Date.now }) {
       showOwner(jobId, child && finishAll(child.tools));
     },
 
+    /** The ids of the work a restart of this server would cut off. */
+    underWay() {
+      const followed = [...children.values()].flatMap(({ card, next = [] }) => [card, ...next]);
+      const waiting = active ? queue : queue.filter((card) => !givenBeforeLastTurnEnded(card));
+      return [...new Set([...(active ? [active] : []), ...waiting, ...followed])].map(({ id }) => id);
+    },
+
     list() {
       return structuredClone([...cards.values()]);
     },
@@ -255,6 +282,7 @@ export function createWorkCards({ publish, save, saved = [], now = Date.now }) {
       queue = [];
       active = null;
       latest = null;
+      lastTurn = null;
     },
   };
 }

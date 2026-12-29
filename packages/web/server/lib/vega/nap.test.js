@@ -65,12 +65,13 @@ describe('nap state', () => {
   it('survives a restart with its end and what was held', () => {
     const until = Date.now() + 3600_000;
     const first = create();
-    first.start(until);
+    first.start(until, ['j1', 'j2']);
+    first.follow(['j1']);
     first.hold({ role: 'vega', text: 'Bitti.' });
     first.dispose();
     const onTimeUp = vi.fn();
     const second = create(onTimeUp);
-    second.resume(['j1']);
+    second.resume();
     expect(second.current()).toEqual({ since: expect.any(Number), until });
     vi.advanceTimersByTime(3599_000);
     expect(onTimeUp).not.toHaveBeenCalled();
@@ -89,7 +90,7 @@ describe('nap state', () => {
     first.hold({ text: 'Bitti.', tells: ['w3'] });
     first.dispose();
     const second = create();
-    second.resume([]);
+    second.resume();
     expect([second.keeps('w3'), second.keeps('w1')]).toEqual([true, false]);
     expect(second.end()).toMatchObject({ told: ['w1', 'w2'] });
     second.start();
@@ -102,7 +103,7 @@ describe('nap state', () => {
     first.dispose();
     vi.advanceTimersByTime(5000);
     const onTimeUp = vi.fn();
-    create(onTimeUp).resume([]);
+    create(onTimeUp).resume();
     vi.advanceTimersByTime(0);
     expect(onTimeUp).toHaveBeenCalledOnce();
   });

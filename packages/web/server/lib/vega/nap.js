@@ -12,12 +12,13 @@ const isTime = (value) => Number.isFinite(value) && value > 0;
 const read = (file, logger) => {
   if (!file) return null;
   try {
-    const { since, until, held, cutOff, told } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const { since, until, held, underWay, cutOff, told } = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!isTime(since)) return null;
     return {
       since,
       until: isTime(until) ? until : null,
       held: Array.isArray(held) ? held.filter((line) => line?.text) : [],
+      underWay: Array.isArray(underWay) ? underWay : [],
       cutOff: Array.isArray(cutOff) ? cutOff : [],
       told: Array.isArray(told) ? told : [],
     };
@@ -62,8 +63,9 @@ export function createNap({ file, now = Date.now, timers = globalThis, logger = 
   return {
     /** What clients are told, or null while Vega is awake. */
     current: () => nap && (nap.until ? { since: nap.since, until: nap.until } : { since: nap.since }),
-    start(until) {
-      nap = { since: now(), until: until ?? null, held: [], cutOff: [], told: [] };
+    /** `underWay` are the work cards that go on now. */
+    start(until, underWay = []) {
+      nap = { since: now(), until: until ?? null, held: [], underWay, cutOff: [], told: [] };
       save();
       watchClock();
     },
@@ -86,19 +88,27 @@ export function createNap({ file, now = Date.now, timers = globalThis, logger = 
       nap.told = [...new Set([...nap.told, ...cardIds])];
       save();
     },
+    /** Other work cards go on now. Kept on disk, because only this server knows them. */
+    follow(underWay) {
+      if (!nap || (underWay.length === nap.underWay.length && underWay.every((id) => nap.underWay.includes(id)))) return;
+      nap.underWay = underWay;
+      save();
+    },
     /** Whether the line that tells of this work card is among those held. */
     keeps: (cardId) => nap.held.some(({ tells }) => tells?.includes(cardId)),
     forget() {
       if (!nap) return;
       nap.held = [];
+      nap.underWay = [];
       nap.cutOff = [];
       nap.told = [];
       save();
     },
-    /** After a restart: goes on with a saved nap. `openWork` are the cards the restart cut off. */
-    resume(openWork) {
+    /** After a restart: goes on with a saved nap. What was under way is what the restart cut off. */
+    resume() {
       if (!nap) return;
-      nap.cutOff = [...new Set([...nap.cutOff, ...openWork])];
+      nap.cutOff = [...new Set([...nap.cutOff, ...nap.underWay])];
+      nap.underWay = [];
       save();
       watchClock();
     },

@@ -702,6 +702,9 @@ capability ends the nap, because its call button is the only one it has.
 - A card opens when a sentence goes to the brain and is saved when it opens and
   closes. A card read back open after a restart is `stopped`: nobody follows
   its session any more.
+- A session answers sentences that came during a turn within that turn or the next, and says
+  nothing about which. Once it has been idle for 10 s, the cards given before its last
+  turn ended close with the outcome of that turn, when the next work comes.
 - Work goes on after the call ends. Its card then follows the brain session
   until that session ends, as does work still queued in it.
 - `/api/sessions/summary` is read only while a client with `work` is connected,
@@ -1048,6 +1051,9 @@ capability ends the nap, because its call button is the only one it has.
   An outcome said aloud during the nap is left out (`told` in `nap.json`); what still
   waits is said again.
   No model writes it. With notes to read it is said first and the brain goes on.
+- Only work under way during the nap counts as cut off by a restart. Its card ids are kept in
+  `nap.json` (`underWay`). A card that is merely open in the log of a chat says nothing: it may
+  be days old.
 - A nap lives in `nap.json` (mode 0600) and outlasts a closed app, a lost
   connection and a restart of the server. `sleep` or a lost connection during
   one closes the voice and leaves the brain running. A restart loses files and

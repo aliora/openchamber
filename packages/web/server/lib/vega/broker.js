@@ -480,6 +480,7 @@ export function createBroker({
     saveCard: (card, chatId) => conversationLog.write('work', { card, chatId }),
     publishChats: broadcastChats,
     publishNotice: broadcastChats,
+    onWork: () => nap.follow(desk.underWay()),
     isWaiting: (chatId) => ownerAsks.list().some(({ item }) => isOfChat(chatId)(item)) || jobs.list().some((job) => job.pending && isOfChat(chatId)(job)),
   });
   /** Vega's own cards and lines about the phone reach the clients that can draw them. */
@@ -1517,7 +1518,7 @@ export function createBroker({
     if (lastRead) Object.assign(lastRead, { voiceAnswerOpen: false, byTouch: lastRead.saidAt === null });
     if (latestUtterance) latestUtterance.answered = true;
     injectText([said, napLine(until)].filter(Boolean).join(' '), { role: 'vega', source: 'system', kind: 'start', wakes: false });
-    nap.start(until);
+    nap.start(until, desk.underWay());
     // Said in one breath with the order, so it is for later too; its words are on the screen already.
     if (after) napNotes.add({ id: nextId('after'), text: after, at: now() });
     const open = openQuestions.current(chats?.activeId);
@@ -1647,10 +1648,8 @@ export function createBroker({
   /** What a restart cut off or found finished is told on waking, whichever chat it was in. */
   const resumeNap = () => {
     if (!nap.current()) return;
-    const chatIds = chats?.list().map(({ id }) => id) ?? [undefined];
-    const open = chatIds.flatMap(savedWork).filter(({ status }) => status === 'queued' || status === 'running' || status === 'waiting');
-    chatIds.forEach(desk.cardsOf);
-    nap.resume(open.map(({ id }) => id));
+    (chats?.list().map(({ id }) => id) ?? [undefined]).forEach(desk.cardsOf);
+    nap.resume();
   };
 
   /** During a nap: true when the sentence is the order to wake up. */
