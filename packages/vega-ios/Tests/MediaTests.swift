@@ -110,6 +110,17 @@ struct MediaMessageTests {
         #expect(host.asked.count == 1)
     }
 
+    @Test func asksItsOwnRouteAndKnowsAMissingReview() async {
+        var asked: [String] = []
+        let library = MediaLibrary(route: "/api/vega/reviews", folder: folder, waits: []) { request in
+            asked.append(request.path)
+            return HostResponse(status: 404, body: Data(#"{"error":"x","code":"gone"}"#.utf8))
+        }
+        let file = library.file(MediaItem(id: "fener/ab", kind: .video, name: "fener.mp4", mime: "video/mp4"))
+        await file.load()
+        #expect(asked == ["/api/vega/reviews/fener/ab"] && file.problem == .gone)
+    }
+
     @Test func goesOnAfterABreak() async throws {
         host.data = Data(repeating: 3, count: MediaLibrary.pieceSize + 5)
         var isDown = false

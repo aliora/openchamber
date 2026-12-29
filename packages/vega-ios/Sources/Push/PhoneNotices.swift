@@ -19,6 +19,8 @@ final class PhoneNotices: NSObject {
 
     /// Kept until the app is ready to go there, also when the tap started it.
     var tapped: SealedNotice.Target?
+    /// Counts the videos announced while the app is on the screen.
+    private(set) var reviewsArrived = 0
     /// Why no notice reaches this phone.
     private(set) var problem: String?
     /// Nothing until iOS has told it.
@@ -113,7 +115,9 @@ final class PhoneNotices: NSObject {
 
 extension PhoneNotices: @preconcurrency UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound, .list]
+        let notice = SealedNotice(notification.request.content.userInfo, key: PushKeyStore.load())
+        if notice?.data.kind == "review" { reviewsArrived += 1 }
+        return [.banner, .sound, .list]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {

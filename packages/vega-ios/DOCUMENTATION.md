@@ -53,6 +53,9 @@ Every test starts the scripted computer anew with the scene `fresh`, so they can
 `VEGA_SIMULATOR=<device id>` and the test `TEST_RUNNER_VEGA_NOTICES=1`. `simctl` hands over the notices, so Apple's delivery
 is tested only on a real phone.
 
+`testReviews` decides about scripted videos, and also follows a notice to one when it runs the way `testNotices` does.
+The folder needs one `.mp4`.
+
 Without the link the test is skipped. Its screenshots are attachments in the result bundle.
 
 The scripted computer also shows one state at a time on a connected phone: `curl localhost:3104/scene/work`. The scenes
@@ -71,7 +74,7 @@ when those change.
 | `Sources/Connection` | Direct link, encrypted relay link, and reconnecting |
 | `Sources/Hearing` | Microphone chunks, sentence boundaries, dictation, the services that hear a sentence, and what a nap keeps on the phone |
 | `Sources/Speaking` | Which sound a call uses, the audio session, who may speak when, and playback |
-| `Sources/Conversation` | Protocol messages, the transcript, approvals, and the conversation state |
+| `Sources/Conversation` | Protocol messages, the transcript, approvals, the videos that wait for the owner, and the conversation state |
 | `Sources/Phone` | What Vega asks of the phone: calendar, reminders, alarms, contacts, places, windows and the device |
 | `Sources/Push` | Notices from the computer: opening them, this phone's address for them, their buttons, and the line that carries an answer |
 | `Push` | The extension that puts the sealed words into a notice before it shows |
@@ -248,6 +251,10 @@ when those change.
   extension opens them, and a notice it cannot open keeps the general sentence. Unpairing takes the address and the key back.
 - A tap opens the session, or puts the words of a job that was not delivered back into the field. A tap before the
   connection is there waits for it, until the app leaves the screen.
+- Videos of a computer that has some to review wait in `Reviews`. A line at the top of the chat shows how many, the side
+  menu keeps the way to the lists, and a notice of the kind `review` opens its video. Only the buttons on `ReviewScreen`
+  decide. A decision names the file and its turn and is sent once. When its answer is lost, the lists are read again and
+  tell what counts. A page belongs to one file: when a newer one takes its place, the page says so and offers it.
 - "Reddet" and "Yanıtla" work without the app. `NoticeCourier` opens a line of its own, and `NoticeReply` sends the answer
   only while the same request still waits. A permission is never given there: "Aç ve onayla" opens the card, which asks for
   Face ID. When an answer is lost or its arrival is uncertain, "Cevap gitmedi" says so.

@@ -172,6 +172,101 @@ final class VegaUITests: XCTestCase {
         shoot("medya-video-oynuyor")
     }
 
+    /// A video that waits is watched, sent back, taken back, approved and thrown away, and a newer file is never decided unseen.
+    func testReviews() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let link = environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }
+        let name = environment["VEGA_SHOT_PREFIX"] ?? "acik"
+        if name.contains("buyuk") { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        continueAfterFailure = false
+        XCUIDevice.shared.appearance = name.contains("koyu") ? .dark : .light
+        defer { XCUIDevice.shared.appearance = .light }
+        app.launch()
+        pair(link)
+        XCTAssert(app.buttons["Ekle"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["2 video onay bekliyor"].exists)
+        defer { try? show("fresh") }
+
+        try show("reviews")
+        let pill = app.buttons["2 video onay bekliyor"]
+        XCTAssert(pill.waitForExistence(timeout: 20))
+        shoot("\(name)-onay-giris")
+        pill.tap()
+        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Fenerin son gecesi'")).firstMatch
+        XCTAssert(first.waitForExistence(timeout: 5))
+        sleep(3)
+        shoot("\(name)-onay-liste")
+        first.tap()
+        let approve = app.buttons["Onayla"], fix = app.buttons["Düzelt"], undo = app.buttons["Geri al"], trash = app.buttons["Çöpe at"]
+        XCTAssert(approve.waitForExistence(timeout: 5))
+        sleep(3)
+        shoot("\(name)-onay-video")
+
+        fix.tap()
+        let send = app.buttons["Gönder"]
+        XCTAssert(send.waitForExistence(timeout: 5))
+        XCTAssertFalse(send.isEnabled)
+        app.descendants(matching: .any)["review-note"].firstMatch.typeText("Ses biraz daha kısık olsun")
+        shoot("\(name)-onay-not")
+        send.tap()
+        XCTAssert(undo.waitForExistence(timeout: 5))
+        sleep(1)
+        shoot("\(name)-onay-duzeltilecek")
+        undo.tap()
+        XCTAssert(approve.waitForExistence(timeout: 5))
+
+        trash.tap()
+        let sure = app.buttons.matching(NSPredicate(format: "label == 'Çöpe at'"))
+        XCTAssert(app.staticTexts["Bu video çöpe atılsın mı?"].waitForExistence(timeout: 5))
+        XCTAssert(approve.exists && !undo.exists)
+        shoot("\(name)-onay-cop")
+        sure.allElementsBoundByIndex.last?.tap()
+        XCTAssert(undo.waitForExistence(timeout: 5))
+        undo.tap()
+        XCTAssert(approve.waitForExistence(timeout: 5))
+
+        // The file changed behind the open page: the tap decides nothing.
+        try show("reviewRenewed")
+        approve.tap()
+        let newer = app.buttons["Yeni videoyu aç"]
+        XCTAssert(newer.waitForExistence(timeout: 5))
+        XCTAssertFalse(approve.exists)
+        shoot("\(name)-onay-degisti")
+        newer.tap()
+        XCTAssert(approve.waitForExistence(timeout: 5))
+        approve.tap()
+        XCTAssert(undo.waitForExistence(timeout: 5))
+        shoot("\(name)-onay-onaylandi")
+        app.buttons["Kapat"].firstMatch.tap()
+
+        // The only one left opens at once.
+        let last = app.buttons["1 video onay bekliyor"]
+        XCTAssert(last.waitForExistence(timeout: 5))
+        last.tap()
+        XCTAssert(approve.waitForExistence(timeout: 5))
+        XCTAssert(app.staticTexts["Notun: Son cümle daha yavaş okunsun"].exists)
+        app.buttons["Kapat"].firstMatch.tap()
+        openMenu()
+        let row = app.buttons["Video onayı"]
+        reach(row)
+        row.tap()
+        XCTAssert(app.navigationBars["Video onayı"].waitForExistence(timeout: 5))
+        app.buttons["Kapat"].firstMatch.tap()
+
+        guard environment["VEGA_NOTICES"] != nil else { return }
+        // A tapped notice leads to its video, over a sheet that was open.
+        openSettings()
+        XCUIDevice.shared.press(.home)
+        try show("noticeReview")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let notice = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Video onay bekliyor'")).firstMatch
+        XCTAssert(notice.waitForExistence(timeout: 15))
+        shoot("\(name)-onay-bildirim")
+        notice.tap()
+        XCTAssert(app.navigationBars["Fenerin son gecesi"].waitForExistence(timeout: 20))
+        XCTAssert(undo.waitForExistence(timeout: 5))
+    }
+
     /// Two hundred rows of very different heights: it opens at the end, scrolls up and comes back.
     func testLongConversation() throws {
         guard let link = ProcessInfo.processInfo.environment["VEGA_PAIRING_LINK"] else { throw XCTSkip("no scripted host") }

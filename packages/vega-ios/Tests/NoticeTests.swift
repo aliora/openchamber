@@ -162,6 +162,12 @@ struct NoticeVisitTests {
         #expect(conversation.visits == 1 && conversation.session?.place == SessionPlace(hostId: "h", sessionId: "s"))
     }
 
+    @Test func aVideoOpensBeforeTheLineAndIsNotDecided() {
+        conversation.follow(.init(kind: "review", story: "fener", sha: "ab"))
+        #expect(conversation.reviews.isOpen && conversation.reviews.path == [ReviewPlace(story: "fener", sha: "ab")])
+        #expect(conversation.visits == 1 && !conversation.reviews.isDeciding && conversation.session == nil)
+    }
+
     @Test func aServerWithoutNoticesOffersNone() {
         conversation.receive(.text(#"{"type":"notices","settings":{"asks":true},"muted":[]}"#))
         #expect(conversation.notices != nil)

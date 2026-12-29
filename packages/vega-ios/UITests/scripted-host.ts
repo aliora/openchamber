@@ -29,7 +29,7 @@ type Queued = { id: string; messageId: string; text: string; files: string[]; is
 type Setup = { engine: string; model: { providerID: string; id: string }; effort?: Named; mode: Mode; account: Named; queue: Queued[] };
 type SessionHost = { id: string; label: string; logo?: string; online: boolean; sessions: Session[] };
 type Muted = { hostId: string; sessionId: string };
-type Notice = { title: string; body: string; data: { kind: string; hostId: string; sessionId: string; itemId?: string; canReply?: boolean } };
+type Notice = { title: string; body: string; data: { kind: string; hostId?: string; sessionId?: string; itemId?: string; canReply?: boolean; story?: string; sha?: string } };
 type Chat = { id: string; name: string; lastLine: string; usedAt: number; archived: boolean; empty: boolean; state: string };
 type Outgoing =
   | { type: 'chats'; activeId: string; chats: Chat[] }
@@ -148,12 +148,42 @@ const serveMedia = async (request: Request, id: string) => {
   }
   const path = files.get(id)?.path;
   if (!upload && !(path && existsSync(path))) return Response.json({ error: 'gone', code: 'gone' }, { status: 410 });
-  const body = upload?.body ?? Buffer.from(await Bun.file(path!).arrayBuffer());
+  return ranged(request, upload?.body ?? Buffer.from(await Bun.file(path!).arrayBuffer()));
+};
+const ranged = (request: Request, body: Buffer) => {
   const [, from, to] = request.headers.get('range')?.match(/bytes=(\d+)-(\d*)/) ?? [];
   if (from === undefined) return new Response(body);
   const end = Math.min(to ? Number(to) : Infinity, body.length - 1);
   if (Number(from) > end) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${body.length}` } });
   return new Response(body.subarray(Number(from), end + 1), { status: 206, headers: { etag: `"${body.length}"`, 'content-range': `bytes ${from}-${end}/${body.length}` } });
+};
+
+// Videos that wait for the owner's word. Off until a scene asks for it, as most computers have none.
+type Review = { story: string; title: string; sha: string; has_video: boolean; seconds: number; bytes: number; arrived_at: number; turn: number; note: string; renewed: boolean; undoable: boolean; group: 'waiting' | 'approved' | 'fix' | 'trash' };
+let reviews: Review[] | null = null;
+const review = (story: string, title: string, over: Partial<Review> = {}): Review => ({
+  story, title, sha: story.padEnd(64, '0').replace(/[^0-9a-f]/g, 'a'), has_video: true, seconds: mediaOf('video')[0]?.duration ?? 6, bytes: mediaOf('video')[0]?.size ?? 0,
+  arrived_at: Date.now() / 1000 - 600, turn: 1, note: '', renewed: false, undoable: false, group: 'waiting', ...over,
+});
+const reviewBoard = (cards: Review[]) => {
+  const of = (group: Review['group']) => cards.filter((card) => card.group === group);
+  return Response.json({ waiting: of('waiting'), approved: of('approved'), fix: of('fix'), trash: of('trash'), note_limit: 1000 });
+};
+const serveReviews = async (request: Request, [story, sha]: string[]) => {
+  if (!reviews) return Response.json({ error: 'off', code: 'off' }, { status: 404 });
+  if (!story) return reviewBoard(reviews);
+  if (request.method === 'POST') {
+    // SAFETY: only the UI tests' own app posts here, with these fields.
+    const order = await request.json() as { story: string; sha: string; turn: number; decision: 'approve' | 'fix' | 'trash' | 'undo'; note: string };
+    const card = reviews.find((known) => known.story === order.story);
+    if (!card || card.sha !== order.sha || card.turn !== order.turn) return Response.json({ error: 'Bu video değişti, listeye yeniden bak.', code: 'changed' }, { status: 409 });
+    const group = ({ approve: 'approved', fix: 'fix', trash: 'trash', undo: 'waiting' } as const)[order.decision];
+    Object.assign(card, { group, turn: card.turn + 1, note: order.decision === 'fix' ? order.note : '', undoable: group !== 'waiting' });
+    return reviewBoard(reviews);
+  }
+  const path = files.get(mediaOf('video')[0]?.id ?? '')?.path;
+  if (!path || !reviews.some((card) => card.story === story && card.sha === sha)) return Response.json({ error: 'gone', code: 'gone' }, { status: 404 });
+  return ranged(request, Buffer.from(await Bun.file(path).arrayBuffer()));
 };
 
 const phones = new Set<ServerWebSocket>();
@@ -523,6 +553,7 @@ const scenes = {
     [hasChats, isLineCut, watchDelay, phoneNotices, nap, watched, activeChat, hosts] = [true, false, 0, false, null, null, '', []];
     [chats, opened, sessionTalk, changed, goneSessions].forEach((known) => known.clear());
     hasComposer = false;
+    reviews = null;
     canCreate = false;
     voiceNote = undefined;
     olderFailures = 0;
@@ -532,6 +563,21 @@ const scenes = {
     mutedSessions = [];
     setState('asleep');
     reset();
+  },
+  // The phone reads the lists when a line opens, so this one drops it.
+  reviews: () => {
+    reviews = [
+      review('fener', 'Fenerin son gecesi'),
+      review('pusula', 'Kuzeyi göstermeyen pusula', { renewed: true, note: 'Son cümle daha yavaş okunsun', arrived_at: Date.now() / 1000 - 7200 }),
+      review('kayik', 'Boş dönen kayık', { group: 'approved', turn: 2, undoable: true, arrived_at: Date.now() / 1000 - 90_000 }),
+    ];
+    phones.forEach((phone) => phone.close());
+  },
+  /** Another file takes the place of the first video. */
+  reviewRenewed: () => { const card = reviews?.[0]; if (card) Object.assign(card, { sha: 'b'.repeat(64), turn: card.turn + 1, renewed: true, group: 'waiting', undoable: false }); },
+  noticeReview: () => {
+    const card = reviews?.[0];
+    if (card) return notify({ title: 'Video onay bekliyor', body: card.title, data: { kind: 'review', story: card.story, sha: card.sha } });
   },
   noticePermission: () => {
     waitsFor([{ ...pending.get('izin')!, jobId: 'wait_0', approvalType: undefined }]);
@@ -852,6 +898,7 @@ Bun.serve({
       return new Response('ok\n');
     }
     if (pathname === '/api/vega/ws' && !isLineCut && server.upgrade(request)) return;
+    if (pathname.startsWith('/api/vega/reviews')) return serveReviews(request, pathname.split('/').slice(4));
     if (pathname.startsWith('/api/vega/media')) return serveMedia(request, decodeURIComponent(pathname.split('/')[4] ?? ''));
     switch (pathname) {
       case '/health':
