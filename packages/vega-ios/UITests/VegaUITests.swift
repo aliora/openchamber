@@ -204,7 +204,7 @@ final class VegaUITests: XCTestCase {
         XCTAssert(app.textFields["session-composer"].exists)
         sleep(3)
         shoot("\(name)-onay-oturum")
-        XCTAssert(trash.isHittable, "it opens at the video that waits")
+        XCTAssertLessThan(trash.frame.maxY, app.textFields["session-composer"].frame.minY, "it opens at the end of the question")
 
         reach(fix)
         XCTAssert(app.navigationBars["Düzeltme notu"].waitForExistence(timeout: 5))
@@ -271,6 +271,7 @@ final class VegaUITests: XCTestCase {
         XCTAssertFalse(approve.exists)
         sleep(2)
         shoot("\(name)-onay-yayin")
+        XCTAssertLessThan(trash.frame.maxY, app.textFields["session-composer"].frame.minY, "it opens at the end of the question")
         reach(video)
         XCTAssert(app.navigationBars["Fenerin son gecesi"].waitForExistence(timeout: 5))
         sleep(2)

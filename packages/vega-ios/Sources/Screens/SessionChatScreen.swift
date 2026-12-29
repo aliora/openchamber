@@ -86,6 +86,10 @@ struct SessionChatScreen: View {
         .onChange(of: chat.mail.last?.id) { _, id in if id != nil { follow() } }
         // A video can be here first and fill the screen; the messages that come in above it would leave it far below.
         .onChange(of: chat.messages == nil) { if isFollowing { position.scrollTo(edge: .bottom) } }
+        // The first offset of a chat that is already loaded leaves out the composer, which would cover the last buttons.
+        .onScrollGeometryChange(for: CGFloat.self, of: \.contentInsets.bottom) { _, _ in
+            if isFollowing, !position.isPositionedByUser { position.scrollTo(edge: .bottom) }
+        }
         .overlay { if chat.messages == nil, chat.mail.isEmpty, videos.isEmpty, !isLoose, isOnline, detail?.failed == nil { ProgressView() } }
         .overlay(alignment: .bottomTrailing) {
             if !isFollowing, !isNearEnd {
