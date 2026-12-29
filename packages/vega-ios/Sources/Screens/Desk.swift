@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The phone standing sideways on a desk: Vega's page turns into the cube with the call's buttons on the left and the chat,
-/// with what waits for a decision, on the right. No other screen turns.
+/// The phone standing sideways on a desk: Vega's page turns into a thin column on the left, with the cube, the wave of the
+/// talk and the call's buttons, and the chat, with what waits for a decision, in the rest. No other screen turns.
 extension View {
     func desk(for conversation: Conversation, status: CallStatus, onUnpair: @escaping () -> Void, isAllowed: Bool) -> some View {
         modifier(DeskOverlay(conversation: conversation, status: status, onUnpair: onUnpair, isAllowed: isAllowed))
@@ -56,7 +56,15 @@ private struct DeskOverlay: ViewModifier {
         // The page stays underneath, so that a half-written message is still there when the phone is upright again.
         content
             .environment(\.isCovered, isDesk)
-            .overlay { if isDesk { DeskView(conversation: conversation, status: status, onUnpair: onUnpair).environment(\.colorScheme, .dark) } }
+            .overlay {
+                ZStack {
+                    if isDesk {
+                        DeskView(conversation: conversation, status: status, onUnpair: onUnpair).environment(\.colorScheme, .dark).transition(.opacity)
+                    }
+                }
+                // About as long as the system turns the screen.
+                .animation(.easeInOut(duration: 0.3), value: isDesk)
+            }
             .onChange(of: isAllowed, initial: true) { DeskTurn.isAllowed = isAllowed }
             .onChange(of: isDesk) {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -76,14 +84,11 @@ private struct DeskView: View {
     let conversation: Conversation
     let status: CallStatus
     let onUnpair: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 24) {
-            VStack(spacing: 12) {
-                cube
-                CallControls(conversation: conversation, isNapping: status.isNapping)
-            }
-            .containerRelativeFrame(.horizontal) { width, _ in width * 0.3 }
+            column.frame(width: 112)
             Transcript(conversation: conversation)
                 .id(conversation.chat.id)
                 .safeAreaInset(edge: .bottom, spacing: 0) { Notices(conversation: conversation, onPairAgain: onUnpair) }
@@ -92,34 +97,52 @@ private struct DeskView: View {
         }
         .padding(.horizontal, 16)
         .foregroundStyle(.primary)
-        .background { Color.black.ignoresSafeArea() }
+        // Far past the edges, which would show against the page while the screen turns.
+        .background { Color.black.padding(-1000).ignoresSafeArea() }
         .persistentSystemOverlays(.hidden)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityIdentifier("desk")
     }
 
-    private var cube: some View {
-        CallCube(conversation: conversation, status: status) {
-            VStack(spacing: 8) {
-                AvatarView(state: avatar, level: avatar == .speaking ? conversation.voiceLevel : conversation.micLevel, tint: status.tint)
-                    .frame(maxWidth: 200, maxHeight: 200)
-                Label(status.text, systemImage: status.symbol)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(status.tint)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.6)
-                    .contentTransition(.identity)
-                    // Any larger, and a single word is broken over two lines.
-                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    private var column: some View {
+        VStack(spacing: 8) {
+            CallCube(conversation: conversation, status: status) { LiveCube(conversation: conversation, status: status) }
+                // The buttons keep their size on the lowest phones, and the cube gives way.
+                .frame(minHeight: 60, maxHeight: 112)
+                .accessibilityIdentifier("desk-status")
+            VoiceWave(conversation: conversation, status: status).frame(width: 90, height: 26).padding(.bottom, 4)
+            if conversation.isInCall || status.isNapping {
+                EarButton(conversation: conversation, isNapping: status.isNapping, fill: buttonFill, size: buttonSize)
+                    .transition(change(after: 0))
+            }
+            if conversation.isInCall {
+                RoundButton(title: conversation.isSpeakerOff ? "Vega'nın sesini aç" : "Vega'nın sesini kapat",
+                            symbol: conversation.isSpeakerOff ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                            fill: conversation.isSpeakerOff ? .orange : buttonFill,
+                            ink: conversation.isSpeakerOff ? .black : .primary, size: buttonSize, action: conversation.toggleSpeaker)
+                    .transition(change(after: 0.05))
+                EndButton(conversation: conversation, size: buttonSize).transition(change(after: 0.1))
+            } else {
+                RoundButton(title: "Vega ile konuş", symbol: "waveform", fill: .accentColor, ink: .white, size: buttonSize) {
+                    Task { await conversation.startCall() }
+                }
+                .transition(change(after: 0))
             }
         }
-        .accessibilityIdentifier("desk-status")
+        .frame(maxHeight: .infinity)
+        .animation(.call(reduceMotion), value: conversation.isInCall)
+        .animation(.call(reduceMotion), value: status.isNapping)
     }
 
-    /// A nap goes on without a call too, and there the cube breathes the same.
-    private var avatar: AvatarState { conversation.nap != nil && !conversation.isInCall && conversation.isOnline ? .napping : conversation.avatar }
+    /// The buttons of a call come one after the other.
+    private func change(after delay: Double) -> AnyTransition {
+        let change: AnyTransition = reduceMotion ? .opacity : .scale(scale: 0.5).combined(with: .opacity)
+        return change.animation(.call(reduceMotion).delay(delay))
+    }
+
+    private let buttonFill = Color(.secondarySystemFill)
+    private let buttonSize: CGFloat = 52
 }
 
 extension EnvironmentValues {

@@ -46,7 +46,12 @@ private struct NapRow: View {
             .lineLimit(1)
             .minimumScaleFactor(0.75)
             .frame(maxWidth: .infinity, alignment: .leading)
-            WakeButton(conversation: conversation)
+            Button("Uyandır") { conversation.setNap(false) }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.plain)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(Color.primary.opacity(0.1), in: .capsule)
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }

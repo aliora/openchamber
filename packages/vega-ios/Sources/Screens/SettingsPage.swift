@@ -35,6 +35,8 @@ struct SettingsPage: View {
                 Text("Bağlı bilgisayar: \(conversation.connection.host.label)")
             }
         }
+        .fadesUnderWave(conversation)
+        .background(Color(.systemGroupedBackground))
         .safeAreaBar(edge: .top, spacing: 0) { header }
         .confirmationDialog("Bu bilgisayarın eşleştirmesi kaldırılsın mı?", isPresented: $asksToUnpair, titleVisibility: .visible) {
             Button("Eşleştirmeyi kaldır", role: .destructive, action: onUnpair)

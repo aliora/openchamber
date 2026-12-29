@@ -36,6 +36,7 @@ struct SessionsPage: View {
             }
         }
         .scrollDismissesKeyboard(.immediately)
+        .fadesUnderWave(conversation)
         .safeAreaBar(edge: .top, spacing: 0) { header }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let notice = conversation.notice {
