@@ -182,7 +182,6 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
     isDragging,
   } = useSortable({ id, disabled });
 
-  const suppressNextToggleRef = React.useRef(false);
   const menuInstanceKey = `project:${id}`;
   const isMenuOpen = openSidebarMenuKey === menuInstanceKey;
   const [isContextMenuOpen, setIsContextMenuOpen] = React.useState(false);
@@ -248,17 +247,8 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
     event.stopPropagation();
   }, []);
 
-  const handleToggleMouseDown = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
-    if (event.button === 2 || (event.button === 0 && event.ctrlKey)) {
-      suppressNextToggleRef.current = true;
-    }
-  }, []);
-
-  const handleToggleClick = React.useCallback(() => {
-    if (suppressNextToggleRef.current) {
-      suppressNextToggleRef.current = false;
-      return;
-    }
+  const handleToggleClick = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+    if (event.ctrlKey) return;
     onToggle();
   }, [onToggle]);
 
@@ -351,7 +341,6 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                 <TooltipTrigger asChild>
                     <button
                       type="button"
-                      onMouseDown={handleToggleMouseDown}
                       onClick={handleToggleClick}
                       {...listeners}
                       className={cn(

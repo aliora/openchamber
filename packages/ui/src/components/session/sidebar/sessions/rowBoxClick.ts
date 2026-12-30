@@ -16,5 +16,6 @@ export const isRowBoxClick = (event: React.MouseEvent<HTMLElement>): boolean => 
   // SAFETY: React click targets are DOM EventTargets; closest is valid only for Elements.
   const target = event.target instanceof Element ? event.target : null;
   if (!target || !event.currentTarget.contains(target)) return false;
-  return !target.closest(ROW_CONTROL_SELECTOR);
+  const control = target.closest(ROW_CONTROL_SELECTOR);
+  return !control || !event.currentTarget.contains(control);
 };

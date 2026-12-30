@@ -47,6 +47,8 @@ type DisclosureMotion = {
 // come up as the boundary uncovers them (`boundaryFadeInKeyframes`).
 const DISCLOSURE_FADE_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0, offset: 0.6 }, { opacity: 0 }];
 
+const PRESS_SLOP_PX = 8;
+
 const prefersReducedMotion = (): boolean =>
   globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 
@@ -145,6 +147,20 @@ export function SessionSidebarRows({
   }, [scrollRequest, scrollElement]);
 
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const pressRef = React.useRef<{ target: Element; x: number; y: number } | null>(null);
+  const handleMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
+    pressRef.current = event.button === 0 && event.target instanceof Element
+      ? { target: event.target, x: event.clientX, y: event.clientY }
+      : null;
+  };
+  const handleMouseUp = (event: React.MouseEvent<HTMLDivElement>) => {
+    const press = pressRef.current;
+    pressRef.current = null;
+    const pressedRow = press?.target.closest('[data-sidebar-row-key]');
+    if (!press || !pressedRow || !(event.target instanceof Element) || pressedRow.contains(event.target)) return;
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) >= PRESS_SLOP_PX) return;
+    press.target.dispatchEvent(new MouseEvent('click', event.nativeEvent));
+  };
   const lastLayoutRef = React.useRef<{ rows: readonly SessionSidebarRow[]; measurements: readonly VirtualItem[] } | null>(null);
 
   // A header the user opened or closed: plan the motion from where the rows
@@ -257,7 +273,7 @@ export function SessionSidebarRows({
   }
 
   const ghostsEnd = motion?.ghosts.reduce((end, ghost) => Math.max(end, ghost.end), 0) ?? 0;
-  return <div ref={containerRef} data-sidebar-virtual-ready="true" style={{ height: Math.max(totalSize, ghostsEnd), position: 'relative' }}>
+  return <div ref={containerRef} data-sidebar-virtual-ready="true" onMouseDownCapture={handleMouseDown} onMouseUpCapture={handleMouseUp} style={{ height: Math.max(totalSize, ghostsEnd), position: 'relative' }}>
     {motion?.ghosts.map((ghost) => <div
       key={ghost.row.key}
       aria-hidden="true"

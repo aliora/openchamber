@@ -5,9 +5,9 @@ import { expect, test } from 'bun:test';
 const REVEAL_LABEL = /Finder|File Explorer|file manager/i;
 const SOURCE_BOARD_LABEL = /^Issues and PRs$/;
 
-type ProjectMenuOptions = { onOpenFolder?: () => void; isRepo?: boolean; onOpenSourceBoard?: () => void };
+type ProjectMenuOptions = { onToggle?: () => void; onOpenFolder?: () => void; isRepo?: boolean; onOpenSourceBoard?: () => void };
 
-const ProjectItem = ({ onOpenFolder, isRepo = false, onOpenSourceBoard, SortableProjectItem }: ProjectMenuOptions & { SortableProjectItem: typeof import('./sortableItems').SortableProjectItem }) => {
+const ProjectItem = ({ onToggle = () => undefined, onOpenFolder, isRepo = false, onOpenSourceBoard, SortableProjectItem }: ProjectMenuOptions & { SortableProjectItem: typeof import('./sortableItems').SortableProjectItem }) => {
   const [openMenuKey, setOpenMenuKey] = React.useState<string | null>(null);
   return (
     <SortableProjectItem
@@ -20,7 +20,7 @@ const ProjectItem = ({ onOpenFolder, isRepo = false, onOpenSourceBoard, Sortable
       hideDirectoryControls={false}
       mobileVariant={false}
       alwaysShowActions
-      onToggle={() => undefined}
+      onToggle={onToggle}
       onNewSession={() => undefined}
       onOpenSourceBoard={onOpenSourceBoard}
       onOpenFolder={onOpenFolder}
@@ -66,7 +66,7 @@ const renderOpenProjectMenu = async (options: ProjectMenuOptions = {}) => {
     }
     await win.happyDOM.close();
   };
-  return { revealItem, sourceBoardItem, cleanup };
+  return { container, revealItem, sourceBoardItem, cleanup };
 };
 
 test('the project menu reveals the project folder when the runtime can', async () => {
@@ -114,5 +114,21 @@ test('the project menu has no issues and PRs entry without the board or a reposi
     } finally {
       await menu.cleanup();
     }
+  }
+});
+
+test('the first click on a project header after a right-click toggles it', async () => {
+  let toggled = 0;
+  const menu = await renderOpenProjectMenu({ onToggle: () => { toggled += 1; } });
+  try {
+    const header = menu.container.querySelector('button');
+    expect(header).not.toBeNull();
+    await act(async () => { header?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 2 })); });
+    await act(async () => header?.click());
+    expect(toggled).toBe(1);
+    await act(async () => { header?.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true })); });
+    expect(toggled).toBe(1);
+  } finally {
+    await menu.cleanup();
   }
 });
